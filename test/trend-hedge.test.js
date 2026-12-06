@@ -215,18 +215,47 @@ test('missing crypto fee row uses an explicitly estimated tier-zero taker rate',
   assert.match(state.execution.feeEstimates.crypto, /Estimated tier-0/);
 });
 
-test('each new pair tranche stays inside the 0.8% risk slice and 4% entry budget', () => {
+test('each new pair tranche stays inside the 8% risk slice and 80% entry budget', () => {
   const { bot, state } = setupBot();
   const account = accountSnapshot(state, 2_000_000_000_000);
   const signal = bot.signal();
   const sizing = bot.sizeForSignal(signal, account);
   assert.equal(sizing.ok, true);
-  assert.ok(sizing.modeledStressLoss <= account.equity * 0.008 + 1e-7);
+  assert.ok(sizing.modeledStressLoss <= account.equity * 0.08 + 1e-7);
+  assert.equal(state.risk.pairEntryStressCapPct, 0.8);
+  assert.equal(state.risk.maxPairTranches, 10);
+  assert.equal(state.risk.marginMode, 'CROSS');
   assert.ok(sizing.btcNotional > 0);
   assert.ok(sizing.hedgeNotional > 0);
   assert.equal(sizing.btcLeverage, 50);
   const risk = stressMetrics(state, account);
   assert.equal(risk.ready, true);
+  assert.equal(account.marginMode, 'CROSS');
+});
+
+test('cross margin shares account equity across both paired legs', () => {
+  const { state, now } = setupBot();
+  state.positions = [
+    { baseAsset: 'BTC', quantity: 0.02, entryPrice: 50000, direction: 'LONG', leverage: 10 },
+    { baseAsset: 'ETH', quantity: 0.2, entryPrice: 2500, direction: 'SHORT', leverage: 10 },
+  ];
+  const account = accountSnapshot(state, now);
+  assert.equal(account.marginMode, 'CROSS');
+  assert.equal(account.initialMargin, 150);
+  assert.ok(account.freeMarginEstimate < account.equity);
+  assert.ok(account.freeMarginEstimate > 4800);
+});
+
+test('the tenth matched tranche is the hard per-round limit', () => {
+  const { bot, state } = setupBot();
+  state.currentRound = {
+    id: 'round-test',
+    trancheCounter: 10,
+    tranches: Array.from({ length: 10 }, (_, index) => ({ id: `round-test-t${index + 1}` })),
+  };
+  const sizing = bot.sizeForSignal(bot.signal(), accountSnapshot(state, 2_000_000_000_000));
+  assert.equal(sizing.ok, false);
+  assert.match(sizing.reason, /10-tranche limit/);
 });
 
 test('paper pair opens with book-swept fees, and no live order path is required', async () => {

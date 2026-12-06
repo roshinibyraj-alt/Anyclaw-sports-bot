@@ -6,7 +6,7 @@ const path = require('node:path');
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 // Keep the on-disk ledger identity stable so strategy revisions do not reset the user's account.
 const STRATEGY_ID = 'anyclaw-trend-cross-hedge-v1';
-const RESET_REQUEST_ID = 'anyclaw-perps-paired-spread-reset-20261206-v1';
+const RESET_REQUEST_ID = 'anyclaw-perps-10x-10tranche-reset-20261207-v2';
 const RESET_STARTING_CAPITAL = 5000;
 const DEFAULT_LEGACY_WALLET = '0xeebde7a0e019a63e6b476eb425505b7b3e6eba30';
 
@@ -55,9 +55,11 @@ function freshState(now = Date.now(), capital = startingCapital(), archive = nul
     risk: {
       shockUsd: 10000,
       shockWindow: '1 hour',
-      shockLossCapPct: 0.05,
-      pairEntryStressCapPct: 0.04,
-      pairTrancheStressPct: 0.008,
+      shockLossCapPct: 0.8,
+      pairEntryStressCapPct: 0.8,
+      pairTrancheStressPct: 0.08,
+      maxPairTranches: 10,
+      marginMode: 'CROSS',
       pairSpreadStepPct: 0.005,
       pairProfitCostMultiple: 2,
       currentStressLoss: 0,
@@ -83,6 +85,8 @@ function freshState(now = Date.now(), capital = startingCapital(), archive = nul
       archiveFile: archive?.fileName || null,
       archivedAt: archive?.archivedAt || null,
       previousOpenPositions: archive?.openPositions ?? null,
+      previousTradeCount: archive?.tradeCount ?? null,
+      previousRoundCount: archive?.roundCount ?? null,
       previousStartingBalance: archive?.startingBalance ?? null,
       at: now,
     },
@@ -146,6 +150,8 @@ function archiveCurrentLedger(state) {
     fileName: `archive/${fileName}`,
     archivedAt: fs.statSync(destination).mtime.toISOString(),
     openPositions: Array.isArray(state.positions) ? state.positions.length : 0,
+    tradeCount: Array.isArray(state.trades) ? state.trades.length : 0,
+    roundCount: Array.isArray(state.rounds) ? state.rounds.length : 0,
     startingBalance: Number(state.account?.startingCapital) || null,
   };
 }

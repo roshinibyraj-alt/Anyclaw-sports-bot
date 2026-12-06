@@ -123,6 +123,32 @@ test('armed startup reset archives the saved ledger once and is idempotent', () 
   assert.equal(again.historyReset.requestId, storage.RESET_REQUEST_ID);
   assert.equal(again.account.cash, 5000);
   assert.equal(again.positions.length, 0);
+  delete process.env.PERPS_STARTUP_RESET_ID;
+});
+
+test('loading an open round migrates its next add from 0.50% to 0.10%', () => {
+  const state = storage.freshState(1700000004000, 5000, null);
+  state.risk.pairSpreadStepPct = 0.005;
+  state.currentRound = {
+    id: 'round-live',
+    status: 'OPEN',
+    spreadAnchor: 4.85,
+    spreadStepPct: 0.005,
+    nextAddSpread: 4.845,
+    trancheCounter: 1,
+    tranches: [{ id: 'round-live-t1', spreadAtEntry: 4.85 }],
+  };
+  storage.saveState(state);
+
+  const migrated = storage.loadState(1700000005000);
+  assert.equal(migrated.risk.pairSpreadStepPct, 0.001);
+  assert.equal(migrated.currentRound.spreadStepPct, 0.001);
+  assert.ok(Math.abs(migrated.currentRound.nextAddSpread - 4.849) < 1e-12);
+
+  migrated.currentRound.trancheCounter = 2;
+  storage.saveState(migrated);
+  const afterOneAdd = storage.loadState(1700000006000);
+  assert.ok(Math.abs(afterOneAdd.currentRound.nextAddSpread - 4.848) < 1e-12);
 });
 
 test.after(() => {

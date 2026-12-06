@@ -50,6 +50,42 @@ test('migration archives the old copier ledger and starts a separate empty $5,00
   assert.equal(restored.positions.length, 0);
 });
 
+test('one-time reset archives the current ledger and starts a fresh $5,000 account', () => {
+  const before = storage.loadState();
+  before.account.startingCapital = 4800;
+  before.account.cash = 4712.35;
+  before.positions = [{ asset: 'BTC', quantity: 0.01 }, { asset: 'ETH', quantity: -0.02 }];
+  before.trades = [{ id: 'before-reset-trade' }];
+  before.rounds = [{ id: 'before-reset-round' }];
+  before.historyReset.requestId = 'anyclaw-perps-reset-20261206-v1';
+  fs.writeFileSync(storage.statePath(), JSON.stringify(before), { mode: 0o600 });
+
+  const { state: reset, alreadyReset } = storage.resetCurrentLedger(before, 1700000001000);
+  const archivePath = path.join(tempDir, reset.historyReset.archiveFile);
+  const archiveContents = fs.readFileSync(archivePath, 'utf8');
+  const archived = JSON.parse(archiveContents);
+
+  assert.equal(alreadyReset, false);
+  assert.equal(reset.historyReset.requestId, storage.RESET_REQUEST_ID);
+  assert.equal(reset.historyReset.archived, true);
+  assert.equal(reset.historyReset.previousStartingBalance, 4800);
+  assert.equal(reset.historyReset.previousOpenPositions, 2);
+  assert.equal(reset.account.startingCapital, 5000);
+  assert.equal(reset.account.cash, 5000);
+  assert.equal(reset.positions.length, 0);
+  assert.equal(reset.trades.length, 0);
+  assert.equal(reset.rounds.length, 0);
+  assert.equal(reset.currentRound, null);
+  assert.equal(archived.trades[0].id, 'before-reset-trade');
+  assert.equal(archived.rounds[0].id, 'before-reset-round');
+
+  const restored = storage.loadState();
+  assert.equal(restored.historyReset.requestId, storage.RESET_REQUEST_ID);
+  assert.equal(restored.trades.length, 0);
+  assert.equal(fs.readFileSync(archivePath, 'utf8'), archiveContents);
+  assert.equal(storage.resetCurrentLedger(restored).alreadyReset, true);
+});
+
 test.after(() => {
   fs.rmSync(tempDir, { recursive: true, force: true });
 });

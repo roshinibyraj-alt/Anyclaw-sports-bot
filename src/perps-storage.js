@@ -6,7 +6,8 @@ const path = require('node:path');
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 // Keep the on-disk ledger identity stable so strategy revisions do not reset the user's account.
 const STRATEGY_ID = 'anyclaw-trend-cross-hedge-v1';
-const RESET_REQUEST_ID = 'anyclaw-perps-reset-20261206-v1';
+const RESET_REQUEST_ID = 'anyclaw-perps-paired-spread-reset-20261206-v1';
+const RESET_STARTING_CAPITAL = 5000;
 const DEFAULT_LEGACY_WALLET = '0xeebde7a0e019a63e6b476eb425505b7b3e6eba30';
 
 function startingCapital() {
@@ -127,6 +128,42 @@ function archiveLegacyLedger() {
   };
 }
 
+function archiveCurrentLedger(state) {
+  const source = statePath();
+  const archiveDir = path.join(DATA_DIR, 'archive');
+  const fileName = `perps-ledger-before-${RESET_REQUEST_ID}.json`;
+  const destination = path.join(archiveDir, fileName);
+  fs.mkdirSync(archiveDir, { recursive: true });
+
+  if (!fs.existsSync(destination)) {
+    const temporary = `${destination}.${process.pid}.tmp`;
+    fs.copyFileSync(source, temporary);
+    fs.renameSync(temporary, destination);
+  }
+
+  return {
+    archived: true,
+    fileName: `archive/${fileName}`,
+    archivedAt: fs.statSync(destination).mtime.toISOString(),
+    openPositions: Array.isArray(state.positions) ? state.positions.length : 0,
+    startingBalance: Number(state.account?.startingCapital) || null,
+  };
+}
+
+function resetCurrentLedger(state, now = Date.now()) {
+  if (!validateState(state)) {
+    throw new Error('Saved perps ledger is invalid; refusing to reset it.');
+  }
+  if (state.historyReset?.requestId === RESET_REQUEST_ID) {
+    return { state, alreadyReset: true };
+  }
+
+  const archive = archiveCurrentLedger(state);
+  const reset = freshState(now, RESET_STARTING_CAPITAL, archive);
+  saveState(reset);
+  return { state: reset, alreadyReset: false };
+}
+
 function validateState(state) {
   return Boolean(state && state.schemaVersion === 1 && state.strategyId === STRATEGY_ID
     && state.account && Array.isArray(state.positions) && Array.isArray(state.trades)
@@ -161,10 +198,12 @@ module.exports = {
   DATA_DIR,
   STRATEGY_ID,
   RESET_REQUEST_ID,
+  RESET_STARTING_CAPITAL,
   freshState,
   statePath,
   legacyPath,
   archiveLegacyLedger,
+  resetCurrentLedger,
   validateState,
   loadState,
   saveState,

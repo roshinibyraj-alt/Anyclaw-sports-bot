@@ -3,10 +3,11 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { PerpsPublicApi } = require('./perps-public-api');
 const { ReferenceApi } = require('./reference-api');
 const { TrendHedgeBot } = require('./trend-hedge-bot');
-const { loadState, saveState } = require('./perps-storage');
+const { loadState, saveState, resetCurrentLedger } = require('./perps-storage');
 
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -26,6 +27,16 @@ function sendJson(res, status, body) {
     'x-content-type-options': 'nosniff',
   });
   res.end(JSON.stringify(body));
+}
+
+function resetAuthorized(req) {
+  const expected = process.env.PERPS_RESET_TOKEN;
+  const received = req.headers['x-perps-reset-token'];
+  if (!expected || typeof received !== 'string') return false;
+  const expectedBytes = Buffer.from(expected);
+  const receivedBytes = Buffer.from(received);
+  return expectedBytes.length === receivedBytes.length
+    && crypto.timingSafeEqual(expectedBytes, receivedBytes);
 }
 
 function publish(snapshot) {
@@ -109,6 +120,34 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && url.pathname === '/api/perps/resume') {
     bot.setPaused(false);
     return sendJson(res, 200, { ok: true, paused: false, mode: 'PAPER_ONLY' });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/perps/reset') {
+    if (!resetAuthorized(req)) return sendJson(res, 404, { error: 'Not found.' });
+    if (bot.busy) {
+      return sendJson(res, 409, { error: 'Paper ledger is being updated; retry the reset shortly.' });
+    }
+    try {
+      const result = resetCurrentLedger(bot.state);
+      bot.state = result.state;
+      bot.lastCurveAt = 0;
+      bot.lastMetadataAt = 0;
+      bot.lastErrorAt = 0;
+      bot.emit();
+      return sendJson(res, 200, {
+        ok: true,
+        mode: 'PAPER_ONLY',
+        alreadyReset: result.alreadyReset,
+        strategyId: bot.buildSnapshot().strategy.id,
+        startingCapital: bot.state.account.startingCapital,
+        cash: bot.state.account.cash,
+        positions: bot.state.positions.length,
+        trades: bot.state.trades.length,
+        rounds: bot.state.rounds.length,
+        historyReset: bot.state.historyReset,
+      });
+    } catch (error) {
+      return sendJson(res, 500, { error: error.message || 'Paper ledger reset failed.' });
+    }
   }
   if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
     return sendJson(res, 405, { error: 'Only paper pause/resume controls are available.' });

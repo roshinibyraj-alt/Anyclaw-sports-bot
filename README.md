@@ -1,29 +1,29 @@
-# Anyclaw BTC / ETH / SOL Perps — Paper Only
+# Anyclaw BTC / ETH Paired Spread — Paper Only
 
-This service simulates a BTC-led perpetual trend strategy with an ETH or SOL cross-asset hedge. It does not sign transactions, authenticate to a trading account, submit orders, or place live trades.
+This service simulates a live-mark BTC-long/ETH-short relative-spread strategy. It does not sign transactions, authenticate to a trading account, submit orders, or place live trades.
 
 ## Data and execution
 
 - Perpetual marks, instrument metadata, funding rates, fee schedules, and visible books come from Polymarket's public Perps API.
-- Closed 5-minute reference candles come from Hyperliquid's public info API. A stale or missing mark, book, or candle blocks new entries.
+- Closed 5-minute reference data is used to estimate BTC/ETH beta and stress; candle direction and candle shape are not entry signals. A stale or missing mark, book, or required beta sample blocks entries.
 - Entries and exits are simulated as IOC marketable-limit orders that sweep visible book depth, with a 25 bps price cap. Partial fills are recorded; the simulation never assumes a passive maker order filled just because a price was touched.
 - Crypto fee rows are not always present in the public fee response. When absent, the dashboard labels the tier-0 estimate of 0.05% taker / 0.02% maker; this strategy uses taker fills. Funding uses the last public rate and scheduled funding time. Both may differ from an actual account's charges.
 - The current public instrument feed exposes maximum leverage and notional risk tiers, but not maintenance-margin formulas. The paper account reports initial-margin estimates, not liquidation prices.
 
 ## Strategy
 
-1. Trigger from BTC's latest closed 5-minute move when it reaches at least 0.5 of recent ATR. The 15-minute normalized return adjusts the score but cannot veto the entry; 1-hour direction is context only.
-2. Compare ETH and SOL against the BTC direction using a composite score weighted 70% to 5-minute momentum and 30% to 15-minute momentum. If BTC has at least a 0.25 normalized-score edge over the weaker relative alt, enter BTC in its 5-minute direction and hedge with that ETH/SOL contract in the opposite direction.
-3. Estimate hedge beta from up to 144 aligned 5-minute returns. Hedge notional is beta-adjusted, starts at half beta, and is clamped to 20%–75% of BTC notional.
-4. Size the pair so the sum of per-leg adverse stress losses is at most 5% of current equity for BTC +/-$10,000 in one hour and beta/residual-based ETH/SOL moves. Gross exposure is also capped at 2x equity. New positions use the current contract risk-tier leverage ceiling, but the notional cap—not maximum leverage—sets the actual risk.
-5. Do not double down or add to losing positions. Close the whole pair on a 2R net target (at least twice estimated round-trip costs), a 1%-of-equity round stop, two confirmed opposite 5-minute BTC signals, three neutral 5-minute signals, a 12-hour time stop, or a breached modeled stress cap.
-6. Recalculate sizing from closed account equity after the round is fully closed. This is compounding in the paper ledger; it is not a profit guarantee.
+1. When fresh BTC/ETH marks and rolling beta are ready, open a seed LONG BTC / SHORT ETH pair. Direction is fixed; there is no candle-pattern entry.
+2. Lock the rolling beta for the round and track the relative log spread `ln(BTC) - beta × ln(ETH)`. Add one fixed-size matched pair each time that spread moves another 0.5% against the seed. Adds never double in size.
+3. Estimate beta from up to 144 aligned 5-minute returns. Size ETH short notional from the beta-adjusted BTC notional so the pair targets relative exposure rather than a standalone BTC bet.
+4. Each tranche uses up to 0.8% of equity in modeled stress risk. Stop adding at 4% of equity; keep the existing 5% hard guard for BTC +/-$10,000/hour and beta/residual-based ETH stress. Gross exposure remains capped at 2x equity.
+5. Close both legs of an individual tranche together only when its combined net P&L, including entry fees, estimated exit fees and funding, reaches at least 2x estimated round-trip costs. A 1%-of-equity round stop, 12-hour time stop and breached 5% stress cap flatten the remaining pair.
+6. After a forced stop, wait five minutes before seeding again. New tranche sizing uses current equity and remaining stress capacity; this is paper compounding, not a profit guarantee.
 
 Stress-loss figures are model outputs, not promises that the account will survive every move. Real gaps, spread changes, outages, funding changes, correlation breaks, and liquidation rules can produce losses beyond the modeled scenario.
 
 ## Ledger migration
 
-The Anyclaw wallet-copy ledger is no longer loaded by the application. On the first start of the perps strategy, the app copies the existing `state-<wallet>.json` to `DATA_DIR/archive/legacy-wallet-copy-ledger.json` when present, leaves the source file untouched, and creates a separate `perps-trend-cross-hedge-v1.json` ledger. The fresh perps balance defaults to $5,000 and can be changed with `PERPS_START_BALANCE`.
+The wallet-copy ledger is separate and remains archived. This strategy change preserves the existing perps ledger, trade history, balance and reset marker in place; it does not create a fresh account or reset history. The existing persistent data directory must remain attached.
 
 Railway should keep `DATA_DIR=/data` and its existing persistent volume. No exchange credentials or secrets are required.
 

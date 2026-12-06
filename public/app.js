@@ -151,7 +151,7 @@
       const trend = row.trend || {};
       const trendRow = document.createElement("div");
       trendRow.className = `trend-row ${trend.direction > 0 ? "up" : trend.direction < 0 ? "down" : "flat"}`;
-      trendRow.innerHTML = `<span>15m ${percent(trend.ret15m)}</span><span>1h ${percent(trend.ret1h)}</span><b>${trend.directionLabel || "—"}</b>`;
+      trendRow.innerHTML = `<span>5m ${percent(trend.ret5m)}</span><span>15m context ${percent(trend.ret15m)}</span><b>${trend.directionLabel || "—"}</b>`;
       card.append(trendRow);
       const facts = document.createElement("div");
       facts.className = "market-facts";
@@ -174,8 +174,8 @@
       ? `${signal.direction} · hedge ${signal.hedgeAsset} ${signal.direction.includes("LONG") ? "SHORT" : "LONG"}`
       : "No entry signal");
     setText("signal-reason", signal.reason || snapshot.statusMessage || "Waiting for the next closed candle.");
+    setText("signal-5m", percent(btc.ret5m));
     setText("signal-15m", percent(btc.ret15m));
-    setText("signal-1h", percent(btc.ret1h));
     setText("signal-edge", Number.isFinite(Number(signal.relativeEdge)) ? num(signal.relativeEdge, 2) : "—");
     setText("signal-beta", hedge && Number.isFinite(Number(hedge.beta)) ? `${num(hedge.beta, 2)}×` : "—");
   }
@@ -186,7 +186,7 @@
     setText("position-count", `${positions.length} ${positions.length === 1 ? "leg" : "legs"}`);
     container.replaceChildren();
     if (!positions.length) {
-      container.innerHTML = '<div class="empty-card">No open positions. The bot is waiting for a confirmed BTC trend.</div>';
+      container.innerHTML = '<div class="empty-card">No open positions. The bot is waiting for a strong 5-minute BTC move and enough relative edge.</div>';
       return;
     }
     for (const position of positions) {

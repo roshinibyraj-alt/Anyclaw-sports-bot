@@ -151,6 +151,30 @@ test('loading an open round migrates its next add from 0.50% to 0.10%', () => {
   assert.ok(Math.abs(afterOneAdd.currentRound.nextAddSpread - 4.848) < 1e-12);
 });
 
+test('a previously applied startup reset marker does not skip risk migration', () => {
+  const state = storage.freshState(1700000007000, 5000, null);
+  state.historyReset.requestId = storage.RESET_REQUEST_ID;
+  state.risk.pairSpreadStepPct = 0.005;
+  state.currentRound = {
+    id: 'round-already-reset',
+    status: 'OPEN',
+    spreadAnchor: 4.85,
+    spreadStepPct: 0.005,
+    nextAddSpread: 4.845,
+    trancheCounter: 1,
+    tranches: [{ id: 'round-already-reset-t1', spreadAtEntry: 4.85 }],
+  };
+  storage.saveState(state);
+  process.env.PERPS_STARTUP_RESET_ID = storage.RESET_REQUEST_ID;
+
+  const migrated = storage.loadState(1700000008000);
+  assert.equal(migrated.historyReset.requestId, storage.RESET_REQUEST_ID);
+  assert.equal(migrated.risk.pairSpreadStepPct, 0.001);
+  assert.equal(migrated.currentRound.spreadStepPct, 0.001);
+  assert.ok(Math.abs(migrated.currentRound.nextAddSpread - 4.849) < 1e-12);
+  delete process.env.PERPS_STARTUP_RESET_ID;
+});
+
 test.after(() => {
   delete process.env.PERPS_STARTUP_RESET_ID;
   fs.rmSync(tempDir, { recursive: true, force: true });

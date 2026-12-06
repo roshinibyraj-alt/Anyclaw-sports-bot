@@ -218,10 +218,9 @@ function loadState(now = Date.now()) {
     if (!validateState(state)) {
       throw new Error('Saved perps ledger does not match the active strategy; refusing to overwrite it.');
     }
-    if (process.env.PERPS_STARTUP_RESET_ID === RESET_REQUEST_ID) {
-      return resetCurrentLedger(state, now).state;
-    }
-    return migratePairSpreadStep(state);
+    const current = process.env.PERPS_STARTUP_RESET_ID === RESET_REQUEST_ID
+      ? resetCurrentLedger(state, now).state : state;
+    return migratePairSpreadStep(current);
   }
   const archive = archiveLegacyLedger();
   return freshState(now, startingCapital(), archive);

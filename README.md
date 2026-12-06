@@ -12,11 +12,11 @@ This service simulates a BTC-led perpetual trend strategy with an ETH or SOL cro
 
 ## Strategy
 
-1. Use BTC's last closed 15-minute and 1-hour returns. Both must point in the same direction, and each volatility-normalized score must be at least 0.5.
-2. Compare ETH and SOL against the BTC direction. If BTC has at least a 0.25 normalized-score edge over the least-aligned alt, enter BTC in its trend direction and hedge with that ETH/SOL contract in the opposite direction.
+1. Trigger from BTC's latest closed 5-minute move when it reaches at least 0.5 of recent ATR. The 15-minute normalized return adjusts the score but cannot veto the entry; 1-hour direction is context only.
+2. Compare ETH and SOL against the BTC direction using a composite score weighted 70% to 5-minute momentum and 30% to 15-minute momentum. If BTC has at least a 0.25 normalized-score edge over the weaker relative alt, enter BTC in its 5-minute direction and hedge with that ETH/SOL contract in the opposite direction.
 3. Estimate hedge beta from up to 144 aligned 5-minute returns. Hedge notional is beta-adjusted, starts at half beta, and is clamped to 20%–75% of BTC notional.
 4. Size the pair so the sum of per-leg adverse stress losses is at most 5% of current equity for BTC +/-$10,000 in one hour and beta/residual-based ETH/SOL moves. Gross exposure is also capped at 2x equity. New positions use the current contract risk-tier leverage ceiling, but the notional cap—not maximum leverage—sets the actual risk.
-5. Do not double down or add to losing positions. Close the whole pair on a 2R net target (at least twice estimated round-trip costs), a 1%-of-equity round stop, two confirmed opposite BTC trend candles, three neutral candles, a 12-hour time stop, or a breached modeled stress cap.
+5. Do not double down or add to losing positions. Close the whole pair on a 2R net target (at least twice estimated round-trip costs), a 1%-of-equity round stop, two confirmed opposite 5-minute BTC signals, three neutral 5-minute signals, a 12-hour time stop, or a breached modeled stress cap.
 6. Recalculate sizing from closed account equity after the round is fully closed. This is compounding in the paper ledger; it is not a profit guarantee.
 
 Stress-loss figures are model outputs, not promises that the account will survive every move. Real gaps, spread changes, outages, funding changes, correlation breaks, and liquidation rules can produce losses beyond the modeled scenario.

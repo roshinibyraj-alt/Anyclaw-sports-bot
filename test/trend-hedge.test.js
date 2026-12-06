@@ -130,15 +130,47 @@ test('closed-candle normalization excludes the current candle and duplicate star
   assert.equal(new Set(normalized.map((row) => row.start)).size, normalized.length);
 });
 
-test('trend uses closed 15-minute and one-hour candles with aligned direction', () => {
+test('a strong closed 5-minute move triggers even when 15-minute and 1-hour context disagree', () => {
   const now = 2_000_000_000_000;
-  const candles = makeRows(now, 180, (i) => 0.001 * i + 0.002 * Math.sin(i / 7));
+  const candles = makeRows(now, 60, (i) => {
+    if (i < 57) return 0;
+    if (i === 57) return Math.log(99.6 / 100);
+    if (i === 58) return Math.log(99.2 / 100);
+    return Math.log(99.9 / 100);
+  });
   const trend = calculateTrend(candles, now);
   assert.equal(trend.ready, true);
   assert.equal(trend.direction, 1);
-  assert.ok(trend.ret15m > 0);
-  assert.ok(trend.ret1h > trend.ret15m);
+  assert.ok(trend.ret5m > 0);
+  assert.ok(trend.ret15m < 0);
+  assert.ok(trend.ret1h < 0);
+  assert.ok(trend.normalized5m >= 0.5);
   assert.ok(trend.candleEnd <= now);
+});
+
+test('small 5-minute moves stay neutral even when broader context is available', () => {
+  const now = 2_000_000_000_000;
+  const trend = calculateTrend(makeRows(now, 60, () => 0), now);
+  assert.equal(trend.ready, true);
+  assert.equal(trend.direction, 0);
+  assert.equal(trend.normalized5m, 0);
+});
+
+test('the BTC entry signal does not require 15-minute or 1-hour alignment', () => {
+  const { bot, state, now } = setupBot();
+  state.market.assets.BTC.trend = {
+    ready: true,
+    direction: 1,
+    directionLabel: 'UP',
+    ret5m: 0.002,
+    ret15m: -0.003,
+    ret1h: -0.01,
+    score: 0.8,
+    candleEnd: now - 300000,
+  };
+  const signal = bot.signal();
+  assert.equal(signal.direction, 1);
+  assert.match(signal.reason, /5-minute/);
 });
 
 test('beta estimate is positive for aligned asset returns and tracks the sample', () => {

@@ -26,19 +26,55 @@
       <main>
         <section class="hero">
           <div>
-            <p class="eyebrow">BTC LONG · ETH SHORT · PAPER ONLY</p>
-            <h1>Trade the spread.<br /><span>Limit the adds.</span></h1>
-            <p class="hero-copy">A paper-only paired-spread strategy. It seeds a BTC-long/ETH-short pair, adds fixed-size matched tranches as the spread moves against it, and closes each tranche only after its net profit clears estimated fees.</p>
+            <p class="eyebrow">YOUR PAPER BOT</p>
+            <h1>What it’s doing<br /><span>right now.</span></h1>
+            <p class="hero-copy">This bot trades BTC and ETH as one pair: it opens both legs, may add another pair if their relative price moves against it, and closes each pair only after its combined result clears estimated costs or a risk limit is reached.</p>
           </div>
           <aside class="mode-card">
             <div class="mode-row"><span class="pulse"></span><span>EXECUTION MODE</span></div>
             <strong>PAPER ONLY</strong>
-              <p>Live mark-price spread · book-depth fills · fees and funding</p>
+            <p>Simulated fills · estimated fees and funding</p>
             <div class="mode-bottom">
               <span id="bot-status" class="status-chip">WAITING FOR FEEDS</span>
               <span id="mode-pause">Entries active</span>
             </div>
           </aside>
+        </section>
+
+        <section class="action-panel panel" aria-live="polite" aria-labelledby="action-panel-title">
+          <div class="section-head">
+            <div><p class="eyebrow">PLAIN-ENGLISH STATUS</p><h2 id="action-panel-title">What the bot is doing</h2></div>
+            <span id="action-state" class="action-state waiting">CHECKING</span>
+          </div>
+          <div class="action-main">
+            <div>
+              <h3 id="action-title">Checking the live account…</h3>
+              <p id="action-copy">The dashboard is loading the current paper positions.</p>
+            </div>
+            <div class="next-action-card">
+              <span>Next possible add</span>
+              <strong id="next-add-level">—</strong>
+              <small id="next-add-note">Waiting for the current spread.</small>
+            </div>
+          </div>
+          <div class="action-bottom">
+            <div class="pair-target-card" id="pair-target-card">
+              <div class="target-heading"><span>Open pair result · target</span><b id="pair-net-now">—</b></div>
+              <div class="target-track" role="progressbar" aria-label="Open pair progress to its net close target" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="pair-progress-fill"></span></div>
+              <small id="pair-progress-note">Each pair closes on its own after costs.</small>
+            </div>
+            <div class="action-fact"><span>Close target</span><b id="close-target">—</b><small>combined net, after estimated costs</small></div>
+            <div class="action-fact"><span>Round loss stop</span><b id="round-stop">—</b><small>closes the remaining round</small></div>
+          </div>
+          <p class="action-foot" id="action-foot">Each pair is one BTC leg plus one ETH leg. No live orders are submitted.</p>
+        </section>
+
+        <section class="positions-section">
+          <div class="section-head">
+            <div><p class="eyebrow">OPEN NOW</p><h2>Positions in the pair</h2></div>
+            <span id="position-count" class="count-chip">0 positions</span>
+          </div>
+          <div id="positions-list" class="positions-grid"><div class="empty-card">No open positions.</div></div>
         </section>
 
         <section class="reset-banner" id="reset-banner" aria-live="polite">
@@ -47,12 +83,12 @@
           <span class="reset-balance mono" id="reset-balance">$5,000.00</span>
         </section>
 
-        <section class="metrics" aria-label="Account performance">
-          <article class="metric metric-equity"><span>Net equity</span><strong id="equity">$—</strong><small>mark-to-market after estimated exit fees</small></article>
-          <article class="metric"><span>Total P&amp;L</span><strong id="total-pnl">—</strong><small>since the fresh paper reset</small></article>
-          <article class="metric"><span>Realized P&amp;L</span><strong id="realized-pnl">—</strong><small>closed fills, fees and funding</small></article>
-          <article class="metric"><span>Open P&amp;L</span><strong id="floating-pnl">—</strong><small>floating less estimated exit fees</small></article>
-          <article class="metric"><span>Fees paid</span><strong id="fees">$—</strong><small id="fee-status">fee schedule pending</small></article>
+        <section class="metrics" aria-label="Paper account summary">
+          <article class="metric metric-equity"><span>Account value</span><strong id="equity">$—</strong><small>open positions marked to market</small></article>
+          <article class="metric"><span>Total P&amp;L</span><strong id="total-pnl">—</strong><small>since the paper account started</small></article>
+          <article class="metric"><span>Booked P&amp;L</span><strong id="realized-pnl">—</strong><small>includes fees already charged</small></article>
+          <article class="metric"><span>Open pair P&amp;L</span><strong id="floating-pnl">—</strong><small>after estimated exit fees</small></article>
+          <article class="metric"><span>Fees so far</span><strong id="fees">$—</strong><small id="fee-status">some fees are estimates</small></article>
         </section>
 
         <section class="risk-strip" aria-label="Risk guard">
@@ -89,14 +125,6 @@
           </div>
         </section>
 
-        <section class="positions-section">
-          <div class="section-head">
-            <div><p class="eyebrow">OPEN PAPER POSITIONS</p><h2>Live exposure</h2></div>
-            <span id="position-count" class="count-chip">0 positions</span>
-          </div>
-          <div id="positions-list" class="positions-grid"><div class="empty-card">No open positions.</div></div>
-        </section>
-
         <section class="lower-grid">
           <article class="panel chart-panel">
             <div class="section-head"><div><p class="eyebrow">EQUITY TRACKING</p><h2>Net equity curve</h2></div><span class="chart-legend"><i></i> live equity <b></b> settled</span></div>
@@ -118,14 +146,19 @@
         </section>
 
         <section class="panel trades-panel">
-          <div class="section-head"><div><p class="eyebrow">FILL LEDGER</p><h2>Recent paper trades</h2></div><span class="table-caption">IOC book sweep · timestamps in your local time</span></div>
-          <div class="table-scroll">
-            <table>
-              <thead><tr><th>Time</th><th>Asset</th><th>Action</th><th>Side</th><th>Qty</th><th>Fill price</th><th>Fee</th><th>Net realized</th><th>Order model</th></tr></thead>
-              <tbody id="trade-rows"><tr><td colspan="9" class="empty-row">No paper fills yet.</td></tr></tbody>
-            </table>
-          </div>
-          <div id="trade-mobile" class="trade-mobile"></div>
+          <div class="section-head"><div><p class="eyebrow">WHAT HAPPENED</p><h2>Matched-pair history</h2></div><span id="transaction-summary" class="table-caption">One card = one BTC + ETH pair</span></div>
+          <p class="history-intro">Green or red shows the result of the whole pair after estimated costs—not the result of one leg on its own.</p>
+          <div id="pair-history" class="pair-history"><div class="empty-card">No matched pairs yet.</div></div>
+          <details class="raw-fills">
+            <summary>Show individual fills and timestamps</summary>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Time</th><th>Asset</th><th>Action</th><th>Side</th><th>Qty</th><th>Fill price</th><th>Fee</th><th>Fill P&amp;L</th><th>Order model</th></tr></thead>
+                <tbody id="trade-rows"><tr><td colspan="9" class="empty-row">No paper fills yet.</td></tr></tbody>
+              </table>
+            </div>
+            <div id="trade-mobile" class="trade-mobile"></div>
+          </details>
         </section>
 
         <details class="strategy-details panel">

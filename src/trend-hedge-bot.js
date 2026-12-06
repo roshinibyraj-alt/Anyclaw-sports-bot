@@ -460,7 +460,7 @@ class TrendHedgeBot {
     const btc = this.state.market.assets.BTC;
     if (!btc?.trend?.ready) return { ready: false, direction: 0, reason: 'BTC trend is unavailable.' };
     if (!btc.trend.direction) return {
-      ready: true, direction: 0, reason: 'BTC 15-minute and 1-hour trends are not aligned or strong enough.',
+      ready: true, direction: 0, reason: 'No strong move on the latest closed 5-minute BTC candle; 15-minute trend is context only.',
     };
     const dir = btc.trend.direction;
     const choices = ['ETH', 'SOL'].filter((asset) =>
@@ -496,7 +496,7 @@ class TrendHedgeBot {
       relativeEdge,
       btcTrend: btc.trend,
       hedgeTrend: hedge.trend,
-      reason: `${dir > 0 ? 'Long' : 'Short'} BTC trend; hedge with ${hedge.asset}, the weaker risk-adjusted relative trend.`,
+      reason: `${dir > 0 ? 'Long' : 'Short'} BTC 5-minute move; 15-minute momentum is context. Hedge with ${hedge.asset}, the weaker relative trend.`,
       candleEnd: btc.trend.candleEnd,
     };
   }
@@ -905,7 +905,7 @@ class TrendHedgeBot {
       return;
     }
     if (!signal.ready || !signal.direction) {
-      this.state.statusMessage = signal.reason || 'Waiting for aligned trend.';
+      this.state.statusMessage = signal.reason || 'Waiting for a 5-minute trigger.';
       return;
     }
     if (!stress.ready) {
@@ -981,8 +981,8 @@ class TrendHedgeBot {
         id: this.state.strategyId,
         name: 'Trend core with cross-asset hedge',
         assets: ASSETS,
-        timeframe: '15m trend / 1h confirmation; 5m closed candles',
-        entryRule: 'BTC 15m and 1h trend must align; hedge with the least aligned ETH/SOL trend.',
+        timeframe: '5m entry / 15m context; closed 5m candles',
+        entryRule: 'A 5m BTC move of at least 0.5 ATR triggers; 15m momentum adjusts conviction but is not a veto. Hedge with the weaker relative ETH/SOL trend.',
         sizingRule: 'Risk-sized from closed equity; current portfolio stress loss capped at 5% under BTC ±$10,000/hour model.',
         exitRule: '2R net target, 1% equity round stop, two-bar trend reversal, three neutral bars, or 12-hour time stop.',
         leverageRule: 'Use current per-instrument and notional-tier leverage ceiling; position notional remains stress-capped.',

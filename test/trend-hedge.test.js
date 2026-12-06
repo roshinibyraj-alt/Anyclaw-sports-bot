@@ -145,11 +145,19 @@ test('beta estimate is positive for aligned asset returns and tracks the sample'
   const now = 2_000_000_000_000;
   const btc = makeRows(now, 180, (i) => 0.0004 * i + 0.003 * Math.sin(i / 6));
   const eth = makeRows(now, 180, (i) => 0.0002 * i + 0.0018 * Math.sin(i / 6));
-  const beta = estimateBeta(eth, btc, now, 144);
+  const beta = estimateBeta(
+    normalizeClosedCandles(eth, now),
+    normalizeClosedCandles(btc, now),
+    now,
+    144,
+  );
+  const rawBeta = estimateBeta(eth, btc, now, 144);
   assert.equal(beta.ready, true);
   assert.ok(beta.beta > 0.1 && beta.beta < 2);
   assert.ok(beta.count >= 24);
   assert.ok(beta.residualSigma >= 0);
+  assert.equal(rawBeta.ready, true);
+  assert.ok(Math.abs(rawBeta.beta - beta.beta) < 1e-9);
 });
 
 test('book sweeps honor the IOC slippage cap and report partial depth', () => {

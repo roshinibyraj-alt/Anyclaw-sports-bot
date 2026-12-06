@@ -48,12 +48,12 @@ function normalizeClosedCandles(rows, now = Date.now()) {
   if (!Array.isArray(rows)) throw new Error('Reference feed returned invalid candle history');
   const seen = new Set();
   return rows.map((row) => ({
-    start: Number(row.t),
-    end: Number(row.T),
-    open: Number(row.o),
-    high: Number(row.h),
-    low: Number(row.l),
-    close: Number(row.c),
+    start: Number(row.t ?? row.start),
+    end: Number(row.T ?? row.end),
+    open: Number(row.o ?? row.open),
+    high: Number(row.h ?? row.high),
+    low: Number(row.l ?? row.low),
+    close: Number(row.c ?? row.close),
   })).filter((row) => Number.isFinite(row.start) && Number.isFinite(row.end)
     && row.end <= now && row.open > 0 && row.high >= row.low && row.low > 0
     && row.close >= row.low && row.close <= row.high)

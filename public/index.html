@@ -28,7 +28,7 @@
           <div>
             <p class="eyebrow">BTC CORE · ETH / SOL HEDGE · SIMULATED</p>
             <h1>Trend, with a<br /><span>risk boundary.</span></h1>
-            <p class="hero-copy">A paper-only perpetuals strategy. It follows aligned BTC trends and hedges with the least-aligned ETH or SOL trend. No live order path is loaded.</p>
+            <p class="hero-copy">A paper-only perpetuals strategy. Strong closed 5-minute BTC moves trigger entries; 15-minute momentum adds context while ETH/SOL provide the hedge. No live order path is loaded.</p>
           </div>
           <aside class="mode-card">
             <div class="mode-row"><span class="pulse"></span><span>EXECUTION MODE</span></div>
@@ -81,8 +81,8 @@
           <div class="signal-content">
             <div class="signal-main"><strong id="signal-title">Waiting for fresh feeds</strong><p id="signal-reason">The strategy uses closed 5-minute candles only; no live candle lookahead.</p></div>
             <div class="signal-facts">
-              <div><span>BTC 15m</span><b id="signal-15m">—</b></div>
-              <div><span>BTC 1h</span><b id="signal-1h">—</b></div>
+              <div><span>BTC 5m trigger</span><b id="signal-5m">—</b></div>
+              <div><span>BTC 15m context</span><b id="signal-15m">—</b></div>
               <div><span>Relative edge</span><b id="signal-edge">—</b></div>
               <div><span>Hedge beta</span><b id="signal-beta">—</b></div>
             </div>
@@ -132,11 +132,11 @@
           <summary><span><p class="eyebrow">RULES AND LIMITATIONS</p><b>How the strategy works</b></span><i>+</i></summary>
           <div class="details-body">
             <div class="rule-grid">
-              <div><span>Signal</span><p>BTC 15-minute and 1-hour momentum must agree, normalized by recent 5-minute ATR. Only closed candles count.</p></div>
-              <div><span>Hedge</span><p>Long or short BTC with the least-aligned ETH/SOL trend on the other side. Hedge size uses rolling 5-minute beta, capped at 75% of the BTC notional.</p></div>
+              <div><span>Signal</span><p>A closed 5-minute BTC move of at least 0.5 ATR triggers; 15-minute momentum adjusts conviction but does not veto an entry. One-hour direction is context only. No lookahead.</p></div>
+              <div><span>Hedge</span><p>Long or short BTC with the weaker relative ETH/SOL trend on the other side. Hedge size uses rolling 5-minute beta, capped at 75% of the BTC notional.</p></div>
               <div><span>Sizing</span><p>Pair notional is calculated so a BTC ±$10,000 shock plus beta/residual altcoin stress stays within 5% of current closed equity. No martingale or doubling.</p></div>
               <div><span>Execution</span><p>Paper IOC marketable limits sweep visible depth with a 25 bps cap. Partial fills are recorded. Crypto fees use a disclosed 0.05% taker estimate when the public schedule omits crypto.</p></div>
-              <div><span>Exits</span><p>Exit on a 2R net target, a 1% equity round stop, two confirmed opposite-trend candles, three neutral candles, a 12-hour time limit, or a breached stress cap.</p></div>
+              <div><span>Exits</span><p>Exit on a 2R net target, a 1% equity round stop, two confirmed opposite 5-minute signals, three neutral candles, a 12-hour time limit, or a breached stress cap.</p></div>
               <div><span>Compounding</span><p>Next-round sizing uses updated closed equity. Funding is estimated from the public rate and scheduled settlement time.</p></div>
             </div>
             <p class="strong-caveat">Paper simulation only. Public books can change before an order reaches the venue; fees are estimates for crypto, and real fills, funding, liquidation, outages, and losses may differ materially.</p>

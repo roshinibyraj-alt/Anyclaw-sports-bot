@@ -1,134 +1,156 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
+    <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f5f0df" />
-    <title>Anyclaw · Paper observation console</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <meta name="theme-color" content="#0d151b" />
+    <meta name="description" content="Paper-only BTC, ETH and SOL perpetual trend hedge monitor." />
+    <title>Anyclaw · Perps Risk Lab</title>
     <link rel="stylesheet" href="/styles.css" />
     <script src="/app.js" defer></script>
   </head>
   <body>
-    <div class="shell">
+    <div class="app-shell">
       <header class="topbar">
-        <a class="brand" href="/" aria-label="Anyclaw home">
-          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
-          <span>anyclaw<span class="brand-light"> / observe</span></span>
+        <a class="brand" href="/" aria-label="Anyclaw Perps dashboard">
+          <span class="brand-mark"><i></i><i></i><i></i></span>
+          <span>anyclaw <b>/ perps lab</b></span>
         </a>
-        <div class="top-meta">
-          <span class="feed-status"><i id="connection-dot"></i><span id="connection-text">Connecting</span></span>
-          <span class="top-divider"></span>
-          <span class="mono" id="updated-at">—</span>
-          <button class="icon-button" id="refresh-button" type="button" aria-label="Refresh snapshot" title="Refresh snapshot"><span class="refresh-glyph">↻</span></button>
+        <div class="top-actions">
+          <span id="connection" class="connection"><i></i><span>Connecting</span></span>
+          <span id="updated-at" class="updated mono">—</span>
+          <button id="pause-button" class="button button-dark" type="button" disabled>Loading…</button>
         </div>
       </header>
 
       <main>
-        <section class="masthead">
-          <div class="masthead-copy">
-            <p class="eyebrow">PUBLIC WALLET · PAPER FOLLOWING</p>
-            <h1>See the signal.<br /><em>Keep the boundary.</em></h1>
-            <p class="intro">An observation console for public activity and its simulated paper copies. Source fills are facts; strategy notes are inference.</p>
+        <section class="hero">
+          <div>
+            <p class="eyebrow">BTC CORE · ETH / SOL HEDGE · SIMULATED</p>
+            <h1>Trend, with a<br /><span>risk boundary.</span></h1>
+            <p class="hero-copy">A paper-only perpetuals strategy. It follows aligned BTC trends and hedges with the least-aligned ETH or SOL trend. No live order path is loaded.</p>
           </div>
-          <aside class="safety-card">
-            <div class="safety-top"><span class="safety-symbol">!</span><span>EXECUTION MODE</span></div>
+          <aside class="mode-card">
+            <div class="mode-row"><span class="pulse"></span><span>EXECUTION MODE</span></div>
             <strong>PAPER ONLY</strong>
-            <p>No live orders. Copier controls affect paper processing only.</p>
-            <div class="safety-rule"><span id="copier-state">COPIER —</span><button type="button" id="copier-toggle" class="toggle-button" disabled>Loading</button></div>
+            <p>Book-depth IOC simulation · fees and funding included</p>
+            <div class="mode-bottom">
+              <span id="bot-status" class="status-chip">WAITING FOR FEEDS</span>
+              <span id="mode-pause">Entries active</span>
+            </div>
           </aside>
         </section>
 
-        <section class="wallet-strip" aria-label="Watched wallet">
-          <div><span class="eyebrow">WATCHING SOURCE WALLET</span><span class="wallet-address mono" id="wallet-address">Waiting for snapshot…</span></div>
-          <div class="watcher-meta">
-            <span><span class="eyebrow">WATCHER</span><b id="watcher-status">—</b></span>
-            <span><span class="eyebrow">LAST POLL</span><b id="last-poll">—</b></span>
-            <span><span class="eyebrow">LAST FILL LAG</span><b id="watcher-lag">—</b></span>
+        <section class="reset-banner" id="reset-banner" aria-live="polite">
+          <span class="reset-icon">↺</span>
+          <div><strong id="reset-title">Fresh paper ledger</strong><span id="reset-detail">Previous copier history is retained in the archive.</span></div>
+          <span class="reset-balance mono" id="reset-balance">$5,000.00</span>
+        </section>
+
+        <section class="metrics" aria-label="Account performance">
+          <article class="metric metric-equity"><span>Net equity</span><strong id="equity">$—</strong><small>mark-to-market after estimated exit fees</small></article>
+          <article class="metric"><span>Total P&amp;L</span><strong id="total-pnl">—</strong><small>since the fresh paper reset</small></article>
+          <article class="metric"><span>Realized P&amp;L</span><strong id="realized-pnl">—</strong><small>closed fills, fees and funding</small></article>
+          <article class="metric"><span>Open P&amp;L</span><strong id="floating-pnl">—</strong><small>floating less estimated exit fees</small></article>
+          <article class="metric"><span>Fees paid</span><strong id="fees">$—</strong><small id="fee-status">fee schedule pending</small></article>
+        </section>
+
+        <section class="risk-strip" aria-label="Risk guard">
+          <div class="risk-title"><span class="risk-icon">!</span><div><b>Shock-loss guard</b><small>BTC ±$10,000 in one hour</small></div></div>
+          <div class="risk-reading"><span>Modeled loss</span><strong id="stress-loss">—</strong></div>
+          <div class="risk-meter"><div id="risk-meter-fill"></div></div>
+          <div class="risk-reading risk-cap"><span>5% equity cap</span><strong id="stress-cap">—</strong></div>
+          <div class="risk-foot" id="stress-note">Waiting for aligned BTC/ETH/SOL history.</div>
+        </section>
+
+        <section class="market-section">
+          <div class="section-head">
+            <div><p class="eyebrow">MARKET CONTEXT</p><h2>Three live contracts</h2></div>
+            <span id="market-asof" class="mono muted">No market snapshot yet</span>
+          </div>
+          <div id="market-cards" class="market-grid">
+            <div class="empty-card">Waiting for Polymarket marks and reference candles…</div>
           </div>
         </section>
 
-        <section class="metrics" aria-label="Paper performance summary">
-          <article class="metric metric-primary"><span class="metric-label">Paper balance</span><strong id="paper-balance">—</strong><span class="metric-caption">simulated capital</span></article>
-          <article class="metric"><span class="metric-label">Total P&amp;L</span><strong id="total-pnl">—</strong><span class="metric-caption">realized + open</span></article>
-          <article class="metric"><span class="metric-label">Realized</span><strong id="realized-pnl">—</strong><span class="metric-caption">paper positions closed</span></article>
-          <article class="metric"><span class="metric-label">Unrealized</span><strong id="unrealized-pnl">—</strong><span class="metric-caption">paper positions open</span></article>
-          <article class="metric"><span class="metric-label">Win rate</span><strong id="win-rate">—</strong><span class="metric-caption">paper outcomes</span></article>
-        </section>
-        <p class="metrics-note" id="accounting-note">Paper P&amp;L uses visible bids and estimated taker fees where available. Maker rebates are not simulated.</p>
-
-        <section class="positions-panel inventory-section">
-          <div class="section-heading compact-heading">
-            <div><p class="eyebrow">SIMULATED INVENTORY / PAPER ONLY</p><h2>Per-market holdings</h2><p class="inference-intro">A quick read on simulated exposure. Each market keeps separate UP and DOWN share totals.</p></div>
-            <span class="count-pill" id="position-total">—</span>
+        <section class="signal-panel panel">
+          <div class="section-head">
+            <div><p class="eyebrow">CURRENT DECISION</p><h2>Trend signal</h2></div>
+            <span id="signal-badge" class="signal-badge neutral">WAITING</span>
           </div>
-          <div id="positions-list" class="positions-list"><p class="table-state">Waiting for position data…</p></div>
-        </section>
-
-        <section class="activity-counts" aria-label="Activity counts">
-          <div class="count-label">ACTIVITY <span class="count-sub">observed ≠ simulated</span></div>
-          <div class="count-item source-count"><span class="count-dot"></span><span>Source trades</span><strong id="source-count">—</strong></div>
-          <div class="count-item paper-count"><span class="count-dot"></span><span>Paper copies</span><strong id="copy-count">—</strong></div>
-          <div class="count-item"><span>Filled</span><strong id="filled-count">—</strong></div>
-          <div class="count-item"><span>Missed</span><strong id="missed-count">—</strong></div>
-          <div class="count-item"><span>Open positions</span><strong id="open-count">—</strong></div>
-          <div class="count-item multiplier"><span>Copy multiplier</span><strong id="multiplier">—</strong></div>
-        </section>
-
-        <section class="activity-section">
-          <div class="section-heading">
-            <div><p class="eyebrow">TAPE / LATEST FIRST</p><h2>Activity stream</h2></div>
-            <div class="stream-controls">
-              <label class="search-wrap"><span class="sr-only">Filter activity</span><span aria-hidden="true">⌕</span><input type="search" id="activity-search" placeholder="Filter markets…" /></label>
-              <div class="segmented" role="group" aria-label="Activity type filter">
-                <button class="segment active" data-filter="all" type="button">All</button>
-                <button class="segment" data-filter="source" type="button">Source</button>
-                <button class="segment" data-filter="copies" type="button">Copies</button>
-              </div>
+          <div class="signal-content">
+            <div class="signal-main"><strong id="signal-title">Waiting for fresh feeds</strong><p id="signal-reason">The strategy uses closed 5-minute candles only; no live candle lookahead.</p></div>
+            <div class="signal-facts">
+              <div><span>BTC 15m</span><b id="signal-15m">—</b></div>
+              <div><span>BTC 1h</span><b id="signal-1h">—</b></div>
+              <div><span>Relative edge</span><b id="signal-edge">—</b></div>
+              <div><span>Hedge beta</span><b id="signal-beta">—</b></div>
             </div>
           </div>
-          <div class="stream-grid">
-            <article class="stream-panel">
-              <header class="panel-heading">
-                <div><span class="source-marker"></span><h3>Source activity</h3></div><span class="panel-note">PUBLIC WALLET FILLS</span>
-              </header>
-              <div class="table-wrap"><table>
-                <thead><tr><th>Market / asset</th><th>Side</th><th>Source price</th><th>Shares · value</th><th>Time / window age</th></tr></thead>
-                <tbody id="source-rows"><tr><td colspan="5" class="table-state">Waiting for source activity…</td></tr></tbody>
-              </table></div>
-              <div class="mobile-list" id="source-mobile"></div>
-            </article>
-            <article class="stream-panel paper-panel">
-              <header class="panel-heading">
-                <div><span class="paper-marker"></span><h3>Paper copies</h3></div><span class="panel-note">SIMULATED FILLS ONLY</span>
-              </header>
-              <div class="table-wrap"><table>
-                <thead><tr><th>Market / asset</th><th>Side</th><th>Requested → filled</th><th>Source → paper price</th><th>Status / lag</th></tr></thead>
-                <tbody id="copy-rows"><tr><td colspan="5" class="table-state">Waiting for paper copies…</td></tr></tbody>
-              </table></div>
-              <div class="mobile-list" id="copy-mobile"></div>
-            </article>
+        </section>
+
+        <section class="positions-section">
+          <div class="section-head">
+            <div><p class="eyebrow">OPEN PAPER POSITIONS</p><h2>Live exposure</h2></div>
+            <span id="position-count" class="count-chip">0 positions</span>
           </div>
-          <p class="stream-footnote"><span class="source-marker"></span> Source activity is observed on the public wallet. <span class="paper-marker"></span> Paper copies are local simulation records, not source-wallet trades.</p>
+          <div id="positions-list" class="positions-grid"><div class="empty-card">No open positions.</div></div>
         </section>
 
         <section class="lower-grid">
-          <article class="inference-panel">
-            <div class="section-heading compact-heading"><div><p class="eyebrow">READ WITH CAUTION</p><h2>Inferred patterns</h2></div><span class="inferred-tag">INFERRED</span></div>
-            <p class="inference-intro">Heuristics from observed samples—not confirmed intent or guaranteed outcomes.</p>
-            <div id="patterns-list" class="patterns-list"><p class="table-state">Waiting for inference data…</p></div>
-            <div class="inference-footer">
-              <div><span class="eyebrow">POSITION SIZING</span><strong id="sizing-note">—</strong><span class="inferred-tag small-tag">INFERRED</span></div>
-              <div><span class="eyebrow">TRADE CADENCE</span><strong id="cadence-note">—</strong><span class="inferred-tag small-tag">INFERRED</span></div>
+          <article class="panel chart-panel">
+            <div class="section-head"><div><p class="eyebrow">EQUITY TRACKING</p><h2>Net equity curve</h2></div><span class="chart-legend"><i></i> live equity <b></b> settled</span></div>
+            <div class="chart-wrap"><canvas id="equity-chart" aria-label="Paper account equity curve"></canvas><div id="chart-empty" class="chart-empty">Equity samples will appear as the paper account runs.</div></div>
+            <p class="chart-note">Live curve includes floating P&amp;L and estimated exit fees. Settled line updates only after cash ledger changes.</p>
+          </article>
+          <article class="panel risk-panel">
+            <div class="section-head"><div><p class="eyebrow">EXPOSURE CONTROL</p><h2>Portfolio limits</h2></div><span class="limit-chip">5% STRESS CAP</span></div>
+            <div class="limit-list">
+              <div><span>Gross notional</span><b id="gross-notional">—</b></div>
+              <div><span>Effective gross leverage</span><b id="gross-leverage">—</b></div>
+              <div><span>Initial margin estimate</span><b id="initial-margin">—</b></div>
+              <div><span>Free margin estimate</span><b id="free-margin">—</b></div>
+              <div><span>Peak-to-current drawdown</span><b id="drawdown">—</b></div>
+              <div><span>Exchange leverage tier</span><b id="leverage-tier">—</b></div>
             </div>
-            <p class="limits-note"><span>FEED LIMIT</span><span id="limits-note">Order type details are not exposed by the public feed.</span></p>
+            <p class="caveat">Initial margin is not a liquidation-price model. The public instrument feed does not expose maintenance-margin rules; modeled stress loss is not a survival guarantee.</p>
           </article>
         </section>
+
+        <section class="panel trades-panel">
+          <div class="section-head"><div><p class="eyebrow">FILL LEDGER</p><h2>Recent paper trades</h2></div><span class="table-caption">IOC book sweep · timestamps in your local time</span></div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Time</th><th>Asset</th><th>Action</th><th>Side</th><th>Qty</th><th>Fill price</th><th>Fee</th><th>Net realized</th><th>Order model</th></tr></thead>
+              <tbody id="trade-rows"><tr><td colspan="9" class="empty-row">No paper fills yet.</td></tr></tbody>
+            </table>
+          </div>
+          <div id="trade-mobile" class="trade-mobile"></div>
+        </section>
+
+        <details class="strategy-details panel">
+          <summary><span><p class="eyebrow">RULES AND LIMITATIONS</p><b>How the strategy works</b></span><i>+</i></summary>
+          <div class="details-body">
+            <div class="rule-grid">
+              <div><span>Signal</span><p>BTC 15-minute and 1-hour momentum must agree, normalized by recent 5-minute ATR. Only closed candles count.</p></div>
+              <div><span>Hedge</span><p>Long or short BTC with the least-aligned ETH/SOL trend on the other side. Hedge size uses rolling 5-minute beta, capped at 75% of the BTC notional.</p></div>
+              <div><span>Sizing</span><p>Pair notional is calculated so a BTC ±$10,000 shock plus beta/residual altcoin stress stays within 5% of current closed equity. No martingale or doubling.</p></div>
+              <div><span>Execution</span><p>Paper IOC marketable limits sweep visible depth with a 25 bps cap. Partial fills are recorded. Crypto fees use a disclosed 0.05% taker estimate when the public schedule omits crypto.</p></div>
+              <div><span>Exits</span><p>Exit on a 2R net target, a 1% equity round stop, two confirmed opposite-trend candles, three neutral candles, a 12-hour time limit, or a breached stress cap.</p></div>
+              <div><span>Compounding</span><p>Next-round sizing uses updated closed equity. Funding is estimated from the public rate and scheduled settlement time.</p></div>
+            </div>
+            <p class="strong-caveat">Paper simulation only. Public books can change before an order reaches the venue; fees are estimates for crypto, and real fills, funding, liquidation, outages, and losses may differ materially.</p>
+          </div>
+        </details>
+
+        <section class="panel event-panel">
+          <div class="section-head"><div><p class="eyebrow">SYSTEM NOTES</p><h2>Latest events</h2></div><span id="feed-lag" class="mono muted">—</span></div>
+          <div id="events-list" class="events-list"><p class="empty-row">Waiting for engine events.</p></div>
+        </section>
       </main>
-      <footer class="footer"><span>ANYCLAW <span class="footer-sep">/</span> OBSERVATION, NOT EXECUTION</span><span id="sample-markets">Public market data · heuristics labeled inferred</span></footer>
-      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+
+      <footer><span>ANYCLAW / PAPER PERPS SIMULATOR</span><span>No real order submission · No guaranteed outcome</span></footer>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
     </div>
   </body>
 </html>

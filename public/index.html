@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0d151b" />
-    <meta name="description" content="Paper-only BTC, ETH and SOL perpetual trend hedge monitor." />
+    <meta name="description" content="Paper-only BTC-long and ETH-short paired-spread simulator." />
     <title>Anyclaw · Perps Risk Lab</title>
     <link rel="stylesheet" href="/styles.css" />
     <script src="/app.js" defer></script>
@@ -26,14 +26,14 @@
       <main>
         <section class="hero">
           <div>
-            <p class="eyebrow">BTC CORE · ETH / SOL HEDGE · SIMULATED</p>
-            <h1>Trend, with a<br /><span>risk boundary.</span></h1>
-            <p class="hero-copy">A paper-only perpetuals strategy. Strong closed 5-minute BTC moves trigger entries; 15-minute momentum adds context while ETH/SOL provide the hedge. No live order path is loaded.</p>
+            <p class="eyebrow">BTC LONG · ETH SHORT · PAPER ONLY</p>
+            <h1>Trade the spread.<br /><span>Limit the adds.</span></h1>
+            <p class="hero-copy">A paper-only paired-spread strategy. It seeds a BTC-long/ETH-short pair, adds fixed-size matched tranches as the spread moves against it, and closes each tranche only after its net profit clears estimated fees.</p>
           </div>
           <aside class="mode-card">
             <div class="mode-row"><span class="pulse"></span><span>EXECUTION MODE</span></div>
             <strong>PAPER ONLY</strong>
-            <p>Book-depth IOC simulation · fees and funding included</p>
+              <p>Live mark-price spread · book-depth fills · fees and funding</p>
             <div class="mode-bottom">
               <span id="bot-status" class="status-chip">WAITING FOR FEEDS</span>
               <span id="mode-pause">Entries active</span>
@@ -60,31 +60,31 @@
           <div class="risk-reading"><span>Modeled loss</span><strong id="stress-loss">—</strong></div>
           <div class="risk-meter"><div id="risk-meter-fill"></div></div>
           <div class="risk-reading risk-cap"><span>5% equity cap</span><strong id="stress-cap">—</strong></div>
-          <div class="risk-foot" id="stress-note">Waiting for aligned BTC/ETH/SOL history.</div>
+          <div class="risk-foot" id="stress-note">Waiting for aligned BTC/ETH history.</div>
         </section>
 
         <section class="market-section">
           <div class="section-head">
-            <div><p class="eyebrow">MARKET CONTEXT</p><h2>Three live contracts</h2></div>
+            <div><p class="eyebrow">PAIR MARKETS</p><h2>BTC and ETH prices</h2></div>
             <span id="market-asof" class="mono muted">No market snapshot yet</span>
           </div>
           <div id="market-cards" class="market-grid">
-            <div class="empty-card">Waiting for Polymarket marks and reference candles…</div>
+            <div class="empty-card">Waiting for fresh BTC/ETH marks and beta…</div>
           </div>
         </section>
 
         <section class="signal-panel panel">
           <div class="section-head">
-            <div><p class="eyebrow">CURRENT DECISION</p><h2>Trend signal</h2></div>
+            <div><p class="eyebrow">CURRENT PAIR STATE</p><h2>BTC / ETH spread</h2></div>
             <span id="signal-badge" class="signal-badge neutral">WAITING</span>
           </div>
           <div class="signal-content">
-            <div class="signal-main"><strong id="signal-title">Waiting for fresh feeds</strong><p id="signal-reason">The strategy uses closed 5-minute candles only; no live candle lookahead.</p></div>
+            <div class="signal-main"><strong id="signal-title">Waiting for fresh feeds</strong><p id="signal-reason">Waiting for current BTC/ETH marks and rolling beta.</p></div>
             <div class="signal-facts">
-              <div><span>BTC 5m trigger</span><b id="signal-5m">—</b></div>
-              <div><span>BTC 15m context</span><b id="signal-15m">—</b></div>
-              <div><span>Relative edge</span><b id="signal-edge">—</b></div>
-              <div><span>Hedge beta</span><b id="signal-beta">—</b></div>
+              <div><span>Spread move from seed</span><b id="signal-5m">—</b></div>
+              <div><span>Next add level</span><b id="signal-15m">—</b></div>
+              <div><span>Matched tranches open</span><b id="signal-edge">—</b></div>
+              <div><span>ETH/BTC pair ratio</span><b id="signal-beta">—</b></div>
             </div>
           </div>
         </section>
@@ -132,12 +132,12 @@
           <summary><span><p class="eyebrow">RULES AND LIMITATIONS</p><b>How the strategy works</b></span><i>+</i></summary>
           <div class="details-body">
             <div class="rule-grid">
-              <div><span>Signal</span><p>A closed 5-minute BTC move of at least 0.5 ATR triggers; 15-minute momentum adjusts conviction but does not veto an entry. One-hour direction is context only. No lookahead.</p></div>
-              <div><span>Hedge</span><p>Long or short BTC with the weaker relative ETH/SOL trend on the other side. Hedge size uses rolling 5-minute beta, capped at 75% of the BTC notional.</p></div>
-              <div><span>Sizing</span><p>Pair notional is calculated so a BTC ±$10,000 shock plus beta/residual altcoin stress stays within 5% of current closed equity. No martingale or doubling.</p></div>
+              <div><span>Entry and add</span><p>When BTC/ETH marks and rolling beta are ready, seed LONG BTC / SHORT ETH. Add one fixed-size matched pair whenever the beta-adjusted live spread moves another 0.5% against the seed. Candle direction and shape do not trigger entries.</p></div>
+              <div><span>Matched exits</span><p>Close both legs of an individual tranche together only when its combined P&amp;L, after entry fees, estimated exit fees and funding, reaches at least 2× its estimated round-trip costs.</p></div>
+              <div><span>Sizing and risk</span><p>Each tranche uses up to 0.8% of equity in modeled shock risk. Stop adding at 4%; the existing 5% BTC ±$10,000/hour stress guard remains a hard flatten limit. Tranche sizes do not double.</p></div>
               <div><span>Execution</span><p>Paper IOC marketable limits sweep visible depth with a 25 bps cap. Partial fills are recorded. Crypto fees use a disclosed 0.05% taker estimate when the public schedule omits crypto.</p></div>
-              <div><span>Exits</span><p>Exit on a 2R net target, a 1% equity round stop, two confirmed opposite 5-minute signals, three neutral candles, a 12-hour time limit, or a breached stress cap.</p></div>
-              <div><span>Compounding</span><p>Next-round sizing uses updated closed equity. Funding is estimated from the public rate and scheduled settlement time.</p></div>
+              <div><span>Emergency exits</span><p>Flatten the full round at a 1% equity loss, a breached 5% stress cap, or after 12 hours. After a forced stop, wait five minutes before seeding again.</p></div>
+              <div><span>Compounding</span><p>New matched tranches size from current equity and remaining stress capacity. Funding is estimated from the public rate and scheduled settlement time.</p></div>
             </div>
             <p class="strong-caveat">Paper simulation only. Public books can change before an order reaches the venue; fees are estimates for crypto, and real fills, funding, liquidation, outages, and losses may differ materially.</p>
           </div>

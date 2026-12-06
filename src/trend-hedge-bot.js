@@ -12,6 +12,11 @@ const MAX_ROUNDS = 500;
 const MAX_SIGNALS = 500;
 const EPSILON = 1e-9;
 const FALLBACK_FEES = Object.freeze({ maker: 0.0002, taker: 0.0005 });
+const PAIR_ENTRY_STRESS_CAP_PCT = 0.04;
+const PAIR_TRANCHE_STRESS_PCT = 0.008;
+const PAIR_SPREAD_STEP_PCT = 0.005;
+const PAIR_PROFIT_COST_MULTIPLE = 2;
+const PAIR_STOP_COOLDOWN_MS = 5 * 60 * 1000;
 
 function round(value, digits = 8) {
   const factor = 10 ** digits;
@@ -194,9 +199,13 @@ function stressMetrics(state, account = accountSnapshot(state)) {
   }
   const btcShockPct = Number(state.risk.shockUsd) / btc.mark;
   const assetShockPct = { BTC: btcShockPct };
+  const heldAssets = new Set(state.positions.map((position) => position.baseAsset));
   for (const asset of ['ETH', 'SOL']) {
     const row = state.market.assets[asset];
-    if (!row || !row.betaReady) return { ready: false, loss: null, lossPct: null, cap: null, assetShockPct };
+    if ((!row || !row.betaReady) && (asset === 'ETH' || heldAssets.has(asset))) {
+      return { ready: false, loss: null, lossPct: null, cap: null, assetShockPct };
+    }
+    if (!row?.betaReady) continue;
     const projected = Math.abs(row.beta) * btcShockPct
       + 3 * Number(row.residualSigma || 0) * Math.sqrt(12);
     assetShockPct[asset] = Math.max(projected, Number(row.maxAbs1h || 0));
@@ -235,6 +244,7 @@ class TrendHedgeBot {
     this.clock = clock;
     this.intervalMs = Math.max(5000, Number(intervalMs) || 15000);
     this.state = store.load();
+    this.state.strategyRuntime ||= { cooldownUntil: null };
     this.instrumentRows = {};
     this.rawCandles = {};
     this.busy = false;
@@ -248,6 +258,14 @@ class TrendHedgeBot {
   event(type, message, extra = {}) {
     this.state.events.unshift({ at: this.clock(), type, message, ...extra });
     if (this.state.events.length > MAX_EVENTS) this.state.events.length = MAX_EVENTS;
+  }
+
+  requiredAssets() {
+    const assets = new Set(['BTC', 'ETH']);
+    for (const position of this.state.positions) {
+      if (ASSETS.includes(position.baseAsset)) assets.add(position.baseAsset);
+    }
+    return [...assets];
   }
 
   save() {
@@ -312,12 +330,13 @@ class TrendHedgeBot {
 
   async refreshMetadata(force = false) {
     const now = this.clock();
+    const assets = this.requiredAssets();
     if (!force && now - this.lastMetadataAt < 3600000
-      && Object.keys(this.instrumentRows).length === ASSETS.length) return;
+      && assets.every((asset) => this.instrumentRows[asset])) return;
     const [rows, fees] = await Promise.all([this.api.instruments(), this.api.fees()]);
     if (!Array.isArray(rows)) throw new Error('Polymarket instrument metadata is unavailable.');
     const mapped = {};
-    for (const asset of ASSETS) {
+    for (const asset of assets) {
       const row = rows.find((item) => item.instrument_type === 'perpetual'
         && item.category === 'crypto' && instrumentBase(item) === asset
         && String(item.symbol || '').toUpperCase() === `${asset}-USD`
@@ -331,7 +350,7 @@ class TrendHedgeBot {
       mapped[asset] = row;
     }
     this.instrumentRows = mapped;
-    this.state.market.instruments = Object.fromEntries(ASSETS.map((asset) => {
+    this.state.market.instruments = Object.fromEntries(assets.map((asset) => {
       const row = mapped[asset];
       return [asset, {
         id: Number(row.instrument_id),
@@ -352,7 +371,7 @@ class TrendHedgeBot {
     }));
     this.state.execution.feeSchedule = Array.isArray(fees?.fee_schedule)
       ? fees.fee_schedule : [];
-    for (const asset of ASSETS) {
+    for (const asset of assets) {
       feeRate(this.state, mapped[asset], 'TAKER', now);
     }
     this.lastMetadataAt = now;
@@ -360,15 +379,16 @@ class TrendHedgeBot {
 
   async refreshMarket() {
     const now = this.clock();
+    const assets = this.requiredAssets();
     const tickers = await this.api.tickers();
     if (!Array.isArray(tickers)) throw new Error('Polymarket mark-price feed is unavailable.');
     const byId = new Map(tickers.map((row) => [String(row.instrument_id), row]));
-    const candles = await Promise.all(ASSETS.map((asset) =>
+    const candles = await Promise.all(assets.map((asset) =>
       this.referenceApi.candles(asset, '5m', now, 288)));
-    const candleMap = Object.fromEntries(ASSETS.map((asset, index) => [asset, candles[index]]));
+    const candleMap = Object.fromEntries(assets.map((asset, index) => [asset, candles[index]]));
     const next = {};
     const tickerTimes = [];
-    for (const asset of ASSETS) {
+    for (const asset of assets) {
       const instrument = this.instrumentRows[asset];
       const ticker = byId.get(String(instrument.instrument_id));
       const mark = Number(ticker?.mark_price);
@@ -400,7 +420,7 @@ class TrendHedgeBot {
       };
       tickerTimes.push(at);
     }
-    for (const asset of ['ETH', 'SOL']) {
+    for (const asset of assets.filter((asset) => asset !== 'BTC')) {
       const beta = estimateBeta(this.rawCandles[asset], this.rawCandles.BTC, now, 144);
       next[asset].betaReady = beta.ready;
       next[asset].beta = beta.beta;
@@ -444,6 +464,8 @@ class TrendHedgeBot {
         position.fundingPnl = Number(position.fundingPnl || 0) + payment;
         if (this.state.currentRound?.id === position.roundId) {
           this.state.currentRound.fundingPnl = Number(this.state.currentRound.fundingPnl || 0) + payment;
+          const tranche = this.state.currentRound.tranches?.find((row) => row.id === position.trancheId);
+          if (tranche) tranche.fundingPnl = Number(tranche.fundingPnl || 0) + payment;
         }
         position.lastFundingAt = Number(previous.nextFundingAt) + (periods - 1) * interval;
         this.event('FUNDING_ESTIMATE',
@@ -458,46 +480,35 @@ class TrendHedgeBot {
 
   signal() {
     const btc = this.state.market.assets.BTC;
-    if (!btc?.trend?.ready) return { ready: false, direction: 0, reason: 'BTC trend is unavailable.' };
-    if (!btc.trend.direction) return {
-      ready: true, direction: 0, reason: 'No strong move on the latest closed 5-minute BTC candle; 15-minute trend is context only.',
-    };
-    const dir = btc.trend.direction;
-    const choices = ['ETH', 'SOL'].filter((asset) =>
-      this.state.market.assets[asset]?.betaReady
-      && this.state.market.assets[asset]?.trend?.ready);
-    if (choices.length < 2) return { ready: false, direction: 0, reason: 'ETH/SOL beta history is not ready.' };
-    const ranked = choices.map((asset) => ({
-      asset,
-      beta: this.state.market.assets[asset].beta,
-      relativeScore: this.state.market.assets[asset].trend.score * dir,
-      trend: this.state.market.assets[asset].trend,
-    })).sort((a, b) => a.relativeScore - b.relativeScore);
-    const hedge = ranked[0];
-    const relativeEdge = btc.trend.score * dir - hedge.relativeScore;
-    if (relativeEdge < 0.25) return {
-      ready: true,
-      direction: 0,
-      reason: 'BTC has no clear relative-strength edge over the candidate hedge.',
-      btcTrend: btc.trend,
-      candidateHedge: hedge,
-      relativeEdge,
-    };
+    const eth = this.state.market.assets.ETH;
+    if (!btc || btc.stale || !(btc.mark > 0) || !eth || eth.stale || !(eth.mark > 0)) {
+      return { ready: false, direction: 0, reason: 'Fresh BTC and ETH marks are required.' };
+    }
+    if (!eth.betaReady || !Number.isFinite(Number(eth.beta))) {
+      return { ready: false, direction: 0, reason: 'Rolling BTC/ETH beta is not ready.' };
+    }
+    const beta = Math.max(0.2, Math.min(1.5, Math.abs(Number(
+      this.state.currentRound?.hedgeBeta || eth.beta,
+    ))));
+    const hedgeRatio = Number(this.state.currentRound?.hedgeRatio) || beta;
+    const spread = Math.log(btc.mark) - beta * Math.log(eth.mark);
+    const spreadAnchor = Number(this.state.currentRound?.spreadAnchor);
+    const spreadPct = Number.isFinite(spreadAnchor) ? Math.expm1(spread - spreadAnchor) : 0;
+    const nextAddSpread = Number(this.state.currentRound?.nextAddSpread);
     return {
       ready: true,
-      direction: dir,
-      directionLabel: dir > 0 ? 'LONG BTC' : 'SHORT BTC',
-      hedgeAsset: hedge.asset,
-      hedgeDirection: dir > 0 ? 'SHORT' : 'LONG',
-      beta: hedge.beta,
-      hedgeFraction: Number(this.state.risk.hedgeFraction),
-      hedgeNotionalRatio: Math.max(0.2, Math.min(0.75,
-        Number(hedge.beta) * Number(this.state.risk.hedgeFraction))),
-      relativeEdge,
-      btcTrend: btc.trend,
-      hedgeTrend: hedge.trend,
-      reason: `${dir > 0 ? 'Long' : 'Short'} BTC 5-minute move; 15-minute momentum is context. Hedge with ${hedge.asset}, the weaker relative trend.`,
-      candleEnd: btc.trend.candleEnd,
+      direction: 1,
+      directionLabel: 'LONG BTC / SHORT ETH',
+      hedgeAsset: 'ETH',
+      hedgeDirection: 'SHORT',
+      beta,
+      hedgeNotionalRatio: hedgeRatio,
+      spread,
+      spreadPct,
+      nextAddSpread,
+      nextAddSpreadPct: Number.isFinite(nextAddSpread) && Number.isFinite(spreadAnchor)
+        ? Math.expm1(nextAddSpread - spreadAnchor) : null,
+      reason: 'Maintain the BTC-long/ETH-short spread. Entries and adds use live relative prices, not candle patterns.',
     };
   }
 
@@ -506,9 +517,11 @@ class TrendHedgeBot {
     if (!btc || !(btc.mark > 0)) return null;
     const btcShockPct = Number(this.state.risk.shockUsd) / btc.mark;
     const result = { BTC: btcShockPct };
+    const heldAssets = new Set(this.state.positions.map((position) => position.baseAsset));
     for (const asset of ['ETH', 'SOL']) {
       const row = this.state.market.assets[asset];
-      if (!row?.betaReady) return null;
+      if (!row?.betaReady && (asset === 'ETH' || heldAssets.has(asset))) return null;
+      if (!row?.betaReady) continue;
       result[asset] = Math.max(
         Math.abs(Number(row.beta)) * btcShockPct
           + 3 * Number(row.residualSigma || 0) * Math.sqrt(12),
@@ -524,7 +537,18 @@ class TrendHedgeBot {
     const hedgeRatio = Number(signal.hedgeNotionalRatio);
     const lossPerCoreNotional = shocks.BTC + hedgeRatio * shocks[signal.hedgeAsset];
     if (!(lossPerCoreNotional > 0)) return { ok: false, reason: 'Stress loss per notional is invalid.' };
-    const riskBudget = account.equity * Number(this.state.risk.shockLossCapPct);
+    const currentStress = stressMetrics(this.state, account);
+    if (!currentStress.ready) return { ok: false, reason: 'Current portfolio stress is not ready.' };
+    const entryStressCap = account.equity
+      * (Number(this.state.risk.pairEntryStressCapPct) || PAIR_ENTRY_STRESS_CAP_PCT);
+    const availableStress = Math.max(0, entryStressCap - currentStress.loss);
+    const riskBudget = Math.min(
+      account.equity * (Number(this.state.risk.pairTrancheStressPct) || PAIR_TRANCHE_STRESS_PCT),
+      availableStress,
+    );
+    if (!(riskBudget > 0)) {
+      return { ok: false, reason: 'The 4% entry stress budget is full; no additional pair tranche is allowed.' };
+    }
     const grossCapCore = account.equity * Number(this.state.risk.maxGrossLeverage)
       / (1 + hedgeRatio);
     let btcNotional = Math.min(riskBudget / lossPerCoreNotional, grossCapCore);
@@ -568,7 +592,7 @@ class TrendHedgeBot {
       instrument.instrument_id, this.clock());
   }
 
-  async openPair(signal, sizing, account) {
+  async openPair(signal, sizing, account, { isAdd = false } = {}) {
     const now = this.clock();
     const assets = ['BTC', signal.hedgeAsset];
     const books = await Promise.all(assets.map((asset) => this.freshBook(asset)));
@@ -597,32 +621,66 @@ class TrendHedgeBot {
       return false;
     }
 
-    const roundId = `round-${++this.state.roundCounter}`;
-    const roundRecord = {
+    const isNewRound = !this.state.currentRound;
+    const roundId = isNewRound
+      ? `round-${++this.state.roundCounter}` : this.state.currentRound.id;
+    const roundRecord = this.state.currentRound || {
       id: roundId,
       openedAt: now,
       startEquity: account.equity,
-      shockRiskBudget: sizing.riskBudget,
-      targetNetUsd: Math.max(account.equity * 0.02, this.estimatedRoundTripCosts(plans) * 2),
+      shockRiskBudget: account.equity
+        * (Number(this.state.risk.pairEntryStressCapPct) || PAIR_ENTRY_STRESS_CAP_PCT),
       stopNetUsd: -(account.equity * Number(this.state.risk.dailyStopPct)),
-      btcDirection: signal.directionLabel,
-      hedgeAsset: signal.hedgeAsset,
+      btcDirection: 'LONG BTC',
+      hedgeAsset: 'ETH',
       hedgeRatio: sizing.hedgeRatio,
-      plannedBtcNotional: sizing.btcNotional,
-      plannedHedgeNotional: sizing.hedgeNotional,
-      estimatedStressLoss: sizing.modeledStressLoss,
+      hedgeBeta: signal.beta,
+      spreadAnchor: signal.spread,
+      spreadStepPct: Number(this.state.risk.pairSpreadStepPct) || PAIR_SPREAD_STEP_PCT,
+      nextAddSpread: signal.spread
+        - (Number(this.state.risk.pairSpreadStepPct) || PAIR_SPREAD_STEP_PCT),
+      estimatedStressLoss: 0,
       realizedPnl: 0,
       fees: 0,
       fundingPnl: 0,
-      trendCandleEnd: signal.candleEnd,
-      relativeEdge: signal.relativeEdge,
+      tranches: [],
+      trancheCounter: 0,
       status: 'OPEN',
       exitReason: null,
-      lastEvaluatedCandleEnd: signal.candleEnd,
-      reversalBars: 0,
-      neutralBars: 0,
     };
-    this.state.currentRound = roundRecord;
+    if (isNewRound) this.state.currentRound = roundRecord;
+    const trancheNumber = Number(roundRecord.trancheCounter || 0) + 1;
+    const trancheId = `${roundId}-t${trancheNumber}`;
+    const trancheFeeTarget = this.estimatedRoundTripCosts(plans)
+      * (Number(this.state.risk.pairProfitCostMultiple) || PAIR_PROFIT_COST_MULTIPLE);
+    const tranche = {
+      id: trancheId,
+      number: trancheNumber,
+      openedAt: now,
+      spreadAtEntry: signal.spread,
+      beta: signal.beta,
+      hedgeRatio: sizing.hedgeRatio,
+      plannedBtcNotional: sizing.btcNotional,
+      plannedHedgeNotional: sizing.hedgeNotional,
+      modeledStressLoss: sizing.modeledStressLoss,
+      targetNetUsd: trancheFeeTarget,
+      realizedPnl: 0,
+      fees: 0,
+      fundingPnl: 0,
+      status: 'OPEN',
+      exitReason: null,
+      netPnl: null,
+    };
+    roundRecord.tranches.push(tranche);
+    roundRecord.trancheCounter = trancheNumber;
+    roundRecord.hedgeRatio = sizing.hedgeRatio;
+    roundRecord.hedgeBeta = signal.beta;
+    roundRecord.plannedBtcNotional = Number(roundRecord.plannedBtcNotional || 0)
+      + sizing.btcNotional;
+    roundRecord.plannedHedgeNotional = Number(roundRecord.plannedHedgeNotional || 0)
+      + sizing.hedgeNotional;
+    roundRecord.estimatedStressLoss = Number(roundRecord.estimatedStressLoss || 0)
+      + sizing.modeledStressLoss;
     let filledGross = 0;
     for (const plan of plans) {
       const { fill, asset, instrument, direction, feeRate: fee } = plan;
@@ -630,8 +688,9 @@ class TrendHedgeBot {
       const entryFee = fill.filledNotional * fee.rate;
       const leverage = asset === 'BTC' ? sizing.btcLeverage : sizing.hedgeLeverage;
       const position = {
-        id: `${roundId}-${asset.toLowerCase()}`,
+        id: `${trancheId}-${asset.toLowerCase()}`,
         roundId,
+        trancheId,
         instrumentId: Number(instrument.instrument_id),
         symbol: instrument.symbol,
         baseAsset: asset,
@@ -664,10 +723,12 @@ class TrendHedgeBot {
       this.state.account.cash -= entryFee;
       this.state.account.fees += entryFee;
       roundRecord.fees += entryFee;
+      tranche.fees += entryFee;
       filledGross += fill.filledNotional;
       this.addTrade({
         positionId: position.id,
         roundId,
+        trancheId,
         timestamp: now,
         symbol: position.symbol,
         asset,
@@ -689,20 +750,29 @@ class TrendHedgeBot {
       });
     }
 
-    const actualBtc = this.state.positions.find((position) => position.id === `${roundId}-btc`);
-    const actualHedge = this.state.positions.find((position) => position.id === `${roundId}-${signal.hedgeAsset.toLowerCase()}`);
+    if (!filledGross) {
+      roundRecord.tranches = roundRecord.tranches.filter((row) => row.id !== trancheId);
+      roundRecord.trancheCounter -= 1;
+      if (isNewRound) this.state.currentRound = null;
+      return false;
+    }
+    const actualBtc = this.state.positions.find((position) => position.id === `${trancheId}-btc`);
+    const actualHedge = this.state.positions.find((position) => position.id === `${trancheId}-${signal.hedgeAsset.toLowerCase()}`);
     const actualRatio = actualBtc && actualHedge
       ? actualHedge.quantity * this.state.market.assets[signal.hedgeAsset].mark
         / Math.max(EPSILON, actualBtc.quantity * this.state.market.assets.BTC.mark)
       : 0;
     if (!actualBtc || !actualHedge || Math.abs(actualRatio - sizing.hedgeRatio) > 0.2) {
-      roundRecord.status = 'CLOSING';
-      roundRecord.exitReason = 'HEDGE_INCOMPLETE';
-      this.event('HEDGE_INCOMPLETE',
-        'One leg was unfilled or the filled hedge ratio drifted; the bot will flatten any remaining leg.');
+      tranche.status = 'CLOSING';
+      tranche.exitReason = 'PAIR_FILL_MISMATCH';
+      this.state.strategyRuntime.cooldownUntil = now + PAIR_STOP_COOLDOWN_MS;
+      this.event('PAIR_FILL_MISMATCH',
+        'A pair tranche did not fill in its intended BTC/ETH ratio; it will be flattened.');
+      await this.closeTranche(tranche, 'PAIR_FILL_MISMATCH');
     } else {
-      this.event('PAIR_OPENED',
-        `${signal.directionLabel}; hedge ${signal.hedgeAsset} at ${actualRatio.toFixed(2)}× relative notional. Paper fills only.`);
+      if (isAdd) roundRecord.nextAddSpread -= Number(roundRecord.spreadStepPct || PAIR_SPREAD_STEP_PCT);
+      this.event(isAdd ? 'PAIR_TRANCHE_ADDED' : 'PAIR_SEEDED',
+        `${isAdd ? 'Added' : 'Opened'} matched tranche ${tranche.number}: LONG BTC / SHORT ETH at ${actualRatio.toFixed(2)}×. Paper only.`);
     }
     const updatedAccount = accountSnapshot(this.state, this.clock());
     const updatedStress = stressMetrics(this.state, updatedAccount);
@@ -711,10 +781,8 @@ class TrendHedgeBot {
     this.state.risk.stressStatus = !updatedStress.ready ? 'waiting'
       : updatedStress.withinCap ? 'within-cap' : 'over-cap';
     if (updatedStress.ready && !updatedStress.withinCap) {
-      roundRecord.status = 'CLOSING';
-      roundRecord.exitReason = 'STRESS_CAP';
+      await this.closeRound('STRESS_CAP');
     }
-    if (!filledGross) this.state.currentRound = null;
     return Boolean(filledGross);
   }
 
@@ -732,6 +800,20 @@ class TrendHedgeBot {
     if (this.state.trades.length > MAX_TRADES) this.state.trades.length = MAX_TRADES;
   }
 
+  trancheNetPnl(tranche) {
+    if (!tranche) return null;
+    let net = Number(tranche.realizedPnl || 0) - Number(tranche.fees || 0)
+      + Number(tranche.fundingPnl || 0);
+    for (const position of this.state.positions.filter((row) => row.trancheId === tranche.id)) {
+      const asset = this.state.market.assets[position.baseAsset];
+      if (!asset || asset.stale || !(asset.mark > 0)) return null;
+      const closeFee = feeRate(this.state, this.instrumentRows[position.baseAsset], 'TAKER', this.clock()).rate;
+      net += positionUnrealized(position, asset.mark)
+        - Number(position.quantity) * asset.mark * closeFee;
+    }
+    return net;
+  }
+
   roundNetPnl() {
     const round = this.state.currentRound;
     if (!round) return null;
@@ -745,6 +827,45 @@ class TrendHedgeBot {
         - Number(position.quantity) * asset.mark * closeFee;
     }
     return net;
+  }
+
+  async closeTranche(tranche, reason) {
+    if (!tranche || !this.state.currentRound) return false;
+    tranche.status = 'CLOSING';
+    tranche.exitReason = tranche.exitReason || reason;
+    for (const position of [...this.state.positions]
+      .filter((row) => row.trancheId === tranche.id && row.quantity > EPSILON)) {
+      try {
+        await this.closePosition(position, tranche.exitReason);
+      } catch (error) {
+        position.lastDecision = `Exit pending: ${error.message}`;
+        this.state.execution.lastError = error.message;
+      }
+    }
+    this.state.positions = this.state.positions.filter((position) => position.quantity > EPSILON);
+    if (this.state.positions.some((position) => position.trancheId === tranche.id)) return false;
+    tranche.closedAt = this.clock();
+    tranche.status = 'CLOSED';
+    tranche.netPnl = Number(tranche.realizedPnl || 0) - Number(tranche.fees || 0)
+      + Number(tranche.fundingPnl || 0);
+    this.event('PAIR_TRANCHE_CLOSED',
+      `Matched BTC/ETH tranche ${tranche.number} closed by ${tranche.exitReason}; net P&L $${tranche.netPnl.toFixed(2)}.`);
+    return true;
+  }
+
+  finishRound(reason) {
+    const round = this.state.currentRound;
+    if (!round) return;
+    if (this.state.positions.some((position) => position.roundId === round.id)) return;
+    round.closedAt = this.clock();
+    round.exitReason = reason;
+    round.netPnl = this.roundNetClosed(round.id);
+    round.status = 'CLOSED';
+    this.state.rounds.unshift({ ...round });
+    if (this.state.rounds.length > MAX_ROUNDS) this.state.rounds.length = MAX_ROUNDS;
+    this.event('ROUND_CLOSED',
+      `${round.id} closed by ${reason}; net P&L ${round.netPnl == null ? 'unknown' : `$${round.netPnl.toFixed(2)}`}.`);
+    this.state.currentRound = null;
   }
 
   async closePosition(position, reason) {
@@ -783,9 +904,15 @@ class TrendHedgeBot {
       round.realizedPnl = Number(round.realizedPnl || 0) + gross;
       round.fees = Number(round.fees || 0) + exitFee;
     }
+    const tranche = round?.tranches?.find((row) => row.id === position.trancheId);
+    if (tranche) {
+      tranche.realizedPnl = Number(tranche.realizedPnl || 0) + gross;
+      tranche.fees = Number(tranche.fees || 0) + exitFee;
+    }
     this.addTrade({
       positionId: position.id,
       roundId: position.roundId,
+      trancheId: position.trancheId || null,
       timestamp: this.clock(),
       symbol: position.symbol,
       asset: position.baseAsset,
@@ -812,6 +939,12 @@ class TrendHedgeBot {
     if (!round) return;
     round.status = 'CLOSING';
     round.exitReason = round.exitReason || reason;
+    for (const tranche of round.tranches || []) {
+      if (tranche.status !== 'CLOSED') {
+        tranche.status = 'CLOSING';
+        tranche.exitReason = tranche.exitReason || round.exitReason;
+      }
+    }
     for (const position of [...this.state.positions].filter((row) => row.roundId === round.id)) {
       try {
         await this.closePosition(position, round.exitReason);
@@ -822,14 +955,19 @@ class TrendHedgeBot {
     }
     this.state.positions = this.state.positions.filter((position) => position.quantity > EPSILON);
     if (this.state.positions.some((position) => position.roundId === round.id)) return;
-    const netPnl = this.roundNetClosed(round.id);
-    round.closedAt = this.clock();
-    round.netPnl = netPnl;
-    round.status = 'CLOSED';
-    this.state.rounds.unshift({ ...round });
-    if (this.state.rounds.length > MAX_ROUNDS) this.state.rounds.length = MAX_ROUNDS;
-    this.event('ROUND_CLOSED', `${round.id} closed by ${round.exitReason}; net P&L ${netPnl == null ? 'unknown' : `$${netPnl.toFixed(2)}`}.`);
-    this.state.currentRound = null;
+    for (const tranche of round.tranches || []) {
+      if (tranche.status !== 'CLOSED') {
+        tranche.status = 'CLOSED';
+        tranche.closedAt = this.clock();
+        tranche.exitReason = tranche.exitReason || round.exitReason;
+        tranche.netPnl = Number(tranche.realizedPnl || 0) - Number(tranche.fees || 0)
+          + Number(tranche.fundingPnl || 0);
+      }
+    }
+    if (['ROUND_STOP', 'STRESS_CAP', 'MAX_HOLD', 'PAIR_FILL_MISMATCH'].includes(round.exitReason)) {
+      this.state.strategyRuntime.cooldownUntil = this.clock() + PAIR_STOP_COOLDOWN_MS;
+    }
+    this.finishRound(round.exitReason);
   }
 
   roundNetClosed(roundId) {
@@ -849,28 +987,9 @@ class TrendHedgeBot {
     const net = this.roundNetPnl();
     if (net == null) return null;
     if (net <= round.stopNetUsd) return 'ROUND_STOP';
-    if (net >= round.targetNetUsd) return 'NET_TARGET';
+    if (!Array.isArray(round.tranches) && Number.isFinite(Number(round.targetNetUsd))
+      && net >= Number(round.targetNetUsd)) return 'NET_TARGET';
     if (this.clock() - round.openedAt > 12 * 60 * 60 * 1000) return 'MAX_HOLD';
-    const candleEnd = Number(signal.candleEnd || signal.btcTrend?.candleEnd || 0);
-    if (candleEnd && candleEnd !== round.lastEvaluatedCandleEnd) {
-      round.lastEvaluatedCandleEnd = candleEnd;
-      const original = String(round.btcDirection || '').includes('LONG') ? 1 : -1;
-      if (signal.direction && signal.direction !== original) {
-        round.reversalBars += 1;
-        round.neutralBars = 0;
-      } else if (signal.direction) {
-        round.reversalBars = 0;
-        round.neutralBars = 0;
-      } else if (!signal.direction) {
-        round.neutralBars += 1;
-        round.reversalBars = 0;
-      } else {
-        round.reversalBars = 0;
-        round.neutralBars = 0;
-      }
-      if (round.reversalBars >= 2) return 'TREND_REVERSAL';
-      if (round.neutralBars >= 3) return 'TREND_NEUTRAL';
-    }
     return null;
   }
 
@@ -885,31 +1004,94 @@ class TrendHedgeBot {
     this.state.signals.unshift({
       at: this.clock(),
       ready: signal.ready,
-      direction: signal.directionLabel || 'NEUTRAL',
+      direction: signal.directionLabel || 'WAITING',
       hedgeAsset: signal.hedgeAsset || null,
-      relativeEdge: signal.relativeEdge ?? null,
+      relativeEdge: null,
       reason: signal.reason,
-      candleEnd: signal.candleEnd || signal.btcTrend?.candleEnd || null,
+      spread: signal.spread ?? null,
+      spreadPct: signal.spreadPct ?? null,
+      nextAddSpread: this.state.currentRound?.nextAddSpread ?? null,
+      nextAddSpreadPct: signal.nextAddSpreadPct ?? null,
+      activeTranches: this.state.currentRound?.tranches?.filter((row) => row.status !== 'CLOSED').length || 0,
       stressLoss: stress.loss,
       stressCap: stress.cap,
     });
     if (this.state.signals.length > MAX_SIGNALS) this.state.signals.length = MAX_SIGNALS;
 
     if (this.state.currentRound) {
+      // A saved v1 round has no tranche ledger. Preserve and manage it with its
+      // original stress, round-stop and time guards; never add to a legacy round.
       const exit = this.shouldCloseRound(signal, stress, account);
-      if (exit) await this.closeRound(exit);
+      if (exit) {
+        await this.closeRound(exit);
+        return;
+      }
+      const round = this.state.currentRound;
+      if (!Array.isArray(round.tranches)) {
+        this.state.statusMessage = 'Managing the pre-update pair without adding risk.';
+        return;
+      }
+      for (const tranche of [...round.tranches]) {
+        if (tranche.status === 'CLOSING') {
+          await this.closeTranche(tranche, tranche.exitReason || 'PAIR_EXIT_PENDING');
+          continue;
+        }
+        if (tranche.status !== 'OPEN') continue;
+        const trancheNet = this.trancheNetPnl(tranche);
+        if (trancheNet != null && trancheNet >= Number(tranche.targetNetUsd || Infinity)) {
+          await this.closeTranche(tranche, 'TRANCHE_NET_AFTER_FEES');
+        }
+      }
+      const openTranches = round.tranches.filter((row) => row.status !== 'CLOSED');
+      if (!openTranches.length) {
+        this.finishRound('ALL_TRANCHES_REALIZED');
+        return;
+      }
+      if (this.state.paused) {
+        this.state.statusMessage = 'New pair adds paused; open tranches remain managed.';
+        return;
+      }
+      const addCooldownUntil = Number(this.state.strategyRuntime?.cooldownUntil || 0);
+      if (addCooldownUntil > this.clock()) {
+        this.state.statusMessage = `Pair additions paused until ${new Date(addCooldownUntil).toISOString()}.`;
+        return;
+      }
+      if (signal.ready && signal.spread <= Number(round.nextAddSpread)) {
+        const latestAccount = accountSnapshot(this.state, this.clock());
+        const sizing = this.sizeForSignal(signal, latestAccount);
+        if (!sizing.ok) {
+          this.state.statusMessage = sizing.reason;
+          this.event('PAIR_ADD_BLOCKED', sizing.reason);
+          return;
+        }
+        await this.openPair(signal, sizing, latestAccount, { isAdd: true });
+        return;
+      }
+      this.state.statusMessage = `BTC/ETH spread active; ${openTranches.length} matched tranche(s) open.`;
+      return;
+    }
+    if (this.state.positions.length) {
+      this.state.statusMessage = 'Unmatched saved positions detected; pausing new pair entries for safety.';
+      if (this.state.events[0]?.type !== 'ORPHAN_POSITION_GUARD') {
+        this.event('ORPHAN_POSITION_GUARD', this.state.statusMessage);
+      }
       return;
     }
     if (this.state.paused) {
-      this.state.statusMessage = 'Paper entries paused; open-risk management remains active.';
+      this.state.statusMessage = 'Paper pair entries paused.';
       return;
     }
-    if (!signal.ready || !signal.direction) {
-      this.state.statusMessage = signal.reason || 'Waiting for a 5-minute trigger.';
+    if (!signal.ready) {
+      this.state.statusMessage = signal.reason || 'Waiting for fresh BTC/ETH marks and beta.';
       return;
     }
     if (!stress.ready) {
-      this.state.statusMessage = 'Waiting for enough aligned 5-minute history to calculate the shock cap.';
+      this.state.statusMessage = 'Waiting for the BTC/ETH shock model.';
+      return;
+    }
+    const cooldownUntil = Number(this.state.strategyRuntime?.cooldownUntil || 0);
+    if (cooldownUntil > this.clock()) {
+      this.state.statusMessage = `Pair restart paused until ${new Date(cooldownUntil).toISOString()}.`;
       return;
     }
     const sizing = this.sizeForSignal(signal, account);
@@ -930,9 +1112,14 @@ class TrendHedgeBot {
       await this.evaluate();
       this.state.status = 'running';
       if (this.state.currentRound?.status === 'OPEN') {
-        this.state.statusMessage = `${this.state.currentRound.btcDirection}; hedged with ${this.state.currentRound.hedgeAsset}. Paper only.`;
+        if (Array.isArray(this.state.currentRound.tranches)) {
+          const active = this.state.currentRound.tranches.filter((row) => row.status !== 'CLOSED').length;
+          this.state.statusMessage = `LONG BTC / SHORT ETH · ${active} matched tranche(s) · paper only.`;
+        } else {
+          this.state.statusMessage = `Managing pre-update ${this.state.currentRound.btcDirection}, hedge ${this.state.currentRound.hedgeAsset}; no new adds.`;
+        }
       } else if (this.state.currentRound?.status === 'CLOSING') {
-        this.state.statusMessage = `Flattening the paper pair: ${this.state.currentRound.exitReason}.`;
+        this.state.statusMessage = `Closing the paper BTC/ETH pair: ${this.state.currentRound.exitReason}.`;
       }
       this.state.execution.feeStatus = Object.keys(this.state.execution.feeEstimates).length
         ? 'estimated' : 'live';
@@ -978,15 +1165,15 @@ class TrendHedgeBot {
       mode: 'PAPER_ONLY',
       liveOrderSubmission: false,
       strategy: {
-        id: this.state.strategyId,
-        name: 'Trend core with cross-asset hedge',
-        assets: ASSETS,
-        timeframe: '5m entry / 15m context; closed 5m candles',
-        entryRule: 'A 5m BTC move of at least 0.5 ATR triggers; 15m momentum adjusts conviction but is not a veto. Hedge with the weaker relative ETH/SOL trend.',
-        sizingRule: 'Risk-sized from closed equity; current portfolio stress loss capped at 5% under BTC ±$10,000/hour model.',
-        exitRule: '2R net target, 1% equity round stop, two-bar trend reversal, three neutral bars, or 12-hour time stop.',
+        id: 'anyclaw-btc-eth-paired-spread-v1',
+        name: 'BTC/ETH paired spread grid',
+        assets: ['BTC', 'ETH'],
+        timeframe: 'Live mark-price spread; no candle-direction trigger',
+        entryRule: 'Seed a matched LONG BTC / SHORT ETH pair when marks and rolling beta are ready; add fixed-size matched tranches every 0.5% adverse spread move.',
+        sizingRule: 'Each tranche uses up to 0.8% modeled shock risk; stop adding at 4% equity and retain the 5% hard stress guard.',
+        exitRule: 'Close each matched tranche only when combined net P&L reaches at least 2× estimated round-trip costs; 1% equity round stop and 12-hour maximum hold remain.',
         leverageRule: 'Use current per-instrument and notional-tier leverage ceiling; position notional remains stress-capped.',
-        executionRule: 'Paper IOC marketable-limit sweeps, 25 bps price cap, partial fills, taker fees and funding.',
+        executionRule: 'Paper IOC marketable-limit sweeps, 25 bps price cap, matched BTC/ETH fill validation, taker fees and funding.',
         noLiveOrders: true,
       },
       status: this.state.status,

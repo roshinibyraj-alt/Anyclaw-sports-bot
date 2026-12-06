@@ -63,10 +63,10 @@
       const archivedAt = marker.archivedAt ? `Archived ${time(marker.archivedAt, false)}.` : "Previous history retained.";
       const positionNote = Number.isFinite(Number(marker.previousOpenPositions))
         ? ` ${num(marker.previousOpenPositions, 0)} prior positions preserved.` : "";
-      setText("reset-detail", `${archivedAt}${positionNote} New strategy starts with a clean paper account.`);
+      setText("reset-detail", `${archivedAt}${positionNote} Current paper ledger and reset marker are preserved.`);
     } else {
-      setText("reset-title", "Fresh paper ledger");
-      setText("reset-detail", "Previous wallet-copy history remains unchanged.");
+      setText("reset-title", "Existing paper ledger preserved");
+      setText("reset-detail", "This strategy change does not clear the account, trades, or reset marker.");
     }
     setText("reset-balance", usd(snapshot.account?.startingCapital));
   }
@@ -121,8 +121,8 @@
     fill.style.width = `${ratio * 100}%`;
     fill.classList.toggle("over", Boolean(stress.ready && !stress.withinCap));
     const note = stress.ready
-      ? `${stress.withinCap ? "Within modeled cap." : "Over cap; bot will flatten."} Shock assumes BTC ±$${num(stress.btcShockUsd, 0)} and beta/residual-based ETH/SOL moves.`
-      : "Waiting for aligned BTC/ETH/SOL history.";
+      ? `${stress.withinCap ? "Within modeled cap." : "Over cap; bot will flatten."} Shock assumes BTC ±$${num(stress.btcShockUsd, 0)} and beta/residual-based ETH movement. Adds stop at 4%; hard cap stays 5%.`
+      : "Waiting for aligned BTC/ETH history.";
     setText("stress-note", note);
   }
 
@@ -133,7 +133,7 @@
     cards.replaceChildren();
     const assets = market.assets || {};
     const instruments = market.instruments || {};
-    for (const asset of ["BTC", "ETH", "SOL"]) {
+    for (const asset of ["BTC", "ETH"]) {
       const row = assets[asset];
       const meta = instruments[asset];
       if (!row) continue;
@@ -148,14 +148,9 @@
       price.textContent = usd(row.mark, asset === "BTC" ? 1 : asset === "ETH" ? 2 : 3);
       top.append(identity, price);
       card.append(top);
-      const trend = row.trend || {};
-      const trendRow = document.createElement("div");
-      trendRow.className = `trend-row ${trend.direction > 0 ? "up" : trend.direction < 0 ? "down" : "flat"}`;
-      trendRow.innerHTML = `<span>5m ${percent(trend.ret5m)}</span><span>15m context ${percent(trend.ret15m)}</span><b>${trend.directionLabel || "—"}</b>`;
-      card.append(trendRow);
       const facts = document.createElement("div");
       facts.className = "market-facts";
-      facts.innerHTML = `<div><span>Funding / hr</span><b>${percent(row.fundingRate, 4)}</b></div><div><span>Max tier</span><b>${num(meta?.maxLeverage, 0)}×</b></div><div><span>ATR / price</span><b>${percent(trend.atrPct, 3)}</b></div><div><span>Mark age</span><b>${row.markAt ? `${num(Date.now() - row.markAt, 0)} ms` : "—"}</b></div>`;
+      facts.innerHTML = `<div><span>Funding / hr</span><b>${percent(row.fundingRate, 4)}</b></div><div><span>Max tier</span><b>${num(meta?.maxLeverage, 0)}×</b></div><div><span>Beta to BTC</span><b>${asset === "BTC" ? "1.00×" : `${num(row.beta, 2)}×`}</b></div><div><span>Mark age</span><b>${row.markAt ? `${num(Date.now() - row.markAt, 0)} ms` : "—"}</b></div>`;
       card.append(facts);
       cards.append(card);
     }
@@ -164,29 +159,27 @@
 
   function renderSignal(snapshot) {
     const signal = snapshot.currentSignal || {};
-    const btc = snapshot.market?.assets?.BTC?.trend || {};
-    const hedge = signal.hedgeAsset ? snapshot.market?.assets?.[signal.hedgeAsset] : null;
-    const active = signal.direction && signal.direction !== "NEUTRAL";
+    const active = Boolean(signal.ready);
     const badge = $("signal-badge");
-    badge.className = `signal-badge ${active ? signal.direction.includes("LONG") ? "long" : "short" : "neutral"}`;
-    badge.textContent = active ? signal.direction : "WAIT";
-    setText("signal-title", active
-      ? `${signal.direction} · hedge ${signal.hedgeAsset} ${signal.direction.includes("LONG") ? "SHORT" : "LONG"}`
-      : "No entry signal");
-    setText("signal-reason", signal.reason || snapshot.statusMessage || "Waiting for the next closed candle.");
-    setText("signal-5m", percent(btc.ret5m));
-    setText("signal-15m", percent(btc.ret15m));
-    setText("signal-edge", Number.isFinite(Number(signal.relativeEdge)) ? num(signal.relativeEdge, 2) : "—");
-    setText("signal-beta", hedge && Number.isFinite(Number(hedge.beta)) ? `${num(hedge.beta, 2)}×` : "—");
+    badge.className = `signal-badge ${active ? "long" : "neutral"}`;
+    badge.textContent = active ? (snapshot.currentRound ? "PAIR OPEN" : "PAIR READY") : "WAIT";
+    setText("signal-title", active ? "LONG BTC / SHORT ETH" : "Waiting for fresh BTC/ETH data");
+    setText("signal-reason", signal.reason || snapshot.statusMessage || "Waiting for BTC/ETH marks and beta.");
+    setText("signal-5m", percent(signal.spreadPct, 3));
+    setText("signal-15m", percent(signal.nextAddSpreadPct, 3));
+    setText("signal-edge", num(signal.activeTranches, 0));
+    setText("signal-beta", Number.isFinite(Number(signal.hedgeNotionalRatio))
+      ? `${num(signal.hedgeNotionalRatio, 2)}×` : "—");
   }
 
   function renderPositions(snapshot) {
     const positions = Array.isArray(snapshot.positions) ? snapshot.positions : [];
     const container = $("positions-list");
-    setText("position-count", `${positions.length} ${positions.length === 1 ? "leg" : "legs"}`);
+    const trancheCount = new Set(positions.map((position) => position.trancheId || position.id)).size;
+    setText("position-count", `${positions.length} legs · ${trancheCount} matched pairs`);
     container.replaceChildren();
     if (!positions.length) {
-      container.innerHTML = '<div class="empty-card">No open positions. The bot is waiting for a strong 5-minute BTC move and enough relative edge.</div>';
+      container.innerHTML = '<div class="empty-card">No open pair yet. A seed tranche starts when BTC/ETH marks and beta are ready.</div>';
       return;
     }
     for (const position of positions) {
@@ -201,7 +194,7 @@
       card.className = `position-card ${position.direction.toLowerCase()}`;
       const header = document.createElement("div");
       header.className = "position-head";
-      header.innerHTML = `<div><span class="position-symbol">${position.baseAsset}-USD</span><span class="direction-pill">${position.direction}</span></div><span class="position-leverage">${num(position.leverage, 0)}× tier cap</span>`;
+      header.innerHTML = `<div><span class="position-symbol">${position.baseAsset}-USD</span><span class="direction-pill">${position.direction}</span></div><span class="position-leverage">${position.trancheId ? `Tranche ${position.trancheId.split("-").at(-1)}` : "Legacy"} · ${num(position.leverage, 0)}×</span>`;
       card.append(header);
       const grid = document.createElement("div");
       grid.className = "position-grid";

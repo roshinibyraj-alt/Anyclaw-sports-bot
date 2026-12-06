@@ -68,6 +68,7 @@ function instrument(id, asset, price) {
 }
 
 function setupBot(now = 2_000_000_000_000) {
+  let currentNow = now;
   const instruments = {
     BTC: instrument(6, 'BTC', 50000),
     ETH: instrument(7, 'ETH', 2500),
@@ -105,7 +106,7 @@ function setupBot(now = 2_000_000_000_000) {
       const price = Number(row.mark_price);
       return {
         instrument_id: id,
-        timestamp: now,
+        timestamp: currentNow,
         sequence: id,
         bids: [[price * 0.9999, 10], [price * 0.9998, 10]],
         asks: [[price * 1.0001, 10], [price * 1.0002, 10]],
@@ -116,10 +117,13 @@ function setupBot(now = 2_000_000_000_000) {
     api,
     referenceApi: {},
     store: { load: () => state, save: () => {} },
-    clock: () => now,
+    clock: () => currentNow,
   });
   bot.instrumentRows = instruments;
-  return { bot, state, instruments, now };
+  return {
+    bot, state, instruments, now,
+    advance: (ms) => { currentNow += ms; },
+  };
 }
 
 test('closed-candle normalization excludes the current candle and duplicate starts', () => {
@@ -156,21 +160,16 @@ test('small 5-minute moves stay neutral even when broader context is available',
   assert.equal(trend.normalized5m, 0);
 });
 
-test('the BTC entry signal does not require 15-minute or 1-hour alignment', () => {
+test('the BTC/ETH pair signal ignores candle direction and uses a live spread', () => {
   const { bot, state, now } = setupBot();
-  state.market.assets.BTC.trend = {
-    ready: true,
-    direction: 1,
-    directionLabel: 'UP',
-    ret5m: 0.002,
-    ret15m: -0.003,
-    ret1h: -0.01,
-    score: 0.8,
-    candleEnd: now - 300000,
-  };
+  state.market.assets.BTC.trend = { ready: false, direction: 0 };
   const signal = bot.signal();
   assert.equal(signal.direction, 1);
-  assert.match(signal.reason, /5-minute/);
+  assert.equal(signal.directionLabel, 'LONG BTC / SHORT ETH');
+  assert.equal(signal.hedgeAsset, 'ETH');
+  assert.equal(signal.hedgeDirection, 'SHORT');
+  assert.equal(Number.isFinite(signal.spread), true);
+  assert.match(signal.reason, /not candle patterns/);
 });
 
 test('beta estimate is positive for aligned asset returns and tracks the sample', () => {
@@ -216,20 +215,13 @@ test('missing crypto fee row uses an explicitly estimated tier-zero taker rate',
   assert.match(state.execution.feeEstimates.crypto, /Estimated tier-0/);
 });
 
-test('stress sizing fits the 5% equity budget for a BTC 10k shock', () => {
+test('each new pair tranche stays inside the 0.8% risk slice and 4% entry budget', () => {
   const { bot, state } = setupBot();
   const account = accountSnapshot(state, 2_000_000_000_000);
-  const signal = {
-    direction: 1,
-    directionLabel: 'LONG BTC',
-    hedgeAsset: 'SOL',
-    hedgeDirection: 'SHORT',
-    beta: 1.1,
-    hedgeNotionalRatio: 0.55,
-  };
+  const signal = bot.signal();
   const sizing = bot.sizeForSignal(signal, account);
   assert.equal(sizing.ok, true);
-  assert.ok(sizing.modeledStressLoss <= account.equity * 0.05 + 1e-7);
+  assert.ok(sizing.modeledStressLoss <= account.equity * 0.008 + 1e-7);
   assert.ok(sizing.btcNotional > 0);
   assert.ok(sizing.hedgeNotional > 0);
   assert.equal(sizing.btcLeverage, 50);
@@ -246,8 +238,10 @@ test('paper pair opens with book-swept fees, and no live order path is required'
     hedgeDirection: 'SHORT',
     hedgeNotionalRatio: 0.5,
     relativeEdge: 0.7,
+    beta: 0.5,
+    spread: Math.log(50000) - 0.5 * Math.log(2500),
     candleEnd: now - 1,
-    reason: 'BTC trend stronger; hedge with ETH.',
+    reason: 'Matched BTC/ETH pair seed.',
   };
   const sizing = {
     ok: true,
@@ -263,6 +257,10 @@ test('paper pair opens with book-swept fees, and no live order path is required'
   await bot.openPair(signal, sizing, accountSnapshot(state, now));
   assert.equal(state.positions.length, 2);
   assert.equal(state.currentRound.status, 'OPEN');
+  assert.equal(state.currentRound.tranches.length, 1);
+  assert.equal(state.positions.every((position) => position.trancheId === state.currentRound.tranches[0].id), true);
+  assert.equal(state.currentRound.exitReason, null);
+  assert.equal(state.risk.stressStatus, 'within-cap');
   assert.ok(state.account.fees > 0);
   assert.ok(state.trades.every((trade) => trade.orderType === 'IOC_MARKETABLE_LIMIT'));
   assert.ok(state.positions.every((position) => position.quantity > 0));
@@ -278,8 +276,10 @@ test('round close records exit fills, fees and clears the open pair', async () =
     hedgeDirection: 'SHORT',
     hedgeNotionalRatio: 0.5,
     relativeEdge: 0.7,
+    beta: 0.5,
+    spread: Math.log(50000) - 0.5 * Math.log(2500),
     candleEnd: now - 1,
-    reason: 'BTC trend stronger; hedge with ETH.',
+    reason: 'Matched BTC/ETH pair seed.',
   };
   const sizing = {
     ok: true, btcNotional: 200, hedgeNotional: 100, hedgeRatio: 0.5,
@@ -291,4 +291,98 @@ test('round close records exit fills, fees and clears the open pair', async () =
   assert.equal(state.currentRound, null);
   assert.equal(state.rounds[0].status, 'CLOSED');
   assert.ok(state.trades.some((trade) => trade.action === 'CLOSE_FILL'));
+});
+
+test('the live spread seeds, adds one matched tranche on an adverse 0.5% move, then waits', async () => {
+  const { bot, state, instruments, advance } = setupBot();
+  await bot.evaluate();
+  assert.equal(state.currentRound.tranches.length, 1);
+  assert.deepEqual(state.positions.map((position) => position.direction).sort(), ['LONG', 'SHORT']);
+  assert.equal(state.positions.find((position) => position.baseAsset === 'BTC').direction, 'LONG');
+  assert.equal(state.positions.find((position) => position.baseAsset === 'ETH').direction, 'SHORT');
+
+  const adverseBtc = 50000 * Math.exp(-0.006);
+  instruments.BTC.mark_price = adverseBtc;
+  state.market.assets.BTC.mark = adverseBtc;
+  advance(15000);
+  await bot.evaluate();
+
+  assert.equal(state.currentRound.tranches.length, 2);
+  assert.equal(state.positions.length, 4);
+  assert.equal(state.currentRound.tranches[1].number, 2);
+  assert.equal(state.currentRound.nextAddSpread < state.currentRound.tranches[1].spreadAtEntry, true);
+  assert.equal(state.positions.filter((position) => position.trancheId === state.currentRound.tranches[1].id).length, 2);
+});
+
+test('a profitable tranche closes both legs only after fee-adjusted target is met', async () => {
+  const { bot, state, instruments, advance } = setupBot();
+  await bot.evaluate();
+  const tranche = state.currentRound.tranches[0];
+  const target = tranche.targetNetUsd;
+  assert.ok(target > 0);
+
+  const favorableBtc = 50000 * Math.exp(0.01);
+  instruments.BTC.mark_price = favorableBtc;
+  state.market.assets.BTC.mark = favorableBtc;
+  advance(15000);
+  await bot.evaluate();
+
+  assert.equal(state.positions.length, 0);
+  assert.equal(state.currentRound, null);
+  assert.equal(state.rounds[0].tranches[0].status, 'CLOSED');
+  assert.equal(state.rounds[0].tranches[0].exitReason, 'TRANCHE_NET_AFTER_FEES');
+  const closes = state.trades.filter((trade) => trade.action === 'CLOSE_FILL');
+  assert.deepEqual(new Set(closes.map((trade) => trade.asset)), new Set(['BTC', 'ETH']));
+  assert.ok(state.rounds[0].tranches[0].netPnl >= target - 0.02);
+});
+
+test('a mismatched partial leg is flattened and pauses further seeding', async () => {
+  const { bot, state, now } = setupBot();
+  const originalBook = bot.api.book;
+  bot.api.book = async (id) => {
+    if (id !== 7) return originalBook(id);
+    return {
+      instrument_id: id,
+      timestamp: now,
+      bids: [[2499.75, 0.00001]],
+      asks: [[2500.25, 0.00001]],
+    };
+  };
+  await bot.evaluate();
+  assert.equal(state.positions.length, 0);
+  assert.equal(state.currentRound.tranches[0].status, 'CLOSED');
+  assert.equal(state.currentRound.tranches[0].exitReason, 'PAIR_FILL_MISMATCH');
+  assert.ok(state.strategyRuntime.cooldownUntil > now);
+});
+
+test('the hard stress guard still flattens an open paired round', async () => {
+  const { bot, state, advance } = setupBot();
+  await bot.evaluate();
+  assert.equal(state.positions.length, 2);
+  state.risk.shockLossCapPct = 0.001;
+  advance(15000);
+  await bot.evaluate();
+  assert.equal(state.positions.length, 0);
+  assert.equal(state.currentRound, null);
+  assert.equal(state.rounds[0].exitReason, 'STRESS_CAP');
+  assert.ok(state.strategyRuntime.cooldownUntil > 0);
+});
+
+test('strategy initialization preserves the existing paper account and reset marker', () => {
+  const { bot, state, now } = setupBot();
+  state.account.cash = 4876.54;
+  state.trades.push({ id: 'existing-trade', action: 'CLOSE_FILL' });
+  state.rounds.push({ id: 'existing-round', status: 'CLOSED' });
+  state.historyReset = { requestId: 'preserve-marker', archived: true, archivedAt: '2026-01-01T00:00:00.000Z' };
+  const migrated = new TrendHedgeBot({
+    api: bot.api,
+    referenceApi: {},
+    store: { load: () => state, save: () => {} },
+    clock: () => now,
+  });
+  assert.equal(migrated.state.account.cash, 4876.54);
+  assert.equal(migrated.state.trades[0].id, 'existing-trade');
+  assert.equal(migrated.state.rounds[0].id, 'existing-round');
+  assert.equal(migrated.state.historyReset.requestId, 'preserve-marker');
+  assert.ok(migrated.state.strategyRuntime);
 });

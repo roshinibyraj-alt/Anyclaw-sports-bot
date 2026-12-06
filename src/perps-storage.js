@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
+// Keep the on-disk ledger identity stable so strategy revisions do not reset the user's account.
 const STRATEGY_ID = 'anyclaw-trend-cross-hedge-v1';
 const RESET_REQUEST_ID = 'anyclaw-perps-reset-20261206-v1';
 const DEFAULT_LEGACY_WALLET = '0xeebde7a0e019a63e6b476eb425505b7b3e6eba30';
@@ -54,6 +55,10 @@ function freshState(now = Date.now(), capital = startingCapital(), archive = nul
       shockUsd: 10000,
       shockWindow: '1 hour',
       shockLossCapPct: 0.05,
+      pairEntryStressCapPct: 0.04,
+      pairTrancheStressPct: 0.008,
+      pairSpreadStepPct: 0.005,
+      pairProfitCostMultiple: 2,
       currentStressLoss: 0,
       currentStressLossPct: 0,
       stressStatus: 'waiting',

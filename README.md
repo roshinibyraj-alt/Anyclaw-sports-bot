@@ -23,7 +23,7 @@ Stress-loss figures are model outputs, not promises that the account will surviv
 
 ## Ledger migration
 
-The wallet-copy ledger remains separately archived. This release uses a new one-time reset request ID: it archives the current perps ledger, then starts a fresh $5,000 paper ledger with empty positions, trades, rounds and equity history. The persistent data directory must remain attached so the archive and new ledger survive deploys.
+The wallet-copy ledger remains separately archived. This release uses a new one-time reset request ID: when `PERPS_STARTUP_RESET_ID` matches that ID, startup archives the current perps ledger, then starts a fresh $5,000 paper ledger with empty positions, trades, rounds and equity history. The operation is idempotent; later restarts see the saved marker and do not reset again. The token-protected reset endpoint remains available. The persistent data directory must remain attached so the archive and new ledger survive deploys.
 
 Railway should keep `DATA_DIR=/data` and its existing persistent volume. No exchange credentials or secrets are required.
 

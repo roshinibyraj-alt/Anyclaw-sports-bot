@@ -93,6 +93,39 @@ test('one-time reset archives the current ledger and starts a fresh $5,000 accou
   assert.equal(storage.resetCurrentLedger(restored).alreadyReset, true);
 });
 
+test('armed startup reset archives the saved ledger once and is idempotent', () => {
+  const before = storage.loadState();
+  const archivePath = path.join(tempDir, 'archive', `perps-ledger-before-${storage.RESET_REQUEST_ID}.json`);
+  fs.rmSync(archivePath, { force: true });
+  before.historyReset.requestId = 'anyclaw-perps-reset-before-startup-v1';
+  before.account.cash = 4900;
+  before.positions = [{ id: 'startup-position-1' }];
+  before.trades = [{ id: 'startup-trade-1' }];
+  before.rounds = [{ id: 'startup-round-1' }];
+  fs.writeFileSync(storage.statePath(), JSON.stringify(before), { mode: 0o600 });
+  process.env.PERPS_STARTUP_RESET_ID = storage.RESET_REQUEST_ID;
+
+  const reset = storage.loadState(1700000002000);
+  assert.equal(reset.historyReset.requestId, storage.RESET_REQUEST_ID);
+  assert.equal(reset.historyReset.archived, true);
+  assert.equal(reset.historyReset.previousOpenPositions, 1);
+  assert.equal(reset.historyReset.previousTradeCount, 1);
+  assert.equal(reset.historyReset.previousRoundCount, 1);
+  assert.equal(reset.account.startingCapital, 5000);
+  assert.equal(reset.account.cash, 5000);
+  assert.equal(reset.positions.length, 0);
+  assert.equal(reset.trades.length, 0);
+  assert.equal(reset.rounds.length, 0);
+  const archived = JSON.parse(fs.readFileSync(archivePath, 'utf8'));
+  assert.equal(archived.trades[0].id, 'startup-trade-1');
+
+  const again = storage.loadState(1700000003000);
+  assert.equal(again.historyReset.requestId, storage.RESET_REQUEST_ID);
+  assert.equal(again.account.cash, 5000);
+  assert.equal(again.positions.length, 0);
+});
+
 test.after(() => {
+  delete process.env.PERPS_STARTUP_RESET_ID;
   fs.rmSync(tempDir, { recursive: true, force: true });
 });

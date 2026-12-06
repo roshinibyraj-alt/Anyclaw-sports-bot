@@ -1,8 +1,8 @@
 {
-  "name": "polymarket-wallet-copy-paper",
+  "name": "anyclaw-perps-trend-hedge-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only Polymarket wallet observer, trade copier, and strategy analysis dashboard",
+  "description": "Paper-only BTC, ETH and SOL perpetual trend hedge simulator",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

@@ -1,57 +1,42 @@
-# Polymarket Wallet Copy — Paper Only
+# Anyclaw BTC / ETH / SOL Perps — Paper Only
 
-This app observes completed public trades from a Polymarket wallet, simulates copying new trades against the visible public order book, and summarizes repeated behavior as descriptive strategy clues.
+This service simulates a BTC-led perpetual trend strategy with an ETH or SOL cross-asset hedge. It does not sign transactions, authenticate to a trading account, submit orders, or place live trades.
 
-The prior live order-entry code has been removed. This replacement has no private-key, CLOB-authentication, signing, or order-submission module. Every state and status label is paper-only.
+## Data and execution
 
-## What it does
+- Perpetual marks, instrument metadata, funding rates, fee schedules, and visible books come from Polymarket's public Perps API.
+- Closed 5-minute reference candles come from Hyperliquid's public info API. A stale or missing mark, book, or candle blocks new entries.
+- Entries and exits are simulated as IOC marketable-limit orders that sweep visible book depth, with a 25 bps price cap. Partial fills are recorded; the simulation never assumes a passive maker order filled just because a price was touched.
+- Crypto fee rows are not always present in the public fee response. When absent, the dashboard labels the tier-0 estimate of 0.05% taker / 0.02% maker; this strategy uses taker fills. Funding uses the last public rate and scheduled funding time. Both may differ from an actual account's charges.
+- The current public instrument feed exposes maximum leverage and notional risk tiers, but not maintenance-margin formulas. The paper account reports initial-margin estimates, not liquidation prices.
 
-- Polls Polymarket Data API v2 for public completed trades from `SOURCE_WALLET`.
-- On first run, stores a recent sample for analysis but does **not** replay those old trades into the paper ledger.
-- For each new observed trade, tries to simulate the same share amount at the then-current visible CLOB book:
-  - Source BUY: paper sweeps visible asks.
-  - Source SELL: paper sells no more than the matching shares held.
-- Tracks source fill price separately from simulated copy fill price and reports the observed-feed-to-copy delay.
-- Uses Polymarket's public token fee-rate endpoint to estimate taker fees. If the fee cannot be read, it flags that copy and the account fee status rather than claiming a fee-free result.
-- Refreshes visible bids and checks Gamma market resolution for paper holdings.
-- Detects descriptive patterns such as repeated buys, two-outcome exposure, price averaging, late-window fills, and changes in trade size/cadence.
-- Persists the paper ledger as atomic JSON files under `DATA_DIR`.
+## Strategy
 
-Strategy detections are statistical descriptions, not proof of the wallet's intent. Public activity only exposes completed fills; it cannot reveal private signals, unfilled orders, or reliably establish whether an original order was a resting limit or a marketable order. The copy simulation uses the live public book after the source fill appears, so it can be slower and receive a different price. It does not simulate maker rebates.
+1. Use BTC's last closed 15-minute and 1-hour returns. Both must point in the same direction, and each volatility-normalized score must be at least 0.5.
+2. Compare ETH and SOL against the BTC direction. If BTC has at least a 0.25 normalized-score edge over the least-aligned alt, enter BTC in its trend direction and hedge with that ETH/SOL contract in the opposite direction.
+3. Estimate hedge beta from up to 144 aligned 5-minute returns. Hedge notional is beta-adjusted, starts at half beta, and is clamped to 20%–75% of BTC notional.
+4. Size the pair so the sum of per-leg adverse stress losses is at most 5% of current equity for BTC +/-$10,000 in one hour and beta/residual-based ETH/SOL moves. Gross exposure is also capped at 2x equity. New positions use the current contract risk-tier leverage ceiling, but the notional cap—not maximum leverage—sets the actual risk.
+5. Do not double down or add to losing positions. Close the whole pair on a 2R net target (at least twice estimated round-trip costs), a 1%-of-equity round stop, two confirmed opposite BTC trend candles, three neutral candles, a 12-hour time stop, or a breached modeled stress cap.
+6. Recalculate sizing from closed account equity after the round is fully closed. This is compounding in the paper ledger; it is not a profit guarantee.
 
-## Run locally
+Stress-loss figures are model outputs, not promises that the account will survive every move. Real gaps, spread changes, outages, funding changes, correlation breaks, and liquidation rules can produce losses beyond the modeled scenario.
 
-Requires Node.js 20 or newer. There are no runtime npm dependencies.
+## Ledger migration
+
+The Anyclaw wallet-copy ledger is no longer loaded by the application. On the first start of the perps strategy, the app copies the existing `state-<wallet>.json` to `DATA_DIR/archive/legacy-wallet-copy-ledger.json` when present, leaves the source file untouched, and creates a separate `perps-trend-cross-hedge-v1.json` ledger. The fresh perps balance defaults to $5,000 and can be changed with `PERPS_START_BALANCE`.
+
+Railway should keep `DATA_DIR=/data` and its existing persistent volume. No exchange credentials or secrets are required.
+
+## Run and verify
 
 ```sh
-SOURCE_WALLET=0xeebde7a0e019a63e6b476eb425505b7b3e6eba30 npm start
+npm test
+npm start
 ```
 
-The dashboard is served from `/`. Health and data endpoints:
+- Dashboard: `/`
+- Health: `/api/health` and `/api/healthz`
+- Read-only state: `/api/snapshot` and `/api/state`
+- Paper controls: `POST /api/perps/pause` and `POST /api/perps/resume`
 
-- `GET /api/health`
-- `GET /api/snapshot`
-- `GET /api/events` (server-sent updates)
-- `POST /api/copier/pause`
-- `POST /api/copier/resume`
-
-## Railway setup
-
-1. Connect this repository to a Railway Node service. `railway.json` provides the Nixpacks build, `npm start`, and `/api/health` health check.
-2. Add a persistent Railway volume mounted at `/data`.
-3. Set `DATA_DIR=/data`.
-4. Set or confirm `SOURCE_WALLET`, `PAPER_START_BALANCE`, `COPY_MULTIPLIER`, and `POLL_INTERVAL_MS`.
-5. Deploy the service. `PORT` is supplied by Railway.
-
-No API keys, private keys, wallet signer, or live-trading variables are required.
-
-## Environment
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `SOURCE_WALLET` | Provided public wallet | Wallet activity to observe |
-| `PAPER_START_BALANCE` | `10000` | Starting simulated cash in USDC |
-| `COPY_MULTIPLIER` | `1` | Paper share quantity relative to each observed fill |
-| `POLL_INTERVAL_MS` | `1000` | Minimum time between public activity checks; errors back off |
-| `DATA_DIR` | `./data` | Directory for durable paper ledger files |
-| `PORT` | `3000` | HTTP port; Railway sets this automatically |
+The HTTP API contains no live order-submission route.

@@ -1,0 +1,166 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
+const STRATEGY_ID = 'anyclaw-trend-cross-hedge-v1';
+const RESET_REQUEST_ID = 'anyclaw-perps-reset-20261206-v1';
+const DEFAULT_LEGACY_WALLET = '0xeebde7a0e019a63e6b476eb425505b7b3e6eba30';
+
+function startingCapital() {
+  const configured = Number(process.env.PERPS_START_BALANCE || 5000);
+  return Number.isFinite(configured) && configured >= 100 ? configured : 5000;
+}
+
+function freshState(now = Date.now(), capital = startingCapital(), archive = null) {
+  return {
+    schemaVersion: 1,
+    strategyId: STRATEGY_ID,
+    createdAt: now,
+    updatedAt: now,
+    status: 'starting',
+    statusMessage: 'Waiting for fresh Polymarket Perps marks and reference candles.',
+    paused: false,
+    account: {
+      startingCapital: capital,
+      cash: capital,
+      realizedPnl: 0,
+      fees: 0,
+      fundingPnl: 0,
+      peakEquity: capital,
+      maxDrawdown: 0,
+    },
+    market: {
+      asOf: null,
+      referenceAsOf: null,
+      feedStatus: 'waiting',
+      referenceStatus: 'waiting',
+      assets: {},
+      instruments: {},
+    },
+    execution: {
+      mode: 'PAPER_ONLY',
+      orderModel: 'IOC marketable-limit simulation against visible depth',
+      feeStatus: 'waiting',
+      feeSchedule: [],
+      feeEstimates: {},
+      lastError: null,
+      latencyMs: null,
+      configuredLeverage: {},
+      lastBooks: {},
+    },
+    risk: {
+      shockUsd: 10000,
+      shockWindow: '1 hour',
+      shockLossCapPct: 0.05,
+      currentStressLoss: 0,
+      currentStressLossPct: 0,
+      stressStatus: 'waiting',
+      maxGrossLeverage: 2,
+      dailyStopPct: 0.01,
+      takeProfitR: 2,
+      hedgeFraction: 0.5,
+    },
+    positions: [],
+    trades: [],
+    rounds: [],
+    signals: [],
+    events: [],
+    equityCurve: [{ at: now, equity: capital, settledEquity: capital }],
+    tradeCounter: 0,
+    roundCounter: 0,
+    currentRound: null,
+    historyReset: {
+      requestId: RESET_REQUEST_ID,
+      archived: Boolean(archive?.archived),
+      archiveFile: archive?.fileName || null,
+      archivedAt: archive?.archivedAt || null,
+      previousOpenPositions: archive?.openPositions ?? null,
+      previousStartingBalance: archive?.startingBalance ?? null,
+      at: now,
+    },
+    persistence: { enabled: true, error: null, lastSavedAt: null },
+  };
+}
+
+function statePath() {
+  return path.join(DATA_DIR, 'perps-trend-cross-hedge-v1.json');
+}
+
+function legacyPath(wallet = process.env.SOURCE_WALLET || DEFAULT_LEGACY_WALLET) {
+  const suffix = String(wallet).trim().toLowerCase().replace(/^0x/, '');
+  return path.join(DATA_DIR, `state-${suffix}.json`);
+}
+
+function archiveLegacyLedger() {
+  const source = legacyPath();
+  if (!fs.existsSync(source)) return { archived: false, fileName: null };
+  const archiveDir = path.join(DATA_DIR, 'archive');
+  fs.mkdirSync(archiveDir, { recursive: true });
+  const fileName = 'legacy-wallet-copy-ledger.json';
+  const destination = path.join(archiveDir, fileName);
+  const temporary = `${destination}.${process.pid}.tmp`;
+  let summary = {};
+  try {
+    const saved = JSON.parse(fs.readFileSync(source, 'utf8'));
+    summary = {
+      startingBalance: Number(saved?.paper?.startingBalance) || null,
+      openPositions: Object.values(saved?.paper?.positions || {})
+        .filter((position) => position?.status === 'open' && Number(position?.shares) > 0).length,
+    };
+  } catch {
+    // The byte-for-byte archive below remains the source of truth if parsing fails.
+  }
+  fs.copyFileSync(source, temporary);
+  fs.renameSync(temporary, destination);
+  return {
+    archived: true,
+    fileName: `archive/${fileName}`,
+    archivedAt: new Date().toISOString(),
+    ...summary,
+  };
+}
+
+function validateState(state) {
+  return Boolean(state && state.schemaVersion === 1 && state.strategyId === STRATEGY_ID
+    && state.account && Array.isArray(state.positions) && Array.isArray(state.trades)
+    && Array.isArray(state.rounds) && state.risk);
+}
+
+function loadState(now = Date.now()) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const file = statePath();
+  if (fs.existsSync(file)) {
+    const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!validateState(state)) {
+      throw new Error('Saved perps ledger does not match the active strategy; refusing to overwrite it.');
+    }
+    return state;
+  }
+  const archive = archiveLegacyLedger();
+  return freshState(now, startingCapital(), archive);
+}
+
+function saveState(state) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const destination = statePath();
+  const temporary = `${destination}.${process.pid}.tmp`;
+  state.updatedAt = Date.now();
+  fs.writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
+  fs.renameSync(temporary, destination);
+  state.persistence.lastSavedAt = state.updatedAt;
+}
+
+module.exports = {
+  DATA_DIR,
+  STRATEGY_ID,
+  RESET_REQUEST_ID,
+  freshState,
+  statePath,
+  legacyPath,
+  archiveLegacyLedger,
+  validateState,
+  loadState,
+  saveState,
+};

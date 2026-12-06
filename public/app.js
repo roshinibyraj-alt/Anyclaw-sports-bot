@@ -191,14 +191,22 @@
     if (activeTranches.length && Number.isFinite(Number(round?.nextAddSpread))) {
       const threshold = Number(round.nextAddSpread);
       const current = Number(signal.spread);
-      nextLevel.textContent = `At or below ${num(threshold, 6)}`;
-      if (Number.isFinite(current)) {
-        const distance = current > threshold ? Math.abs(Math.expm1(threshold - current)) * 100 : 0;
+      const thresholdFromSeed = Number(signal.nextAddSpreadPct);
+      const currentFromSeed = Number(signal.spreadPct);
+      if (Number.isFinite(thresholdFromSeed)) {
+        nextLevel.textContent = `At ${percent(thresholdFromSeed, 2)} from seed or lower`;
+      } else {
+        nextLevel.textContent = `At or below ${num(threshold, 6)}`;
+      }
+      if (Number.isFinite(current) && Number.isFinite(currentFromSeed) && Number.isFinite(thresholdFromSeed)) {
+        const distance = Math.max(0, thresholdFromSeed - currentFromSeed);
         nextNote.textContent = current <= threshold
           ? "Level reached; the bot still checks risk and fill quality."
-          : `Current spread ${num(current, 6)} · about ${percent(distance / 100, 2)} lower to trigger.`;
+          : `Now ${percent(currentFromSeed, 2)} from seed · about ${percent(distance, 2)} more adverse to trigger.`;
+      } else if (Number.isFinite(current) && current <= threshold) {
+        nextNote.textContent = "Level reached; the bot still checks risk and fill quality.";
       } else {
-        nextNote.textContent = "The add level is checked against the live BTC/ETH spread.";
+        nextNote.textContent = "This add level is based on the live BTC/ETH spread, not a candle.";
       }
     } else if (snapshot.paused) {
       nextLevel.textContent = "No add while paused";
@@ -220,13 +228,17 @@
       setText("pair-progress-note", activeTranches.length === 1
         ? "Current estimate after entry fees, funding and estimated exit fees."
         : `${activeTranches.length} open pairs; each closes independently at its own target.`);
-      $("pair-progress-fill").style.width = `${progress}%`;
+      const progressFill = $("pair-progress-fill");
+      progressFill.style.width = `${progress}%`;
+      progressFill.parentElement.setAttribute("aria-valuenow", String(Math.round(progress)));
       targetCard.classList.remove("hidden");
     } else {
       setText("pair-net-now", "No pair open");
       setText("close-target", "—");
       setText("pair-progress-note", "A net target appears after a pair opens.");
-      $("pair-progress-fill").style.width = "0%";
+      const progressFill = $("pair-progress-fill");
+      progressFill.style.width = "0%";
+      progressFill.parentElement.setAttribute("aria-valuenow", "0");
       targetCard.classList.add("hidden");
     }
     setText("round-stop", round?.stopNetUsd != null ? usd(round.stopNetUsd) : "—");

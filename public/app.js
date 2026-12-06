@@ -59,11 +59,15 @@
   function renderReset(snapshot) {
     const marker = snapshot.historyReset || {};
     if (marker.archived) {
-      setText("reset-title", "Wallet-copy history archived · perps ledger reset");
+      setText("reset-title", "Previous paper ledger archived · fresh ledger started");
       const archivedAt = marker.archivedAt ? `Archived ${time(marker.archivedAt, false)}.` : "Previous history retained.";
-      const positionNote = Number.isFinite(Number(marker.previousOpenPositions))
-        ? ` ${num(marker.previousOpenPositions, 0)} prior positions preserved.` : "";
-      setText("reset-detail", `${archivedAt}${positionNote} Current paper ledger and reset marker are preserved.`);
+      const counts = [
+        marker.previousOpenPositions != null && Number.isFinite(Number(marker.previousOpenPositions)) ? `${num(marker.previousOpenPositions, 0)} prior positions` : null,
+        marker.previousTradeCount != null && Number.isFinite(Number(marker.previousTradeCount)) ? `${num(marker.previousTradeCount, 0)} trades` : null,
+        marker.previousRoundCount != null && Number.isFinite(Number(marker.previousRoundCount)) ? `${num(marker.previousRoundCount, 0)} rounds` : null,
+      ].filter(Boolean);
+      const archiveNote = counts.length ? ` Archived ${counts.join(" · ")}.` : "";
+      setText("reset-detail", `${archivedAt}${archiveNote} New paper history starts from the balance shown.`);
     } else {
       setText("reset-title", "Existing paper ledger preserved");
       setText("reset-detail", "This strategy change does not clear the account, trades, or reset marker.");
@@ -113,6 +117,9 @@
   function renderRisk(snapshot) {
     const risk = snapshot.risk || {};
     const stress = risk.stress || {};
+    const hardCapPct = Number(risk.shockLossCapPct);
+    const entryCapPct = Number(risk.pairEntryStressCapPct);
+    setText("risk-limit-chip", `${snapshot.strategy?.marginMode === "CROSS" ? "CROSS MARGIN" : "MARGIN"} · ${Number.isFinite(hardCapPct) ? `${num(hardCapPct * 100, 0)}% STRESS CAP` : "—"}`);
     setText("stress-loss", stress.ready ? usd(stress.loss) : "—");
     setText("stress-cap", stress.ready ? usd(stress.cap) : "—");
     const ratio = stress.ready && Number(stress.cap) > 0
@@ -121,7 +128,7 @@
     fill.style.width = `${ratio * 100}%`;
     fill.classList.toggle("over", Boolean(stress.ready && !stress.withinCap));
     const note = stress.ready
-      ? `${stress.withinCap ? "Within modeled cap." : "Over cap; bot will flatten."} Shock assumes BTC ±$${num(stress.btcShockUsd, 0)} and beta/residual-based ETH movement. Adds stop at 4%; hard cap stays 5%.`
+      ? `${stress.withinCap ? "Within modeled cap." : "Over cap; bot will flatten."} Shock assumes BTC ±$${num(stress.btcShockUsd, 0)} and beta/residual-based ETH movement. New adds stop at ${Number.isFinite(entryCapPct) ? num(entryCapPct * 100, 0) : "—"}% aggregate stress.`
       : "Waiting for aligned BTC/ETH history.";
     setText("stress-note", note);
   }
@@ -148,6 +155,10 @@
     const round = snapshot.currentRound;
     const positions = Array.isArray(snapshot.positions) ? snapshot.positions : [];
     const signal = snapshot.currentSignal || {};
+    const maxTranches = Number(snapshot.strategy?.maxTranches || snapshot.risk?.maxPairTranches || 10);
+    const usedTranches = round
+      ? Math.max(Number(round.trancheCounter) || 0, Array.isArray(round.tranches) ? round.tranches.length : 0)
+      : 0;
     const tranches = Array.isArray(round?.tranches) ? round.tranches : [];
     const openTranches = tranches.filter((tranche) => tranche.status !== "CLOSED");
     const activeTranches = openTranches.filter((tranche) =>
@@ -167,7 +178,7 @@
       badgeClass = "paused";
     } else if (activeTranches.length) {
       title = `Holding ${activeTranches.length} matched pair${activeTranches.length === 1 ? "" : "s"}`;
-      copy = "BTC long and ETH short are managed together. The bot closes each pair only after its combined net result reaches its target, or a round risk/time limit requires an exit.";
+      copy = `${usedTranches}/${maxTranches} total pairs used · shared cross margin. BTC long and ETH short are managed together; each pair closes at its net target or a round risk/time limit.`;
       badge = "PAIR OPEN";
       badgeClass = "open";
     } else if (positions.length || (round && round.status === "CLOSING")) {
@@ -188,7 +199,10 @@
 
     const nextLevel = $("next-add-level");
     const nextNote = $("next-add-note");
-    if (activeTranches.length && Number.isFinite(Number(round?.nextAddSpread))) {
+    if (activeTranches.length && usedTranches >= maxTranches) {
+      nextLevel.textContent = `${usedTranches} / ${maxTranches} tranches used`;
+      nextNote.textContent = "Maximum reached; existing pairs are still managed for exits.";
+    } else if (activeTranches.length && Number.isFinite(Number(round?.nextAddSpread))) {
       const threshold = Number(round.nextAddSpread);
       const current = Number(signal.spread);
       const thresholdFromSeed = Number(signal.nextAddSpreadPct);
@@ -242,8 +256,9 @@
       targetCard.classList.add("hidden");
     }
     setText("round-stop", round?.stopNetUsd != null ? usd(round.stopNetUsd) : "—");
+    const risk = snapshot.risk || {};
     setText("action-foot", round
-      ? "The round can also close at its 1% equity stop, the 5% modeled stress guard, or the 12-hour limit. Paper estimates are not a liquidation guarantee."
+      ? `The round can also close at its ${percent(risk.dailyStopPct, 0)} equity stop, the ${percent(risk.shockLossCapPct, 0)} modeled stress guard, or the 12-hour limit. Paper estimates are not a liquidation guarantee.`
       : "Each pair is one BTC leg plus one ETH leg. No live orders are submitted.");
   }
 
@@ -288,7 +303,12 @@
     setText("signal-reason", signal.reason || snapshot.statusMessage || "Waiting for BTC/ETH marks and beta.");
     setText("signal-5m", percent(signal.spreadPct, 3));
     setText("signal-15m", percent(signal.nextAddSpreadPct, 3));
-    setText("signal-edge", num(signal.activeTranches, 0));
+    const round = snapshot.currentRound;
+    const used = round
+      ? Math.max(Number(round.trancheCounter) || 0, Array.isArray(round.tranches) ? round.tranches.length : 0)
+      : 0;
+    const max = Number(snapshot.strategy?.maxTranches || snapshot.risk?.maxPairTranches || 10);
+    setText("signal-edge", `${num(used, 0)} / ${num(max, 0)}`);
     setText("signal-beta", Number.isFinite(Number(signal.hedgeNotionalRatio))
       ? `${num(signal.hedgeNotionalRatio, 2)}×` : "—");
   }

@@ -70,12 +70,19 @@ test('one-time reset archives the current ledger and starts a fresh $5,000 accou
   assert.equal(reset.historyReset.archived, true);
   assert.equal(reset.historyReset.previousStartingBalance, 4800);
   assert.equal(reset.historyReset.previousOpenPositions, 2);
+  assert.equal(reset.historyReset.previousTradeCount, 1);
+  assert.equal(reset.historyReset.previousRoundCount, 1);
   assert.equal(reset.account.startingCapital, 5000);
   assert.equal(reset.account.cash, 5000);
   assert.equal(reset.positions.length, 0);
   assert.equal(reset.trades.length, 0);
   assert.equal(reset.rounds.length, 0);
   assert.equal(reset.currentRound, null);
+  assert.equal(reset.risk.pairTrancheStressPct, 0.08);
+  assert.equal(reset.risk.pairEntryStressCapPct, 0.8);
+  assert.equal(reset.risk.shockLossCapPct, 0.8);
+  assert.equal(reset.risk.maxPairTranches, 10);
+  assert.equal(reset.risk.marginMode, 'CROSS');
   assert.equal(archived.trades[0].id, 'before-reset-trade');
   assert.equal(archived.rounds[0].id, 'before-reset-round');
 

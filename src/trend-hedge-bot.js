@@ -12,8 +12,9 @@ const MAX_ROUNDS = 500;
 const MAX_SIGNALS = 500;
 const EPSILON = 1e-9;
 const FALLBACK_FEES = Object.freeze({ maker: 0.0002, taker: 0.0005 });
-const PAIR_ENTRY_STRESS_CAP_PCT = 0.04;
-const PAIR_TRANCHE_STRESS_PCT = 0.008;
+const PAIR_ENTRY_STRESS_CAP_PCT = 0.8;
+const PAIR_TRANCHE_STRESS_PCT = 0.08;
+const PAIR_MAX_TRANCHES = 10;
 const PAIR_SPREAD_STEP_PCT = 0.005;
 const PAIR_PROFIT_COST_MULTIPLE = 2;
 const PAIR_STOP_COOLDOWN_MS = 5 * 60 * 1000;
@@ -168,6 +169,7 @@ function accountSnapshot(state, now = Date.now()) {
   const totalPnl = equity - state.account.startingCapital;
   const grossLeverage = equity > 0 ? openNotional / equity : null;
   return {
+    marginMode: 'CROSS',
     startingCapital: state.account.startingCapital,
     cash: state.account.cash,
     equity: Number.isFinite(equity) ? equity : null,
@@ -534,6 +536,19 @@ class TrendHedgeBot {
   sizeForSignal(signal, account) {
     const shocks = this.stressScenario();
     if (!shocks || !(account.equity > 0)) return { ok: false, reason: 'Stress model is not ready.' };
+    const currentRound = this.state.currentRound;
+    const maxTranches = Math.max(1, Math.floor(
+      Number(this.state.risk.maxPairTranches) || PAIR_MAX_TRANCHES,
+    ));
+    const usedTranches = currentRound
+      ? Math.max(
+        Number(currentRound.trancheCounter) || 0,
+        Array.isArray(currentRound.tranches) ? currentRound.tranches.length : 0,
+      )
+      : 0;
+    if (currentRound && usedTranches >= maxTranches) {
+      return { ok: false, reason: `The ${maxTranches}-tranche limit is reached; no additional pair is allowed.` };
+    }
     const hedgeRatio = Number(signal.hedgeNotionalRatio);
     const lossPerCoreNotional = shocks.BTC + hedgeRatio * shocks[signal.hedgeAsset];
     if (!(lossPerCoreNotional > 0)) return { ok: false, reason: 'Stress loss per notional is invalid.' };
@@ -547,7 +562,8 @@ class TrendHedgeBot {
       availableStress,
     );
     if (!(riskBudget > 0)) {
-      return { ok: false, reason: 'The 4% entry stress budget is full; no additional pair tranche is allowed.' };
+      const capPct = Math.round((entryStressCap / account.equity) * 100);
+      return { ok: false, reason: `The ${capPct}% entry stress budget is full; no additional pair tranche is allowed.` };
     }
     const grossCapCore = account.equity * Number(this.state.risk.maxGrossLeverage)
       / (1 + hedgeRatio);
@@ -1057,6 +1073,17 @@ class TrendHedgeBot {
         return;
       }
       if (signal.ready && signal.spread <= Number(round.nextAddSpread)) {
+        const maxTranches = Math.max(1, Math.floor(
+          Number(this.state.risk.maxPairTranches) || PAIR_MAX_TRANCHES,
+        ));
+        const usedTranches = Math.max(
+          Number(round.trancheCounter) || 0,
+          Array.isArray(round.tranches) ? round.tranches.length : 0,
+        );
+        if (usedTranches >= maxTranches) {
+          this.state.statusMessage = `Maximum ${maxTranches} matched tranches used; managing open pairs only.`;
+          return;
+        }
         const latestAccount = accountSnapshot(this.state, this.clock());
         const sizing = this.sizeForSignal(signal, latestAccount);
         if (!sizing.ok) {
@@ -1114,7 +1141,14 @@ class TrendHedgeBot {
       if (this.state.currentRound?.status === 'OPEN') {
         if (Array.isArray(this.state.currentRound.tranches)) {
           const active = this.state.currentRound.tranches.filter((row) => row.status !== 'CLOSED').length;
-          this.state.statusMessage = `LONG BTC / SHORT ETH · ${active} matched tranche(s) · paper only.`;
+          const used = Math.max(
+            Number(this.state.currentRound.trancheCounter) || 0,
+            this.state.currentRound.tranches.length,
+          );
+          const max = Math.max(1, Math.floor(
+            Number(this.state.risk.maxPairTranches) || PAIR_MAX_TRANCHES,
+          ));
+          this.state.statusMessage = `LONG BTC / SHORT ETH · ${used}/${max} pairs used · ${active} open · cross margin · paper only.`;
         } else {
           this.state.statusMessage = `Managing pre-update ${this.state.currentRound.btcDirection}, hedge ${this.state.currentRound.hedgeAsset}; no new adds.`;
         }
@@ -1167,10 +1201,12 @@ class TrendHedgeBot {
       strategy: {
         id: 'anyclaw-btc-eth-paired-spread-v1',
         name: 'BTC/ETH paired spread grid',
+        marginMode: 'CROSS',
+        maxTranches: PAIR_MAX_TRANCHES,
         assets: ['BTC', 'ETH'],
         timeframe: 'Live mark-price spread; no candle-direction trigger',
-        entryRule: 'Seed a matched LONG BTC / SHORT ETH pair when marks and rolling beta are ready; add fixed-size matched tranches every 0.5% adverse spread move.',
-        sizingRule: 'Each tranche uses up to 0.8% modeled shock risk; stop adding at 4% equity and retain the 5% hard stress guard.',
+        entryRule: 'Seed a matched LONG BTC / SHORT ETH pair when marks and rolling beta are ready; add up to 10 total matched tranches every 0.5% adverse spread move.',
+        sizingRule: 'Each tranche uses up to 8% of equity in modeled shock risk; the aggregate entry budget and hard stress guard are both 80%.',
         exitRule: 'Close each matched tranche only when combined net P&L reaches at least 2× estimated round-trip costs; 1% equity round stop and 12-hour maximum hold remain.',
         leverageRule: 'Use current per-instrument and notional-tier leverage ceiling; position notional remains stress-capped.',
         executionRule: 'Paper IOC marketable-limit sweeps, 25 bps price cap, matched BTC/ETH fill validation, taker fees and funding.',

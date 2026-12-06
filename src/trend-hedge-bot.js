@@ -15,7 +15,7 @@ const FALLBACK_FEES = Object.freeze({ maker: 0.0002, taker: 0.0005 });
 const PAIR_ENTRY_STRESS_CAP_PCT = 0.8;
 const PAIR_TRANCHE_STRESS_PCT = 0.08;
 const PAIR_MAX_TRANCHES = 10;
-const PAIR_SPREAD_STEP_PCT = 0.005;
+const PAIR_SPREAD_STEP_PCT = 0.001;
 const PAIR_PROFIT_COST_MULTIPLE = 2;
 const PAIR_STOP_COOLDOWN_MS = 5 * 60 * 1000;
 
@@ -1205,7 +1205,7 @@ class TrendHedgeBot {
         maxTranches: PAIR_MAX_TRANCHES,
         assets: ['BTC', 'ETH'],
         timeframe: 'Live mark-price spread; no candle-direction trigger',
-        entryRule: 'Seed a matched LONG BTC / SHORT ETH pair when marks and rolling beta are ready; add up to 10 total matched tranches every 0.5% adverse spread move.',
+        entryRule: 'Seed a matched LONG BTC / SHORT ETH pair when marks and rolling beta are ready; add up to 10 total matched tranches every 0.1% adverse spread move.',
         sizingRule: 'Each tranche uses up to 8% of equity in modeled shock risk; the aggregate entry budget and hard stress guard are both 80%.',
         exitRule: 'Close each matched tranche only when combined net P&L reaches at least 2× estimated round-trip costs; 1% equity round stop and 12-hour maximum hold remain.',
         leverageRule: 'Use current per-instrument and notional-tier leverage ceiling; position notional remains stress-capped.',

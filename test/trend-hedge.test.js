@@ -322,7 +322,7 @@ test('round close records exit fills, fees and clears the open pair', async () =
   assert.ok(state.trades.some((trade) => trade.action === 'CLOSE_FILL'));
 });
 
-test('the live spread seeds, adds one matched tranche on an adverse 0.5% move, then waits', async () => {
+test('the live spread seeds, waits above -0.10%, then adds one matched tranche', async () => {
   const { bot, state, instruments, advance } = setupBot();
   await bot.evaluate();
   assert.equal(state.currentRound.tranches.length, 1);
@@ -330,7 +330,14 @@ test('the live spread seeds, adds one matched tranche on an adverse 0.5% move, t
   assert.equal(state.positions.find((position) => position.baseAsset === 'BTC').direction, 'LONG');
   assert.equal(state.positions.find((position) => position.baseAsset === 'ETH').direction, 'SHORT');
 
-  const adverseBtc = 50000 * Math.exp(-0.006);
+  const shallowBtc = 50000 * Math.exp(-0.0009);
+  instruments.BTC.mark_price = shallowBtc;
+  state.market.assets.BTC.mark = shallowBtc;
+  advance(15000);
+  await bot.evaluate();
+  assert.equal(state.currentRound.tranches.length, 1);
+
+  const adverseBtc = 50000 * Math.exp(-0.0011);
   instruments.BTC.mark_price = adverseBtc;
   state.market.assets.BTC.mark = adverseBtc;
   advance(15000);

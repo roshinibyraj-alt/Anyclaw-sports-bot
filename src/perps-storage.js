@@ -8,6 +8,7 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), '
 const STRATEGY_ID = 'anyclaw-trend-cross-hedge-v1';
 const RESET_REQUEST_ID = 'anyclaw-perps-10x-10tranche-reset-20261207-v2';
 const RESET_STARTING_CAPITAL = 5000;
+const DEFAULT_PAIR_SPREAD_STEP_PCT = 0.001;
 const DEFAULT_LEGACY_WALLET = '0xeebde7a0e019a63e6b476eb425505b7b3e6eba30';
 
 function startingCapital() {
@@ -60,7 +61,7 @@ function freshState(now = Date.now(), capital = startingCapital(), archive = nul
       pairTrancheStressPct: 0.08,
       maxPairTranches: 10,
       marginMode: 'CROSS',
-      pairSpreadStepPct: 0.005,
+      pairSpreadStepPct: DEFAULT_PAIR_SPREAD_STEP_PCT,
       pairProfitCostMultiple: 2,
       currentStressLoss: 0,
       currentStressLossPct: 0,
@@ -176,6 +177,39 @@ function validateState(state) {
     && Array.isArray(state.rounds) && state.risk);
 }
 
+function migratePairSpreadStep(state) {
+  let changed = false;
+  if (Number(state.risk.pairSpreadStepPct) !== DEFAULT_PAIR_SPREAD_STEP_PCT) {
+    state.risk.pairSpreadStepPct = DEFAULT_PAIR_SPREAD_STEP_PCT;
+    changed = true;
+  }
+
+  const round = state.currentRound;
+  if (round?.status === 'OPEN') {
+    if (Number(round.spreadStepPct) !== DEFAULT_PAIR_SPREAD_STEP_PCT) {
+      round.spreadStepPct = DEFAULT_PAIR_SPREAD_STEP_PCT;
+      changed = true;
+    }
+    const anchor = Number(round.spreadAnchor);
+    if (Number.isFinite(anchor)) {
+      const usedTranches = Math.max(
+        1,
+        Math.floor(Number(round.trancheCounter)
+          || (Array.isArray(round.tranches) ? round.tranches.length : 0)),
+      );
+      const nextAddSpread = anchor - DEFAULT_PAIR_SPREAD_STEP_PCT * usedTranches;
+      if (!Number.isFinite(Number(round.nextAddSpread))
+        || Math.abs(Number(round.nextAddSpread) - nextAddSpread) > 1e-12) {
+        round.nextAddSpread = nextAddSpread;
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) saveState(state);
+  return state;
+}
+
 function loadState(now = Date.now()) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const file = statePath();
@@ -187,7 +221,7 @@ function loadState(now = Date.now()) {
     if (process.env.PERPS_STARTUP_RESET_ID === RESET_REQUEST_ID) {
       return resetCurrentLedger(state, now).state;
     }
-    return state;
+    return migratePairSpreadStep(state);
   }
   const archive = archiveLegacyLedger();
   return freshState(now, startingCapital(), archive);
@@ -213,6 +247,7 @@ module.exports = {
   legacyPath,
   archiveLegacyLedger,
   resetCurrentLedger,
+  migratePairSpreadStep,
   validateState,
   loadState,
   saveState,

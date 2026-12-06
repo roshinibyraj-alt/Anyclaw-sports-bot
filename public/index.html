@@ -165,7 +165,7 @@
           <summary><span><p class="eyebrow">RULES AND LIMITATIONS</p><b>How the strategy works</b></span><i>+</i></summary>
           <div class="details-body">
             <div class="rule-grid">
-              <div><span>Entry and add</span><p>When BTC/ETH marks and rolling beta are ready, seed LONG BTC / SHORT ETH. Add one fixed-size matched pair whenever the beta-adjusted live spread moves another 0.5% against the seed. Candle direction and shape do not trigger entries.</p></div>
+              <div><span>Entry and add</span><p>When BTC/ETH marks and rolling beta are ready, seed LONG BTC / SHORT ETH. Add one fixed-size matched pair whenever the beta-adjusted live spread moves another 0.1% against the seed. Candle direction and shape do not trigger entries.</p></div>
               <div><span>Matched exits</span><p>Close both legs of an individual tranche together only when its combined P&amp;L, after entry fees, estimated exit fees and funding, reaches at least 2× its estimated round-trip costs.</p></div>
               <div><span>Sizing and risk</span><p>Each matched tranche uses up to 8% of equity in modeled shock risk, with a maximum of 10 total tranches. The aggregate entry budget and hard BTC ±$10,000/hour stress guard are both 80%. Tranche sizes do not double.</p></div>
               <div><span>Execution</span><p>Paper IOC marketable limits sweep visible depth with a 25 bps cap. Partial fills are recorded. Crypto fees use a disclosed 0.05% taker estimate when the public schedule omits crypto.</p></div>

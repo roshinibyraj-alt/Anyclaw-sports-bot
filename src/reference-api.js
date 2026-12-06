@@ -69,6 +69,7 @@ function calculateTrend(candles, now = Date.now()) {
   const rows = normalizeClosedCandles(candles, now);
   if (rows.length < 24) return { ready: false, reason: 'Need 24 closed 5-minute candles.' };
   const last = rows.at(-1);
+  const ret5m = last.close / rows.at(-2).close - 1;
   const ret15m = last.close / rows.at(-4).close - 1;
   const ret1h = last.close / rows.at(-13).close - 1;
   const ranges = [];
@@ -83,18 +84,21 @@ function calculateTrend(candles, now = Date.now()) {
   }
   const atr = ranges.reduce((sum, value) => sum + value, 0) / ranges.length;
   const atrPct = atr / last.close;
+  const normalized5m = ret5m / Math.max(atrPct, 1e-9);
   const normalized15m = ret15m / Math.max(atrPct * Math.sqrt(3), 1e-9);
   const normalized1h = ret1h / Math.max(atrPct * Math.sqrt(12), 1e-9);
-  const aligned = Math.sign(ret15m) !== 0 && Math.sign(ret15m) === Math.sign(ret1h);
-  const score = (normalized15m + normalized1h) / 2;
-  const direction = aligned && Math.abs(normalized15m) >= 0.5
-    && Math.abs(normalized1h) >= 0.5 ? Math.sign(ret15m) : 0;
+  // A strong closed 5-minute move triggers; 15-minute momentum softens or
+  // strengthens the score, but neither it nor the 1-hour context vetoes entry.
+  const score = normalized5m * 0.7 + normalized15m * 0.3;
+  const direction = Math.abs(normalized5m) >= 0.5 ? Math.sign(ret5m) : 0;
   return {
     ready: true,
     direction,
     directionLabel: direction > 0 ? 'UP' : direction < 0 ? 'DOWN' : 'NEUTRAL',
+    ret5m,
     ret15m,
     ret1h,
+    normalized5m,
     normalized15m,
     normalized1h,
     score,

@@ -72,7 +72,7 @@
               <small id="pair-progress-note">Each pair closes on its own after costs.</small>
             </div>
             <div class="action-fact"><span>Close target</span><b id="close-target">—</b><small>combined net, after estimated costs</small></div>
-            <div class="action-fact"><span>Round loss stop</span><b id="round-stop">—</b><small>closes the remaining round</small></div>
+            <div class="action-fact"><span>Add-pause threshold</span><b id="round-stop">—</b><small>pauses adds; never force-closes a losing tranche</small></div>
           </div>
           <p class="action-foot" id="action-foot">Each pair is one BTC leg plus one ETH leg. No live orders are submitted.</p>
         </section>
@@ -169,7 +169,7 @@
               <div><span>Matched exits</span><p>Close both legs of an individual tranche together only when its combined P&amp;L, after entry fees, estimated exit fees and funding, reaches at least 2× its estimated round-trip costs.</p></div>
               <div><span>Sizing and risk</span><p>Each matched tranche uses up to 8% of equity in modeled shock risk, with a maximum of 10 total tranches. The aggregate entry budget and hard BTC ±$10,000/hour stress guard are both 80%. Tranche sizes do not double.</p></div>
               <div><span>Execution</span><p>Paper IOC marketable limits sweep visible depth with a 25 bps cap. Partial fills are recorded. Crypto fees use a disclosed 0.05% taker estimate when the public schedule omits crypto.</p></div>
-              <div><span>Margin and emergency exits</span><p>BTC and ETH share account equity and free margin (cross-margin paper model). Flatten the full round at the existing 1% equity loss stop, the 80% modeled stress guard, or after 12 hours. After a forced stop, wait five minutes before seeding again.</p></div>
+              <div><span>Profit-only exits and risk pauses</span><p>A tranche closes only after a fresh full-depth paper sweep is projected to meet its fee- and funding-adjusted net target (at least 2× estimated round-trip costs). The 1% loss threshold, 80% modeled stress cap, fill mismatch, and 12-hour limit pause new adds; they never force-close an unprofitable tranche. Positions can remain open indefinitely. BTC and ETH continue to share account equity and free margin under cross margin.</p></div>
               <div><span>Compounding</span><p>New matched tranches size from current equity and remaining stress capacity. Funding is estimated from the public rate and scheduled settlement time.</p></div>
             </div>
             <p class="strong-caveat">Paper simulation only. Public books can change before an order reaches the venue; fees are estimates for crypto, and real fills, funding, liquidation, outages, and losses may differ materially.</p>

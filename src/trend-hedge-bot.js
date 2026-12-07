@@ -779,12 +779,14 @@ class TrendHedgeBot {
         / Math.max(EPSILON, actualBtc.quantity * this.state.market.assets.BTC.mark)
       : 0;
     if (!actualBtc || !actualHedge || Math.abs(actualRatio - sizing.hedgeRatio) > 0.2) {
-      tranche.status = 'CLOSING';
-      tranche.exitReason = 'PAIR_FILL_MISMATCH';
+      tranche.status = 'OPEN';
+      tranche.exitReason = null;
+      tranche.fillMismatch = true;
+      roundRecord.riskPauseReason ||= 'PAIR_FILL_MISMATCH';
+      roundRecord.riskPausedAt ||= now;
       this.state.strategyRuntime.cooldownUntil = now + PAIR_STOP_COOLDOWN_MS;
       this.event('PAIR_FILL_MISMATCH',
-        'A pair tranche did not fill in its intended BTC/ETH ratio; it will be flattened.');
-      await this.closeTranche(tranche, 'PAIR_FILL_MISMATCH');
+        'A pair tranche did not fill in its intended BTC/ETH ratio; it remains open under profit-only exits and new adds are paused.');
     } else {
       if (isAdd) roundRecord.nextAddSpread -= Number(roundRecord.spreadStepPct || PAIR_SPREAD_STEP_PCT);
       this.event(isAdd ? 'PAIR_TRANCHE_ADDED' : 'PAIR_SEEDED',
@@ -845,27 +847,90 @@ class TrendHedgeBot {
     return net;
   }
 
+  async planTrancheClose(tranche) {
+    const positions = this.state.positions
+      .filter((row) => row.trancheId === tranche.id && row.quantity > EPSILON);
+    if (!positions.length) {
+      return { complete: false, reason: 'No open fills are available for a close.' };
+    }
+
+    const plans = await Promise.all(positions.map(async (position) => {
+      const instrument = this.instrumentRows[position.baseAsset];
+      if (!instrument) return { complete: false, reason: `${position.baseAsset} metadata is unavailable.` };
+      const book = await this.freshBook(position.baseAsset);
+      const side = position.direction === 'LONG' ? 'SELL' : 'BUY';
+      const levels = side === 'BUY' ? book.asks : book.bids;
+      const fill = sweepBook(levels, {
+        side,
+        quantity: position.quantity,
+        decimals: Number(instrument.quantity_decimals),
+        slippageBps: MAX_SLIPPAGE_BPS,
+      });
+      if (!fill.complete || fill.filledQuantity + EPSILON < position.quantity) {
+        return {
+          complete: false,
+          reason: `Waiting for full ${position.baseAsset} depth; no partial loss exits are sent.`,
+        };
+      }
+      const fee = feeRate(this.state, instrument, 'TAKER', this.clock());
+      const gross = sign(position.direction) * fill.filledQuantity
+        * (fill.averagePrice - position.entryPrice);
+      const exitFee = fill.filledNotional * fee.rate;
+      return { complete: true, position, book, side, fill, fee, gross, exitFee };
+    }));
+    const incomplete = plans.find((plan) => !plan.complete);
+    if (incomplete) return { complete: false, reason: incomplete.reason };
+
+    const projectedNet = plans.reduce((net, plan) =>
+      net + plan.gross - plan.exitFee,
+    Number(tranche.realizedPnl || 0) - Number(tranche.fees || 0)
+      + Number(tranche.fundingPnl || 0));
+    return { complete: true, plans, projectedNet };
+  }
+
   async closeTranche(tranche, reason) {
     if (!tranche || !this.state.currentRound) return false;
+    let plan;
+    try {
+      plan = await this.planTrancheClose(tranche);
+    } catch (error) {
+      tranche.status = 'OPEN';
+      tranche.exitReason = null;
+      tranche.lastDecision = `Waiting for a fresh executable book: ${error.message}`;
+      return false;
+    }
+    const requiredNet = Math.max(0.01, Number(tranche.targetNetUsd) || 0);
+    if (!plan.complete || plan.projectedNet + EPSILON < requiredNet) {
+      tranche.status = 'OPEN';
+      tranche.exitReason = null;
+      tranche.lastDecision = plan.reason
+        || `Waiting for at least $${requiredNet.toFixed(2)} net after fees and funding.`;
+      return false;
+    }
+
     tranche.status = 'CLOSING';
-    tranche.exitReason = tranche.exitReason || reason;
-    for (const position of [...this.state.positions]
-      .filter((row) => row.trancheId === tranche.id && row.quantity > EPSILON)) {
+    tranche.exitReason = 'TRANCHE_NET_AFTER_FEES';
+    for (const executionPlan of plan.plans) {
       try {
-        await this.closePosition(position, tranche.exitReason);
+        await this.closePosition(executionPlan.position, tranche.exitReason, executionPlan);
       } catch (error) {
-        position.lastDecision = `Exit pending: ${error.message}`;
+        executionPlan.position.lastDecision = `Exit pending: ${error.message}`;
         this.state.execution.lastError = error.message;
       }
     }
     this.state.positions = this.state.positions.filter((position) => position.quantity > EPSILON);
-    if (this.state.positions.some((position) => position.trancheId === tranche.id)) return false;
+    if (this.state.positions.some((position) => position.trancheId === tranche.id)) {
+      tranche.status = 'OPEN';
+      tranche.exitReason = null;
+      tranche.lastDecision = 'The full tranche did not close; it remains open until a profitable full-depth exit is available.';
+      return false;
+    }
     tranche.closedAt = this.clock();
     tranche.status = 'CLOSED';
     tranche.netPnl = Number(tranche.realizedPnl || 0) - Number(tranche.fees || 0)
       + Number(tranche.fundingPnl || 0);
     this.event('PAIR_TRANCHE_CLOSED',
-      `Matched BTC/ETH tranche ${tranche.number} closed by ${tranche.exitReason}; net P&L $${tranche.netPnl.toFixed(2)}.`);
+      `Tranche ${tranche.number} closed after a full-depth check; net P&L $${tranche.netPnl.toFixed(2)}.`);
     return true;
   }
 
@@ -884,13 +949,13 @@ class TrendHedgeBot {
     this.state.currentRound = null;
   }
 
-  async closePosition(position, reason) {
+  async closePosition(position, reason, executionPlan = null) {
     const instrument = this.instrumentRows[position.baseAsset];
     if (!instrument || !(position.quantity > 0)) return;
-    const book = await this.freshBook(position.baseAsset);
-    const side = position.direction === 'LONG' ? 'SELL' : 'BUY';
+    const book = executionPlan?.book || await this.freshBook(position.baseAsset);
+    const side = executionPlan?.side || (position.direction === 'LONG' ? 'SELL' : 'BUY');
     const levels = side === 'BUY' ? book.asks : book.bids;
-    const fill = sweepBook(levels, {
+    const fill = executionPlan?.fill || sweepBook(levels, {
       side,
       quantity: position.quantity,
       decimals: Number(instrument.quantity_decimals),
@@ -900,7 +965,7 @@ class TrendHedgeBot {
       position.lastDecision = 'Exit pending; no executable depth within the IOC slippage limit.';
       return;
     }
-    const fee = feeRate(this.state, instrument, 'TAKER', this.clock());
+    const fee = executionPlan?.fee || feeRate(this.state, instrument, 'TAKER', this.clock());
     const gross = sign(position.direction) * fill.filledQuantity
       * (fill.averagePrice - position.entryPrice);
     const exitFee = fill.filledNotional * fee.rate;
@@ -953,37 +1018,27 @@ class TrendHedgeBot {
   async closeRound(reason) {
     const round = this.state.currentRound;
     if (!round) return;
-    round.status = 'CLOSING';
-    round.exitReason = round.exitReason || reason;
-    for (const tranche of round.tranches || []) {
-      if (tranche.status !== 'CLOSED') {
-        tranche.status = 'CLOSING';
-        tranche.exitReason = tranche.exitReason || round.exitReason;
-      }
+    const firstPause = !round.riskPauseReason;
+    round.riskPauseReason ||= reason;
+    round.riskPausedAt ||= this.clock();
+    round.status = 'OPEN';
+    round.exitReason = null;
+    if (firstPause) {
+      this.event('PROFIT_ONLY_RISK_PAUSE',
+        `${reason} was reached. New adds are paused; losing tranches remain open until their fee-adjusted profit target is executable.`);
     }
-    for (const position of [...this.state.positions].filter((row) => row.roundId === round.id)) {
+    for (const tranche of [...(round.tranches || [])]) {
+      if (tranche.status === 'CLOSED') continue;
       try {
-        await this.closePosition(position, round.exitReason);
+        await this.closeTranche(tranche, 'TRANCHE_NET_AFTER_FEES');
       } catch (error) {
-        position.lastDecision = `Exit pending: ${error.message}`;
         this.state.execution.lastError = error.message;
       }
     }
     this.state.positions = this.state.positions.filter((position) => position.quantity > EPSILON);
-    if (this.state.positions.some((position) => position.roundId === round.id)) return;
-    for (const tranche of round.tranches || []) {
-      if (tranche.status !== 'CLOSED') {
-        tranche.status = 'CLOSED';
-        tranche.closedAt = this.clock();
-        tranche.exitReason = tranche.exitReason || round.exitReason;
-        tranche.netPnl = Number(tranche.realizedPnl || 0) - Number(tranche.fees || 0)
-          + Number(tranche.fundingPnl || 0);
-      }
+    if (!this.state.positions.some((position) => position.roundId === round.id)) {
+      this.finishRound('ALL_TRANCHES_REALIZED');
     }
-    if (['ROUND_STOP', 'STRESS_CAP', 'MAX_HOLD', 'PAIR_FILL_MISMATCH'].includes(round.exitReason)) {
-      this.state.strategyRuntime.cooldownUntil = this.clock() + PAIR_STOP_COOLDOWN_MS;
-    }
-    this.finishRound(round.exitReason);
   }
 
   roundNetClosed(roundId) {
@@ -994,10 +1049,10 @@ class TrendHedgeBot {
       + Number(round.fundingPnl || 0);
   }
 
-  shouldCloseRound(signal, stress, account) {
+  roundRiskPauseReason(stress) {
     const round = this.state.currentRound;
     if (!round) return null;
-    if (round.exitReason) return round.exitReason;
+    if (round.riskPauseReason) return null;
     if (!stress.ready) return null;
     if (!stress.withinCap) return 'STRESS_CAP';
     const net = this.roundNetPnl();
@@ -1035,16 +1090,19 @@ class TrendHedgeBot {
     if (this.state.signals.length > MAX_SIGNALS) this.state.signals.length = MAX_SIGNALS;
 
     if (this.state.currentRound) {
-      // A saved v1 round has no tranche ledger. Preserve and manage it with its
-      // original stress, round-stop and time guards; never add to a legacy round.
-      const exit = this.shouldCloseRound(signal, stress, account);
-      if (exit) {
-        await this.closeRound(exit);
+      const round = this.state.currentRound;
+      if (round.exitReason) {
+        round.riskPauseReason ||= round.exitReason;
+        round.exitReason = null;
+        round.status = 'OPEN';
+      }
+      const riskPause = this.roundRiskPauseReason(stress);
+      if (riskPause) {
+        await this.closeRound(riskPause);
         return;
       }
-      const round = this.state.currentRound;
       if (!Array.isArray(round.tranches)) {
-        this.state.statusMessage = 'Managing the pre-update pair without adding risk.';
+        this.state.statusMessage = 'Legacy pair is held; profit-only exits apply and new adds are paused.';
         return;
       }
       for (const tranche of [...round.tranches]) {
@@ -1061,6 +1119,10 @@ class TrendHedgeBot {
       const openTranches = round.tranches.filter((row) => row.status !== 'CLOSED');
       if (!openTranches.length) {
         this.finishRound('ALL_TRANCHES_REALIZED');
+        return;
+      }
+      if (round.riskPauseReason) {
+        this.state.statusMessage = `${round.riskPauseReason} risk pause; no new adds. Open tranches wait for their net-profit exit target.`;
         return;
       }
       if (this.state.paused) {
@@ -1207,7 +1269,7 @@ class TrendHedgeBot {
         timeframe: 'Live mark-price spread; no candle-direction trigger',
         entryRule: 'Seed a matched LONG BTC / SHORT ETH pair when marks and rolling beta are ready; add up to 10 total matched tranches every 0.1% adverse spread move.',
         sizingRule: 'Each tranche uses up to 8% of equity in modeled shock risk; the aggregate entry budget and hard stress guard are both 80%.',
-        exitRule: 'Close each matched tranche only when combined net P&L reaches at least 2× estimated round-trip costs; 1% equity round stop and 12-hour maximum hold remain.',
+        exitRule: 'Close a tranche only after a full-depth paper sweep is projected to meet its net target (at least 2× estimated round-trip costs) after fees and funding. Loss-stop, stress-cap, fill-mismatch and 12-hour conditions pause new adds; they never force-close an unprofitable tranche. Unprofitable positions may remain open indefinitely.',
         leverageRule: 'Use current per-instrument and notional-tier leverage ceiling; position notional remains stress-capped.',
         executionRule: 'Paper IOC marketable-limit sweeps, 25 bps price cap, matched BTC/ETH fill validation, taker fees and funding.',
         noLiveOrders: true,

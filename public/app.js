@@ -128,7 +128,7 @@
     fill.style.width = `${ratio * 100}%`;
     fill.classList.toggle("over", Boolean(stress.ready && !stress.withinCap));
     const note = stress.ready
-      ? `${stress.withinCap ? "Within modeled cap." : "Over cap; bot will flatten."} Shock assumes BTC ±$${num(stress.btcShockUsd, 0)} and beta/residual-based ETH movement. New adds stop at ${Number.isFinite(entryCapPct) ? num(entryCapPct * 100, 0) : "—"}% aggregate stress.`
+      ? `${stress.withinCap ? "Within modeled cap." : "Over cap; new adds pause, open tranches stay open."} Shock assumes BTC ±$${num(stress.btcShockUsd, 0)} and beta/residual-based ETH movement. New adds stop at ${Number.isFinite(entryCapPct) ? num(entryCapPct * 100, 0) : "—"}% aggregate stress.`
       : "Waiting for aligned BTC/ETH history.";
     setText("stress-note", note);
   }
@@ -178,7 +178,7 @@
       badgeClass = "paused";
     } else if (activeTranches.length) {
       title = `Holding ${activeTranches.length} matched pair${activeTranches.length === 1 ? "" : "s"}`;
-      copy = `${usedTranches}/${maxTranches} total pairs used · shared cross margin. BTC long and ETH short are managed together; each pair closes at its net target or a round risk/time limit.`;
+      copy = `${usedTranches}/${maxTranches} total pairs used · shared cross margin. A tranche closes only after a full-depth exit is projected to meet its fee-adjusted net target. Risk or time limits pause new adds; they do not close a losing tranche.`;
       badge = "PAIR OPEN";
       badgeClass = "open";
     } else if (positions.length || (round && round.status === "CLOSING")) {
@@ -258,7 +258,7 @@
     setText("round-stop", round?.stopNetUsd != null ? usd(round.stopNetUsd) : "—");
     const risk = snapshot.risk || {};
     setText("action-foot", round
-      ? `The round can also close at its ${percent(risk.dailyStopPct, 0)} equity stop, the ${percent(risk.shockLossCapPct, 0)} modeled stress guard, or the 12-hour limit. Paper estimates are not a liquidation guarantee.`
+      ? `The ${percent(risk.dailyStopPct, 0)} loss threshold, ${percent(risk.shockLossCapPct, 0)} stress cap, fill mismatch, or 12-hour limit pauses new adds; none can close an unprofitable tranche. That can leave positions open indefinitely. Paper only; this is not a liquidation guarantee.`
       : "Each pair is one BTC leg plus one ETH leg. No live orders are submitted.");
   }
 
@@ -434,7 +434,7 @@
       ROUND_STOP: "Round loss stop",
       STRESS_CAP: "Modeled stress guard",
       MAX_HOLD: "12-hour time limit",
-      PAIR_FILL_MISMATCH: "Pair-fill safety exit",
+      PAIR_FILL_MISMATCH: "Pair-fill mismatch; adds paused",
       ALL_TRANCHES_REALIZED: "All pairs in the round closed",
     };
     return labels[reason] || (reason ? String(reason).replaceAll("_", " ").toLowerCase() : "Closed");

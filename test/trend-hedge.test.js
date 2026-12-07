@@ -296,30 +296,50 @@ test('paper pair opens with book-swept fees, and no live order path is required'
   assert.equal(bot.buildSnapshot().liveOrderSubmission, false);
 });
 
-test('round close records exit fills, fees and clears the open pair', async () => {
-  const { bot, state, now } = setupBot();
-  const signal = {
-    direction: 1,
-    directionLabel: 'LONG BTC',
-    hedgeAsset: 'ETH',
-    hedgeDirection: 'SHORT',
-    hedgeNotionalRatio: 0.5,
-    relativeEdge: 0.7,
-    beta: 0.5,
-    spread: Math.log(50000) - 0.5 * Math.log(2500),
-    candleEnd: now - 1,
-    reason: 'Matched BTC/ETH pair seed.',
-  };
-  const sizing = {
-    ok: true, btcNotional: 200, hedgeNotional: 100, hedgeRatio: 0.5,
-    riskBudget: 250, modeledStressLoss: 90, btcLeverage: 50, hedgeLeverage: 50,
-  };
-  await bot.openPair(signal, sizing, accountSnapshot(state, now));
-  await bot.closeRound('TEST_EXIT');
+test('a round loss threshold pauses adds but never closes an unprofitable tranche', async () => {
+  const { bot, state, instruments, advance } = setupBot();
+  await bot.evaluate();
+  state.currentRound.stopNetUsd = 0;
+  await bot.evaluate();
+
+  assert.equal(state.positions.length, 2);
+  assert.equal(state.currentRound.status, 'OPEN');
+  assert.equal(state.currentRound.riskPauseReason, 'ROUND_STOP');
+  assert.equal(state.currentRound.tranches[0].status, 'OPEN');
+  assert.equal(state.trades.some((trade) => trade.action === 'CLOSE_FILL'), false);
+
+  const favorableBtc = 50000 * Math.exp(0.01);
+  instruments.BTC.mark_price = favorableBtc;
+  state.market.assets.BTC.mark = favorableBtc;
+  advance(15000);
+  await bot.evaluate();
+
   assert.equal(state.positions.length, 0);
   assert.equal(state.currentRound, null);
-  assert.equal(state.rounds[0].status, 'CLOSED');
-  assert.ok(state.trades.some((trade) => trade.action === 'CLOSE_FILL'));
+  assert.ok(state.rounds[0].tranches[0].netPnl > 0);
+});
+
+test('a full-depth book exit is rejected when its projected net is below target', async () => {
+  const { bot, state, instruments } = setupBot();
+  await bot.evaluate();
+  const tranche = state.currentRound.tranches[0];
+  instruments.BTC.mark_price = 50500;
+  state.market.assets.BTC.mark = 50500;
+  const originalBook = bot.api.book;
+  bot.api.book = async (id) => {
+    if (id !== 6) return originalBook(id);
+    return {
+      instrument_id: id,
+      timestamp: bot.clock(),
+      bids: [[49900, 10]],
+      asks: [[49901, 10]],
+    };
+  };
+
+  await bot.closeTranche(tranche, 'TEST_EXIT');
+  assert.equal(state.positions.length, 2);
+  assert.equal(tranche.status, 'OPEN');
+  assert.equal(state.trades.some((trade) => trade.action === 'CLOSE_FILL'), false);
 });
 
 test('the live spread seeds, waits above -0.10%, then adds one matched tranche', async () => {
@@ -372,7 +392,7 @@ test('a profitable tranche closes both legs only after fee-adjusted target is me
   assert.ok(state.rounds[0].tranches[0].netPnl >= target - 0.02);
 });
 
-test('a mismatched partial leg is flattened and pauses further seeding', async () => {
+test('a mismatched pair is retained and pauses further adds', async () => {
   const { bot, state, now } = setupBot();
   const originalBook = bot.api.book;
   bot.api.book = async (id) => {
@@ -385,23 +405,26 @@ test('a mismatched partial leg is flattened and pauses further seeding', async (
     };
   };
   await bot.evaluate();
-  assert.equal(state.positions.length, 0);
-  assert.equal(state.currentRound.tranches[0].status, 'CLOSED');
-  assert.equal(state.currentRound.tranches[0].exitReason, 'PAIR_FILL_MISMATCH');
+  assert.ok(state.positions.length > 0);
+  assert.equal(state.currentRound.status, 'OPEN');
+  assert.equal(state.currentRound.riskPauseReason, 'PAIR_FILL_MISMATCH');
+  assert.equal(state.currentRound.tranches[0].status, 'OPEN');
+  assert.equal(state.currentRound.tranches[0].fillMismatch, true);
+  assert.equal(state.trades.some((trade) => trade.action === 'CLOSE_FILL'), false);
   assert.ok(state.strategyRuntime.cooldownUntil > now);
 });
 
-test('the hard stress guard still flattens an open paired round', async () => {
+test('the stress guard pauses adds but does not flatten an unprofitable round', async () => {
   const { bot, state, advance } = setupBot();
   await bot.evaluate();
   assert.equal(state.positions.length, 2);
   state.risk.shockLossCapPct = 0.001;
   advance(15000);
   await bot.evaluate();
-  assert.equal(state.positions.length, 0);
-  assert.equal(state.currentRound, null);
-  assert.equal(state.rounds[0].exitReason, 'STRESS_CAP');
-  assert.ok(state.strategyRuntime.cooldownUntil > 0);
+  assert.equal(state.positions.length, 2);
+  assert.equal(state.currentRound.status, 'OPEN');
+  assert.equal(state.currentRound.riskPauseReason, 'STRESS_CAP');
+  assert.equal(state.trades.some((trade) => trade.action === 'CLOSE_FILL'), false);
 });
 
 test('strategy initialization preserves the existing paper account and reset marker', () => {

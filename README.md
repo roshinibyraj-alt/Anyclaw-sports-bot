@@ -8,7 +8,7 @@ This service simulates a fixed-direction BTC-long / ETH-short grid. It has no wa
 - Use a target leverage of 50× per leg. Published instrument tiers are checked; if 50× is unavailable for the order size, that order is blocked rather than silently reduced.
 - Store the Coinbase spot BTC-USD and ETH-USD prices at round start as independent anchors. A 0.20% BTC drop adds $100 margin to BTC long; a 0.20% ETH rise adds $100 margin to ETH short. Each leg has up to 20 additions, subject to the shared margin-use guard.
 - The anchors stay fixed for the whole round. If price crosses several levels between scans, one aggregated paper sweep uses the visible book once; partial fills and the levels they consumed are recorded.
-- Each new round fixes its combined net target at 4% of closed equity at round start. Close both legs together only when a fresh full-depth exit plan is projected to leave at least that target after entry fees, exit fees, slippage and funding. Then immediately start another round with initial margin recalculated at 2% of newly closed equity.
+- Each round's combined net target is 4% of the sum of both legs' **actual filled margin**: each leg's filled notional divided by its configured leverage, including seed fills and every filled add. The dollar target rises only as filled position size rises; partial fills contribute only their actual filled notional. Close both legs together only when a fresh full-depth exit plan is projected to leave at least that target after entry fees, exit fees, slippage and funding. Then immediately start another round using initial margin recalculated at 2% of newly closed equity.
 
 ## Feeds and paper execution
 

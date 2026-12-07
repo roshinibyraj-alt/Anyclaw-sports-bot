@@ -186,7 +186,7 @@
       const activeTarget = Number(round.targetNetUsd || snapshot.strategy?.roundNetTargetUsd);
       const targetPct = Number(round.targetNetPct);
       const targetDescription = Number.isFinite(targetPct) && targetPct > 0
-        ? `${num(targetPct * 100, 1)}% of its closed-equity start (${usd(activeTarget)})`
+        ? `${num(targetPct * 100, 1)}% of actual filled margin (${usd(activeTarget)})`
         : `its saved ${usd(activeTarget)} target`;
       copy = `BTC ${Number(gridAdds.BTC) || 0}/${maxAdds} adverse adds · ETH ${Number(gridAdds.ETH) || 0}/${maxAdds} adverse adds · shared net target ${targetDescription}.`;
       badge = "ROUND OPEN";
@@ -220,7 +220,7 @@
       const target = Number(round.targetNetUsd || snapshot.strategy?.roundNetTargetUsd || 0);
       const activeTargetPct = Number(round.targetNetPct);
       setText("pair-target-title", Number.isFinite(activeTargetPct) && activeTargetPct > 0
-        ? `Combined round net · ${num(activeTargetPct * 100, 1)}% closed-equity target`
+        ? `Combined round net · ${num(activeTargetPct * 100, 1)}% filled-margin target`
         : `Combined round net · saved ${usd(target)} target`);
       const progress = target > 0 && net != null ? Math.max(0, Math.min(100, net / target * 100)) : 0;
       setText("pair-net-now", `${usd(net)} / ${usd(target)}`);
@@ -231,10 +231,10 @@
       progressFill.parentElement.setAttribute("aria-valuenow", String(Math.round(progress)));
       targetCard.classList.remove("hidden");
     } else {
-      setText("pair-target-title", "Combined round net · 4% next-round target");
+      setText("pair-target-title", "Combined round net · 4% of filled margin");
       setText("pair-net-now", "No pair open");
       setText("close-target", usd(snapshot.strategy?.roundNetTargetUsd));
-      setText("pair-progress-note", "Next round target: 4% of closed equity, net of modeled costs.");
+      setText("pair-progress-note", "Estimate uses the 2% seed-margin plan; the target scales with actual fills, net of modeled costs.");
       const progressFill = $("pair-progress-fill");
       progressFill.style.width = "0%";
       progressFill.parentElement.setAttribute("aria-valuenow", "0");
@@ -246,7 +246,7 @@
     const target = Number(round?.targetNetUsd || snapshot.strategy?.roundNetTargetUsd);
     const targetPct = round ? Number(round.targetNetPct) : Number(snapshot.strategy?.roundNetTargetPct);
     const targetDescription = Number.isFinite(targetPct) && targetPct > 0
-      ? `${num(targetPct * 100, 1)}% of closed equity (${usd(target)})`
+      ? `${num(targetPct * 100, 1)}% of filled margin (${usd(target)})`
       : `the saved ${usd(target)} target`;
     setText("action-foot", `Both legs close together only when projected net P&L reaches ${targetDescription} after costs. The 80% margin-use guard stops new adds; it is not a liquidation guarantee. Paper only; no live orders are submitted.`);
   }

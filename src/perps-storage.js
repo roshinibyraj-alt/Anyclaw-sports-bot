@@ -7,7 +7,7 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), '
 // Keep the state file path stable so the approved migration can archive the existing ledger.
 const STRATEGY_ID = 'anyclaw-btc-eth-spot-grid-v1';
 const LEGACY_STRATEGY_ID = 'anyclaw-trend-cross-hedge-v1';
-const RESET_REQUEST_ID = 'anyclaw-btc-eth-spot-grid-reset-20261207-v1';
+const RESET_REQUEST_ID = 'anyclaw-btc-eth-spot-grid-reset-20261207-v2';
 const RESET_STARTING_CAPITAL = 5000;
 const DEFAULT_PAIR_SPREAD_STEP_PCT = 0.001;
 const DEFAULT_LEGACY_WALLET = '0xeebde7a0e019a63e6b476eb425505b7b3e6eba30';

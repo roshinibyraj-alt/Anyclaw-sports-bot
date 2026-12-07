@@ -368,5 +368,5 @@ test('cross-margin dashboard estimates both asset thresholds and clearly flags m
 });
 
 test('reset marker is unique to the new BTC/ETH grid strategy', () => {
-  assert.equal(RESET_REQUEST_ID, 'anyclaw-btc-eth-spot-grid-reset-20261207-v1');
+  assert.equal(RESET_REQUEST_ID, 'anyclaw-btc-eth-spot-grid-reset-20261207-v2');
 });

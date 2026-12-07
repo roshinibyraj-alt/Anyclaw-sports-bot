@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0d151b" />
-    <meta name="description" content="Paper-only BTC-long and ETH-short paired-spread simulator." />
+    <meta name="description" content="Paper-only BTC long and ETH short spot-grid simulator." />
     <title>Anyclaw · Perps Risk Lab</title>
     <link rel="stylesheet" href="/styles.css" />
     <script src="/app.js" defer></script>
@@ -28,12 +28,12 @@
           <div>
             <p class="eyebrow">YOUR PAPER BOT</p>
             <h1>What it’s doing<br /><span>right now.</span></h1>
-            <p class="hero-copy">This bot trades BTC and ETH as one pair: it opens both legs, may add another pair if their relative price moves against it, and closes each pair only after its combined result clears estimated costs or a risk limit is reached.</p>
+            <p class="hero-copy">This paper bot opens BTC long and ETH short. Each leg adds on its own 0.10% adverse spot-price levels from the round start, then both close together only after the round is at least $200 net after costs.</p>
           </div>
           <aside class="mode-card">
             <div class="mode-row"><span class="pulse"></span><span>EXECUTION MODE</span></div>
             <strong>PAPER ONLY</strong>
-            <p>Simulated fills · estimated fees and funding</p>
+            <p>Simulated fills · fees, slippage and funding tracked</p>
             <div class="mode-bottom">
               <span id="bot-status" class="status-chip">WAITING FOR FEEDS</span>
               <span id="mode-pause">Entries active</span>
@@ -51,7 +51,7 @@
 
         <section class="action-panel panel" aria-live="polite" aria-labelledby="action-panel-title">
           <div class="section-head">
-            <div><p class="eyebrow">PLAIN-ENGLISH STATUS</p><h2 id="action-panel-title">What the bot is doing</h2></div>
+            <div><p class="eyebrow">PLAIN-ENGLISH STATUS</p><h2 id="action-panel-title">BTC / ETH grid status</h2></div>
             <span id="action-state" class="action-state waiting">CHECKING</span>
           </div>
           <div class="action-main">
@@ -60,26 +60,29 @@
               <p id="action-copy">The dashboard is loading the current paper positions.</p>
             </div>
             <div class="next-action-card">
-              <span>Next possible add</span>
-              <strong id="next-add-level">—</strong>
-              <small id="next-add-note">Waiting for the current spread.</small>
+              <span>Next spot grid levels</span>
+              <div class="signal-facts">
+                <div><span>BTC long when spot ≤</span><b id="btc-next-add">—</b></div>
+                <div><span>ETH short when spot ≥</span><b id="eth-next-add">—</b></div>
+              </div>
+              <small id="next-add-note">Waiting for fresh Coinbase spot prices.</small>
             </div>
           </div>
           <div class="action-bottom">
             <div class="pair-target-card" id="pair-target-card">
-              <div class="target-heading"><span>Open pair result · target</span><b id="pair-net-now">—</b></div>
+              <div class="target-heading"><span>Combined round net · $200 target</span><b id="pair-net-now">—</b></div>
               <div class="target-track" role="progressbar" aria-label="Open pair progress to its net close target" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="pair-progress-fill"></span></div>
-              <small id="pair-progress-note">Each pair closes on its own after costs.</small>
+              <small id="pair-progress-note">Both legs close together after costs.</small>
             </div>
-            <div class="action-fact"><span>Close target</span><b id="close-target">—</b><small>combined net, after estimated costs</small></div>
-            <div class="action-fact"><span>Add-pause threshold</span><b id="round-stop">—</b><small>pauses adds; never force-closes a losing tranche</small></div>
+            <div class="action-fact"><span>Close target</span><b id="close-target">$200.00</b><small>combined net after all modeled costs</small></div>
+            <div class="action-fact"><span>Grid adds used</span><b id="round-stop">BTC 0/10 · ETH 0/10</b><small>each leg has its own ten-add limit</small></div>
           </div>
           <p class="action-foot" id="action-foot">Each pair is one BTC leg plus one ETH leg. No live orders are submitted.</p>
         </section>
 
         <section class="positions-section">
           <div class="section-head">
-            <div><p class="eyebrow">OPEN NOW</p><h2>Positions in the pair</h2></div>
+            <div><p class="eyebrow">OPEN NOW</p><h2>Positions in this round</h2></div>
             <span id="position-count" class="count-chip">0 positions</span>
           </div>
           <div id="positions-list" class="positions-grid"><div class="empty-card">No open positions.</div></div>
@@ -91,36 +94,36 @@
           <span class="reset-balance mono" id="reset-balance">$5,000.00</span>
         </section>
 
-        <section class="risk-strip" aria-label="Risk guard">
-          <div class="risk-title"><span class="risk-icon">!</span><div><b>Shock-loss guard</b><small>BTC ±$10,000 in one hour</small></div></div>
-          <div class="risk-reading"><span>Modeled loss</span><strong id="stress-loss">—</strong></div>
+        <section class="risk-strip" aria-label="Cross-margin guard">
+          <div class="risk-title"><span class="risk-icon">!</span><div><b>Cross-margin usage guard</b><small>new adds pause at 80% of equity</small></div></div>
+          <div class="risk-reading"><span>Initial margin used</span><strong id="stress-loss">—</strong></div>
           <div class="risk-meter"><div id="risk-meter-fill"></div></div>
-          <div class="risk-reading risk-cap"><span>80% equity cap</span><strong id="stress-cap">—</strong></div>
-          <div class="risk-foot" id="stress-note">Waiting for aligned BTC/ETH history.</div>
+          <div class="risk-reading risk-cap"><span>80% equity limit</span><strong id="stress-cap">—</strong></div>
+          <div class="risk-foot" id="stress-note">Waiting for fresh marks and spot prices.</div>
         </section>
 
         <section class="market-section">
           <div class="section-head">
-            <div><p class="eyebrow">PAIR MARKETS</p><h2>BTC and ETH prices</h2></div>
-            <span id="market-asof" class="mono muted">No market snapshot yet</span>
+              <div><p class="eyebrow">SPOT TRIGGERS · PERPS EXECUTION</p><h2>BTC and ETH prices</h2></div>
+              <span id="market-asof" class="mono muted">Waiting for live prices</span>
           </div>
           <div id="market-cards" class="market-grid">
-            <div class="empty-card">Waiting for fresh BTC/ETH marks and beta…</div>
+            <div class="empty-card">Waiting for Coinbase spot trades and Polymarket Perps marks…</div>
           </div>
         </section>
 
         <section class="signal-panel panel">
           <div class="section-head">
-            <div><p class="eyebrow">CURRENT PAIR STATE</p><h2>BTC / ETH spread</h2></div>
+            <div><p class="eyebrow">ROUND-START ANCHORS</p><h2>Spot grid position</h2></div>
             <span id="signal-badge" class="signal-badge neutral">WAITING</span>
           </div>
           <div class="signal-content">
-            <div class="signal-main"><strong id="signal-title">Waiting for fresh feeds</strong><p id="signal-reason">Waiting for current BTC/ETH marks and rolling beta.</p></div>
+            <div class="signal-main"><strong id="signal-title">Waiting for fresh spot feeds</strong><p id="signal-reason">Coinbase spot prices set the separate BTC and ETH add levels.</p></div>
             <div class="signal-facts">
-              <div><span>Spread move from seed</span><b id="signal-5m">—</b></div>
-              <div><span>Next add level</span><b id="signal-15m">—</b></div>
-              <div><span>Tranches used / max</span><b id="signal-edge">—</b></div>
-              <div><span>ETH/BTC pair ratio</span><b id="signal-beta">—</b></div>
+              <div><span>BTC spot move from seed</span><b id="signal-5m">—</b></div>
+              <div><span>ETH spot move from seed</span><b id="signal-15m">—</b></div>
+              <div><span>BTC adds / 10</span><b id="signal-edge">—</b></div>
+              <div><span>ETH adds / 10</span><b id="signal-beta">—</b></div>
             </div>
           </div>
         </section>
@@ -146,9 +149,9 @@
         </section>
 
         <section class="panel trades-panel">
-          <div class="section-head"><div><p class="eyebrow">WHAT HAPPENED</p><h2>Matched-pair history</h2></div><span id="transaction-summary" class="table-caption">One card = one BTC + ETH pair</span></div>
-          <p class="history-intro">Green or red shows the result of the whole pair after estimated costs—not the result of one leg on its own.</p>
-          <div id="pair-history" class="pair-history"><div class="empty-card">No matched pairs yet.</div></div>
+          <div class="section-head"><div><p class="eyebrow">WHAT HAPPENED</p><h2>Grid round history</h2></div><span id="transaction-summary" class="table-caption">One card = one full BTC / ETH round</span></div>
+          <p class="history-intro">Each round shows the combined result after entry fees, exit fees, execution slippage and funding.</p>
+          <div id="pair-history" class="pair-history"><div class="empty-card">No grid rounds yet.</div></div>
           <details class="raw-fills">
             <summary>Show individual fills and timestamps</summary>
             <div class="table-scroll">
@@ -162,17 +165,17 @@
         </section>
 
         <details class="strategy-details panel">
-          <summary><span><p class="eyebrow">RULES AND LIMITATIONS</p><b>How the strategy works</b></span><i>+</i></summary>
+          <summary><span><p class="eyebrow">RULES AND LIMITATIONS</p><b>How the grid strategy works</b></span><i>+</i></summary>
           <div class="details-body">
             <div class="rule-grid">
-              <div><span>Entry and add</span><p>When BTC/ETH marks and rolling beta are ready, seed LONG BTC / SHORT ETH. Add one fixed-size matched pair whenever the beta-adjusted live spread moves another 0.1% against the seed. Candle direction and shape do not trigger entries.</p></div>
-              <div><span>Matched exits</span><p>Close both legs of an individual tranche together only when its combined P&amp;L, after entry fees, estimated exit fees and funding, reaches at least 2× its estimated round-trip costs.</p></div>
-              <div><span>Sizing and risk</span><p>Each matched tranche uses up to 8% of equity in modeled shock risk, with a maximum of 10 total tranches. The aggregate entry budget and hard BTC ±$10,000/hour stress guard are both 80%. Tranche sizes do not double.</p></div>
-              <div><span>Execution</span><p>Paper IOC marketable limits sweep visible depth with a 25 bps cap. Partial fills are recorded. Crypto fees use a disclosed 0.05% taker estimate when the public schedule omits crypto.</p></div>
-              <div><span>Profit-only exits and risk pauses</span><p>A tranche closes only after a fresh full-depth paper sweep is projected to meet its fee- and funding-adjusted net target (at least 2× estimated round-trip costs). The 1% loss threshold, 80% modeled stress cap, fill mismatch, and 12-hour limit pause new adds; they never force-close an unprofitable tranche. Positions can remain open indefinitely. BTC and ETH continue to share account equity and free margin under cross margin.</p></div>
-              <div><span>Compounding</span><p>New matched tranches size from current equity and remaining stress capacity. Funding is estimated from the public rate and scheduled settlement time.</p></div>
+              <div><span>Round seed</span><p>Start a BTC long and ETH short together using 2% of closed equity total, split equally. At $5,000, that is $50 margin per leg ($2,500 notional each) at 50×.</p></div>
+              <div><span>Independent grid levels</span><p>Lock each asset’s Coinbase spot price at round start. Every 0.10% BTC decline adds $100 margin to BTC long; every 0.10% ETH rise adds $100 margin to ETH short. Each leg may add up to 10 times.</p></div>
+              <div><span>Combined round exit</span><p>There is one $200 net target for the whole round. The bot estimates a full-depth close for both legs and closes all positions only if the projected combined result remains at least $200 after entry fees, exit fees, slippage and funding.</p></div>
+              <div><span>Compounding</span><p>After the round closes, the next initial pair allocation is recalculated as 2% of the newly closed equity and split equally across both legs. The ten $100 grid-add units remain fixed per leg.</p></div>
+              <div><span>Execution and guard</span><p>Paper IOC marketable-limit sweeps use visible Polymarket Perps depth with a 25 bps price cap; partial fills are recorded. New entries/adds stop when initial margin would exceed 80% of equity or a fresh market/spot feed is unavailable.</p></div>
+              <div><span>Leverage limitation</span><p>50× is the requested per-leg target, not a liquidation guarantee. The public feed does not expose the venue’s maintenance-margin formula. With $50 on each initial leg and 10 $100 adds on each leg, planned maximum gross notional is about $105,000 (21× a $5,000 account) before P&amp;L changes.</p></div>
             </div>
-            <p class="strong-caveat">Paper simulation only. Public books can change before an order reaches the venue; fees are estimates for crypto, and real fills, funding, liquidation, outages, and losses may differ materially.</p>
+            <p class="strong-caveat">Paper simulation only: no live orders are submitted. Actual maintenance margin and liquidation prices are not published in the current feed; this model cannot guarantee survival of a sharp move or a correlation break.</p>
           </div>
         </details>
 

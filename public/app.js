@@ -104,11 +104,11 @@
     const status = $("bot-status");
     status.textContent = String(snapshot.status || "waiting").replaceAll("_", " ").toUpperCase();
     status.className = `status-chip ${snapshot.status === "running" ? "good" : "waiting"}`;
-    setText("mode-pause", snapshot.paused ? "New entries paused" : "Entries active");
+    setText("mode-pause", snapshot.paused ? "Grid entries paused" : "Grid entries active");
     const button = $("pause-button");
     button.disabled = false;
     button.dataset.action = snapshot.paused ? "resume" : "pause";
-    button.textContent = snapshot.paused ? "Resume paper entries" : "Pause entries";
+    button.textContent = snapshot.paused ? "Resume paper grid" : "Pause paper grid";
     setText("updated-at", `Updated ${time(snapshot.updatedAt || Date.now())}`);
     const lag = snapshot.execution?.latencyMs;
     setText("feed-lag", Number.isFinite(Number(lag)) ? `Mark feed lag ~${num(lag, 0)} ms` : "Feed lag —");
@@ -116,79 +116,57 @@
 
   function renderRisk(snapshot) {
     const risk = snapshot.risk || {};
-    const stress = risk.stress || {};
-    const hardCapPct = Number(risk.shockLossCapPct);
-    const entryCapPct = Number(risk.pairEntryStressCapPct);
-    setText("risk-limit-chip", `${snapshot.strategy?.marginMode === "CROSS" ? "CROSS MARGIN" : "MARGIN"} · ${Number.isFinite(hardCapPct) ? `${num(hardCapPct * 100, 0)}% STRESS CAP` : "—"}`);
-    setText("stress-loss", stress.ready ? usd(stress.loss) : "—");
-    setText("stress-cap", stress.ready ? usd(stress.cap) : "—");
-    const ratio = stress.ready && Number(stress.cap) > 0
-      ? Math.min(1, Math.max(0, Number(stress.loss) / Number(stress.cap))) : 0;
+    const account = snapshot.account || {};
+    const capPct = Number(risk.initialMarginUseCapPct);
+    const usedPct = Number(risk.marginUsePct);
+    const capUsd = Number.isFinite(capPct) && Number(account.equity) > 0
+      ? Number(account.equity) * capPct : null;
+    setText("risk-limit-chip", `${snapshot.strategy?.marginMode === "CROSS" ? "CROSS MARGIN" : "MARGIN"} · ${Number.isFinite(capPct) ? `${num(capPct * 100, 0)}% MARGIN-USE LIMIT` : "—"}`);
+    setText("stress-loss", usd(account.initialMargin));
+    setText("stress-cap", usd(capUsd));
+    const ratio = Number.isFinite(usedPct) && Number.isFinite(capPct) && capPct > 0
+      ? Math.min(1, Math.max(0, usedPct / capPct)) : 0;
     const fill = $("risk-meter-fill");
     fill.style.width = `${ratio * 100}%`;
-    fill.classList.toggle("over", Boolean(stress.ready && !stress.withinCap));
-    const note = stress.ready
-      ? `${stress.withinCap ? "Within modeled cap." : "Over cap; new adds pause, open tranches stay open."} Shock assumes BTC ±$${num(stress.btcShockUsd, 0)} and beta/residual-based ETH movement. New adds stop at ${Number.isFinite(entryCapPct) ? num(entryCapPct * 100, 0) : "—"}% aggregate stress.`
-      : "Waiting for aligned BTC/ETH history.";
+    fill.classList.toggle("over", Boolean(Number.isFinite(usedPct) && Number.isFinite(capPct) && usedPct > capPct));
+    const note = Number.isFinite(usedPct)
+      ? `Using ${num(usedPct * 100, 1)}% of equity as initial margin. New entries/adds pause at ${num(capPct * 100, 0)}%; open positions remain managed. This is not a liquidation-price model.`
+      : "Waiting for fresh marks to calculate shared cross-margin use.";
     setText("stress-note", note);
-  }
-
-  function estimateTrancheNet(tranche, snapshot) {
-    const positions = (snapshot.positions || []).filter((position) => position.trancheId === tranche.id);
-    const allOpenNotional = Number(snapshot.account?.openNotional) || 0;
-    let pairOpenNotional = 0;
-    let unrealized = 0;
-    for (const position of positions) {
-      const mark = Number(snapshot.market?.assets?.[position.baseAsset]?.mark);
-      if (!(mark > 0)) continue;
-      pairOpenNotional += Number(position.quantity || 0) * mark;
-      const direction = position.direction === "LONG" ? 1 : -1;
-      unrealized += direction * Number(position.quantity || 0) * (mark - Number(position.entryPrice || 0));
-    }
-    const exitFeeShare = allOpenNotional > 0
-      ? (Number(snapshot.account?.estimatedExitFees) || 0) * pairOpenNotional / allOpenNotional : 0;
-    return Number(tranche.realizedPnl || 0) - Number(tranche.fees || 0)
-      + Number(tranche.fundingPnl || 0) + unrealized - exitFeeShare;
   }
 
   function renderCurrentAction(snapshot) {
     const round = snapshot.currentRound;
     const positions = Array.isArray(snapshot.positions) ? snapshot.positions : [];
     const signal = snapshot.currentSignal || {};
-    const maxTranches = Number(snapshot.strategy?.maxTranches || snapshot.risk?.maxPairTranches || 10);
-    const usedTranches = round
-      ? Math.max(Number(round.trancheCounter) || 0, Array.isArray(round.tranches) ? round.tranches.length : 0)
-      : 0;
-    const tranches = Array.isArray(round?.tranches) ? round.tranches : [];
-    const openTranches = tranches.filter((tranche) => tranche.status !== "CLOSED");
-    const activeTranches = openTranches.filter((tranche) =>
-      positions.some((position) => position.trancheId === tranche.id));
+    const maxAdds = Number(snapshot.strategy?.maxAddsPerLeg || 10);
+    const gridAdds = round?.gridAdds || { BTC: 0, ETH: 0 };
     const stateBadge = $("action-state");
-    let title = "Waiting for BTC and ETH data";
-    let copy = "The bot needs fresh prices and enough aligned history before it can open a pair.";
+    let title = "Waiting for BTC and ETH spot data";
+    let copy = "The grid needs fresh Coinbase spot trades and Polymarket Perps marks before seeding.";
     let badge = "WAITING";
     let badgeClass = "waiting";
 
     if (snapshot.paused) {
-      title = positions.length ? "Holding the open pair" : "New entries are paused";
+      title = positions.length ? "Holding the current grid round" : "New entries are paused";
       copy = positions.length
-        ? "The current pair stays open; pausing only stops new entries and adds."
-        : "The bot will not start a new pair until entries are resumed.";
+        ? "The positions stay open; pausing stops new seed entries and grid additions."
+        : "The bot will not seed a new BTC/ETH round until entries are resumed.";
       badge = "PAUSED";
       badgeClass = "paused";
-    } else if (activeTranches.length) {
-      title = `Holding ${activeTranches.length} matched pair${activeTranches.length === 1 ? "" : "s"}`;
-      copy = `${usedTranches}/${maxTranches} total pairs used · shared cross margin. A tranche closes only after a full-depth exit is projected to meet its fee-adjusted net target. Risk or time limits pause new adds; they do not close a losing tranche.`;
-      badge = "PAIR OPEN";
+    } else if (round && !round.seedComplete) {
+      title = "Filling the starting BTC/ETH legs";
+      copy = "The bot records actual paper fills and waits for both initial leg sizes before activating grid levels.";
+      badge = "SEEDING";
+      badgeClass = "ready";
+    } else if (round) {
+      title = "BTC long / ETH short grid is active";
+      copy = `BTC ${Number(gridAdds.BTC) || 0}/${maxAdds} adverse adds · ETH ${Number(gridAdds.ETH) || 0}/${maxAdds} adverse adds · one shared $200 net round target.`;
+      badge = "ROUND OPEN";
       badgeClass = "open";
-    } else if (positions.length || (round && round.status === "CLOSING")) {
-      title = "Closing the open pair";
-      copy = "An exit is in progress. Any remaining filled quantity stays visible until the simulated close completes.";
-      badge = "EXIT IN PROGRESS";
-      badgeClass = "closing";
     } else if (signal.ready) {
-      title = "Ready to open the next pair";
-      copy = "BTC and ETH data are ready. The bot still checks its risk limits and visible order-book depth before opening.";
+      title = "Ready to seed the next round";
+      copy = "BTC/ETH spot and perps feeds are fresh; the starting pair uses 2% of closed equity total, split across both legs.";
       badge = "READY";
       badgeClass = "ready";
     }
@@ -197,100 +175,80 @@
     stateBadge.className = `action-state ${badgeClass}`;
     stateBadge.textContent = badge;
 
-    const nextLevel = $("next-add-level");
-    const nextNote = $("next-add-note");
-    if (activeTranches.length && usedTranches >= maxTranches) {
-      nextLevel.textContent = `${usedTranches} / ${maxTranches} tranches used`;
-      nextNote.textContent = "Maximum reached; existing pairs are still managed for exits.";
-    } else if (activeTranches.length && Number.isFinite(Number(round?.nextAddSpread))) {
-      const threshold = Number(round.nextAddSpread);
-      const current = Number(signal.spread);
-      const thresholdFromSeed = Number(signal.nextAddSpreadPct);
-      const currentFromSeed = Number(signal.spreadPct);
-      if (Number.isFinite(thresholdFromSeed)) {
-        nextLevel.textContent = `At ${percent(thresholdFromSeed, 2)} from seed or lower`;
-      } else {
-        nextLevel.textContent = `At or below ${num(threshold, 6)}`;
-      }
-      if (Number.isFinite(current) && Number.isFinite(currentFromSeed) && Number.isFinite(thresholdFromSeed)) {
-        const distance = Math.max(0, thresholdFromSeed - currentFromSeed);
-        nextNote.textContent = current <= threshold
-          ? "Level reached; the bot still checks risk and fill quality."
-          : `Now ${percent(currentFromSeed, 2)} from seed · about ${percent(distance, 2)} more adverse to trigger.`;
-      } else if (Number.isFinite(current) && current <= threshold) {
-        nextNote.textContent = "Level reached; the bot still checks risk and fill quality.";
-      } else {
-        nextNote.textContent = "This add level is based on the live BTC/ETH spread, not a candle.";
-      }
-    } else if (snapshot.paused) {
-      nextLevel.textContent = "No add while paused";
-      nextNote.textContent = "Resume entries before the bot can add another pair.";
-    } else {
-      nextLevel.textContent = "After a pair opens";
-      nextNote.textContent = signal.ready
-        ? "A new pair still needs to pass risk and order-book checks."
-        : "Fresh marks and rolling BTC/ETH data are required first.";
-    }
+    const btcNext = Number(signal.btcNextAddSpot);
+    const ethNext = Number(signal.ethNextAddSpot);
+    $("btc-next-add").textContent = Number.isFinite(btcNext) ? usd(btcNext, 2) : round ? "10/10 used" : "After seed";
+    $("eth-next-add").textContent = Number.isFinite(ethNext) ? usd(ethNext, 2) : round ? "10/10 used" : "After seed";
+    const btcSpot = Number(signal.btcSpot);
+    const ethSpot = Number(signal.ethSpot);
+    $("next-add-note").textContent = signal.btcSpot != null && signal.ethSpot != null
+      && Number.isFinite(btcSpot) && Number.isFinite(ethSpot)
+      ? `Coinbase spot now: BTC ${usd(btcSpot, 2)} · ETH ${usd(ethSpot, 2)}. Levels are fixed from round start.`
+      : "Waiting for fresh Coinbase spot prices.";
 
     const targetCard = $("pair-target-card");
-    if (activeTranches.length) {
-      const net = activeTranches.reduce((sum, tranche) => sum + estimateTrancheNet(tranche, snapshot), 0);
-      const target = activeTranches.reduce((sum, tranche) => sum + Number(tranche.targetNetUsd || 0), 0);
-      const progress = target > 0 ? Math.max(0, Math.min(100, net / target * 100)) : 0;
+    if (round) {
+      const netValue = Number(signal.roundNetPnl);
+      const net = signal.roundNetPnl != null && Number.isFinite(netValue) ? netValue : null;
+      const target = Number(snapshot.strategy?.roundNetTargetUsd || 200);
+      const progress = target > 0 && net != null ? Math.max(0, Math.min(100, net / target * 100)) : 0;
       setText("pair-net-now", `${usd(net)} / ${usd(target)}`);
       setText("close-target", usd(target));
-      setText("pair-progress-note", activeTranches.length === 1
-        ? "Current estimate after entry fees, funding and estimated exit fees."
-        : `${activeTranches.length} open pairs; each closes independently at its own target.`);
+      setText("pair-progress-note", "One combined result across both legs, after entry fees, funding and estimated exit fees.");
       const progressFill = $("pair-progress-fill");
       progressFill.style.width = `${progress}%`;
       progressFill.parentElement.setAttribute("aria-valuenow", String(Math.round(progress)));
       targetCard.classList.remove("hidden");
     } else {
       setText("pair-net-now", "No pair open");
-      setText("close-target", "—");
-      setText("pair-progress-note", "A net target appears after a pair opens.");
+      setText("close-target", usd(snapshot.strategy?.roundNetTargetUsd || 200));
+      setText("pair-progress-note", "The round target is combined net P&L after all modeled costs.");
       const progressFill = $("pair-progress-fill");
       progressFill.style.width = "0%";
       progressFill.parentElement.setAttribute("aria-valuenow", "0");
       targetCard.classList.add("hidden");
     }
-    setText("round-stop", round?.stopNetUsd != null ? usd(round.stopNetUsd) : "—");
-    const risk = snapshot.risk || {};
-    setText("action-foot", round
-      ? `The ${percent(risk.dailyStopPct, 0)} loss threshold, ${percent(risk.shockLossCapPct, 0)} stress cap, fill mismatch, or 12-hour limit pauses new adds; none can close an unprofitable tranche. That can leave positions open indefinitely. Paper only; this is not a liquidation guarantee.`
-      : "Each pair is one BTC leg plus one ETH leg. No live orders are submitted.");
+    setText("round-stop", round
+      ? `BTC ${Number(gridAdds.BTC) || 0}/${maxAdds} · ETH ${Number(gridAdds.ETH) || 0}/${maxAdds}`
+      : `10 adds per leg`);
+    setText("action-foot", "Both legs close together only at the $200 net round target. The 80% margin-use guard stops new adds; it is not a liquidation guarantee. Paper only; no live orders are submitted.");
   }
 
   function renderMarket(snapshot) {
     const market = snapshot.market || {};
-    setText("market-asof", market.asOf ? `Marks ${time(market.asOf)} · reference ${market.referenceStatus || "—"}` : "No market snapshot yet");
+    setText("market-asof", market.asOf
+      ? `Coinbase spot + Polymarket Perps · ${time(market.asOf)}`
+      : "Waiting for live prices");
     const cards = $("market-cards");
     cards.replaceChildren();
     const assets = market.assets || {};
+    const spotRows = market.spot || {};
     const instruments = market.instruments || {};
     for (const asset of ["BTC", "ETH"]) {
       const row = assets[asset];
+      const spot = spotRows[asset];
       const meta = instruments[asset];
-      if (!row) continue;
+      if (!row && !spot) continue;
       const card = document.createElement("article");
       card.className = "market-card";
       const top = document.createElement("div");
       top.className = "market-top";
       const identity = document.createElement("div");
-      identity.innerHTML = `<span class="asset-icon ${asset.toLowerCase()}">${asset.slice(0, 1)}</span><span><b>${asset}-USD</b><small>Perpetual · ${row.stale ? "STALE" : "LIVE"}</small></span>`;
+      identity.innerHTML = `<span class="asset-icon ${asset.toLowerCase()}">${asset.slice(0, 1)}</span><span><b>${asset}-USD</b><small>Spot trigger · ${spot ? (spot.stale ? "STALE" : "LIVE") : "WAITING"}</small></span>`;
       const price = document.createElement("strong");
       price.className = "market-price mono";
-      price.textContent = usd(row.mark, asset === "BTC" ? 1 : asset === "ETH" ? 2 : 3);
+      price.textContent = usd(spot?.price, asset === "BTC" ? 2 : 3);
       top.append(identity, price);
       card.append(top);
       const facts = document.createElement("div");
       facts.className = "market-facts";
-      facts.innerHTML = `<div><span>Funding / hr</span><b>${percent(row.fundingRate, 4)}</b></div><div><span>Max tier</span><b>${num(meta?.maxLeverage, 0)}×</b></div><div><span>Beta to BTC</span><b>${asset === "BTC" ? "1.00×" : `${num(row.beta, 2)}×`}</b></div><div><span>Mark age</span><b>${row.markAt ? `${num(Date.now() - row.markAt, 0)} ms` : "—"}</b></div>`;
+      const spotAge = spot?.sourceAt ? Math.max(0, Date.now() - Number(spot.sourceAt)) : null;
+      const markAge = row?.markAt ? Math.max(0, Date.now() - Number(row.markAt)) : null;
+      facts.innerHTML = `<div><span>Perps mark</span><b>${usd(row?.mark, asset === "BTC" ? 2 : 3)}</b></div><div><span>Funding / hr</span><b>${percent(row?.fundingRate, 4)}</b></div><div><span>Spot trade age</span><b>${spotAge == null ? "—" : `${num(spotAge / 1000, 1)}s`}</b></div><div><span>Perps mark age</span><b>${markAge == null ? "—" : `${num(markAge / 1000, 1)}s`}</b></div><div><span>Max leverage tier</span><b>${num(meta?.maxLeverage, 0)}×</b></div>`;
       card.append(facts);
       cards.append(card);
     }
-    if (!cards.children.length) cards.innerHTML = '<div class="empty-card">Waiting for Polymarket marks and reference candles…</div>';
+    if (!cards.children.length) cards.innerHTML = '<div class="empty-card">Waiting for Coinbase spot trades and Polymarket Perps marks…</div>';
   }
 
   function renderSignal(snapshot) {
@@ -298,54 +256,56 @@
     const active = Boolean(signal.ready);
     const badge = $("signal-badge");
     badge.className = `signal-badge ${active ? "long" : "neutral"}`;
-    badge.textContent = active ? (snapshot.currentRound ? "PAIR OPEN" : "PAIR READY") : "WAIT";
-    setText("signal-title", active ? "LONG BTC / SHORT ETH" : "Waiting for fresh BTC/ETH data");
-    setText("signal-reason", signal.reason || snapshot.statusMessage || "Waiting for BTC/ETH marks and beta.");
-    setText("signal-5m", percent(signal.spreadPct, 3));
-    setText("signal-15m", percent(signal.nextAddSpreadPct, 3));
+    badge.textContent = active ? (snapshot.currentRound ? "GRID ACTIVE" : "READY") : "WAIT";
+    setText("signal-title", active ? "LONG BTC / SHORT ETH" : "Waiting for fresh spot/perps data");
+    setText("signal-reason", signal.reason || snapshot.statusMessage || "Waiting for Coinbase spot trades.");
     const round = snapshot.currentRound;
-    const used = round
-      ? Math.max(Number(round.trancheCounter) || 0, Array.isArray(round.tranches) ? round.tranches.length : 0)
-      : 0;
-    const max = Number(snapshot.strategy?.maxTranches || snapshot.risk?.maxPairTranches || 10);
-    setText("signal-edge", `${num(used, 0)} / ${num(max, 0)}`);
-    setText("signal-beta", Number.isFinite(Number(signal.hedgeNotionalRatio))
-      ? `${num(signal.hedgeNotionalRatio, 2)}×` : "—");
+    setText("signal-5m", percent(signal.btcMoveFromSeed, 3));
+    setText("signal-15m", percent(signal.ethMoveFromSeed, 3));
+    const adds = round?.gridAdds || {};
+    const max = Number(snapshot.strategy?.maxAddsPerLeg || 10);
+    setText("signal-edge", `${num(adds.BTC || 0, 0)} / ${num(max, 0)}`);
+    setText("signal-beta", `${num(adds.ETH || 0, 0)} / ${num(max, 0)}`);
   }
 
   function renderPositions(snapshot) {
     const positions = Array.isArray(snapshot.positions) ? snapshot.positions : [];
     const container = $("positions-list");
-    const trancheCount = new Set(positions.map((position) => position.trancheId || position.id)).size;
-    setText("position-count", `${positions.length} legs · ${trancheCount} matched pairs`);
+    const adds = snapshot.currentRound?.gridAdds || {};
+    setText("position-count", `${positions.length} open legs · BTC ${adds.BTC || 0}/10 adds · ETH ${adds.ETH || 0}/10 adds`);
     container.replaceChildren();
     if (!positions.length) {
-      container.innerHTML = '<div class="empty-card">No open pair yet. A seed tranche starts when BTC/ETH marks and beta are ready.</div>';
+      container.innerHTML = '<div class="empty-card">No open grid legs. A new round starts when Coinbase spot and Polymarket Perps feeds are fresh.</div>';
       return;
     }
+    const openNotional = Number(snapshot.account?.openNotional) || 0;
+    const totalExitFees = Number(snapshot.account?.estimatedExitFees) || 0;
     for (const position of positions) {
       const asset = snapshot.market?.assets?.[position.baseAsset] || {};
+      const spot = snapshot.market?.spot?.[position.baseAsset] || {};
       const meta = snapshot.market?.instruments?.[position.baseAsset] || {};
       const signValue = position.direction === "LONG" ? 1 : -1;
       const gross = signValue * position.quantity * (Number(asset.mark) - Number(position.entryPrice));
-      const exitRate = 0.0005;
+      const positionNotional = Number(position.quantity) * Number(asset.mark || 0);
+      const exitFeeShare = openNotional > 0 ? totalExitFees * positionNotional / openNotional : 0;
       const net = gross - Number(position.entryFee || 0) - Number(position.exitFees || 0)
-        + Number(position.fundingPnl || 0) - Number(position.quantity) * Number(asset.mark || 0) * exitRate;
+        + Number(position.fundingPnl || 0) - exitFeeShare;
       const card = document.createElement("article");
       card.className = `position-card ${position.direction.toLowerCase()}`;
       const header = document.createElement("div");
       header.className = "position-head";
-      header.innerHTML = `<div><span class="position-symbol">${position.baseAsset}-USD</span><span class="direction-pill">${position.direction}</span></div><span class="position-leverage">${position.trancheId ? `Tranche ${position.trancheId.split("-").at(-1)}` : "Legacy"} · ${num(position.leverage, 0)}×</span>`;
+      header.innerHTML = `<div><span class="position-symbol">${position.baseAsset}-USD</span><span class="direction-pill">${position.direction}</span></div><span class="position-leverage">${num(position.addCount || 0, 0)} grid adds · ${num(position.leverage, 0)}×</span>`;
       card.append(header);
       const grid = document.createElement("div");
       grid.className = "position-grid";
       const items = [
         ["Entry", usd(position.entryPrice, position.baseAsset === "BTC" ? 1 : 3)],
         ["Mark", usd(asset.mark, position.baseAsset === "BTC" ? 1 : 3)],
+        ["Spot", usd(spot.price, position.baseAsset === "BTC" ? 2 : 3)],
         ["Quantity", num(position.quantity, meta.quantityDecimals || 4)],
-        ["Notional", usd(position.quantity * Number(asset.mark || 0))],
+        ["Notional", usd(positionNotional)],
         ["Unrealized net", usd(net)],
-        ["Fees · funding", `${usd(Number(position.entryFee || 0) + Number(position.exitFees || 0))} · ${usd(position.fundingPnl || 0)}`],
+        ["Fees · funding", `${usd(Number(position.entryFee || 0) + Number(position.exitFees || 0) + exitFeeShare)} · ${usd(position.fundingPnl || 0)}`],
       ];
       for (const [label, value] of items) {
         const cell = document.createElement("div");
@@ -356,11 +316,7 @@
       card.append(grid);
       const foot = document.createElement("div");
       foot.className = "position-foot";
-      const decision = String(position.lastDecision || "");
-      const fillNote = decision.toLowerCase().includes("partial fill")
-        ? "Entry partly filled; unfilled remainder expired."
-        : decision.toLowerCase().includes("fill completed") ? "Entry filled." : "Position is open.";
-      foot.textContent = `Opened ${time(position.entryAt)} · ${fillNote}`;
+      foot.textContent = `Round ${safe(position.roundId)} · opened ${time(position.entryAt)} · Coinbase spot triggers, Polymarket Perps paper fills.`;
       card.append(foot);
       container.append(card);
     }
@@ -413,7 +369,8 @@
   }
 
   function fillSummary(trades, action, asset) {
-    const rows = trades.filter((trade) => trade.action === action && trade.asset === asset);
+    const allowedActions = Array.isArray(action) ? action : [action];
+    const rows = trades.filter((trade) => allowedActions.includes(trade.action) && trade.asset === asset);
     if (!rows.length) return null;
     const quantity = rows.reduce((sum, trade) => sum + Number(trade.quantity || 0), 0);
     const notional = rows.reduce((sum, trade) => sum + Number(trade.notional || 0), 0);
@@ -430,14 +387,9 @@
 
   function exitReasonText(reason) {
     const labels = {
-      TRANCHE_NET_AFTER_FEES: "Pair reached its after-cost profit target",
-      ROUND_STOP: "Round loss stop",
-      STRESS_CAP: "Modeled stress guard",
-      MAX_HOLD: "12-hour time limit",
-      PAIR_FILL_MISMATCH: "Pair-fill mismatch; adds paused",
-      ALL_TRANCHES_REALIZED: "All pairs in the round closed",
+      ROUND_NET_TARGET: "Both legs closed at the combined $200 net target",
     };
-    return labels[reason] || (reason ? String(reason).replaceAll("_", " ").toLowerCase() : "Closed");
+    return labels[reason] || (reason ? String(reason).replaceAll("_", " ").toLowerCase() : "Round still open");
   }
 
   function renderPairHistory(snapshot) {
@@ -447,32 +399,24 @@
     if (snapshot.currentRound && !rounds.some((round) => round.id === snapshot.currentRound.id)) {
       rounds.unshift(snapshot.currentRound);
     }
-    const records = [];
-    for (const round of rounds) {
-      for (const tranche of Array.isArray(round.tranches) ? round.tranches : []) {
-        records.push({ round, tranche });
-      }
-    }
-    records.sort((a, b) => Number(b.tranche.openedAt || b.round.openedAt || 0)
-      - Number(a.tranche.openedAt || a.round.openedAt || 0));
-    const visible = records.slice(0, 12);
+    rounds.sort((a, b) => Number(b.openedAt || 0) - Number(a.openedAt || 0));
+    const visible = rounds.slice(0, 12);
     container.replaceChildren();
-    const openCount = visible.filter(({ tranche }) => tranche.status !== "CLOSED").length;
+    const openCount = visible.filter((round) => round.status !== "CLOSED").length;
     const closedCount = visible.length - openCount;
     setText("transaction-summary", `${closedCount} closed · ${openCount} open`);
     if (!visible.length) {
-      container.innerHTML = '<div class="empty-card">No matched pairs yet.</div>';
+      container.innerHTML = '<div class="empty-card">No grid rounds yet.</div>';
       return;
     }
 
-    for (const { round, tranche } of visible) {
-      const pairTrades = trades.filter((trade) => trade.trancheId === tranche.id);
-      const isOpen = tranche.status !== "CLOSED";
-      const closedNet = tranche.netPnl !== null && tranche.netPnl !== undefined
-        && Number.isFinite(Number(tranche.netPnl))
-        ? Number(tranche.netPnl)
-        : Number(tranche.realizedPnl || 0) - Number(tranche.fees || 0) + Number(tranche.fundingPnl || 0);
-      const net = isOpen ? estimateTrancheNet(tranche, snapshot) : closedNet;
+    for (const round of visible) {
+      const roundTrades = trades.filter((trade) => trade.roundId === round.id);
+      const isOpen = round.status !== "CLOSED";
+      const currentNet = Number(snapshot.currentSignal?.roundNetPnl);
+      const net = isOpen
+        ? (Number.isFinite(currentNet) ? currentNet : Number(round.netPnl || 0))
+        : Number(round.netPnl ?? (Number(round.realizedPnl || 0) - Number(round.fees || 0) + Number(round.fundingPnl || 0)));
       const stateClass = isOpen ? "open" : net > 0 ? "profit" : net < 0 ? "loss" : "flat";
       const card = document.createElement("article");
       card.className = `pair-transaction ${stateClass}`;
@@ -481,24 +425,24 @@
       header.className = "pair-transaction-head";
       const identity = document.createElement("div");
       const title = document.createElement("strong");
-      const roundNumber = String(round.id || "").replace(/^round-/i, "");
-      const pairNumber = String(tranche.id || "").split("-").at(-1)?.replace(/^t/i, "") || tranche.number || "1";
-      title.textContent = `Round ${roundNumber || "—"} · Pair ${pairNumber}`;
+      const roundNumber = String(round.id || "").replace(/^grid-round-/i, "");
+      const adds = round.gridAdds || {};
+      title.textContent = `Round ${roundNumber || "—"} · BTC +${adds.BTC || 0} / ETH +${adds.ETH || 0} adds`;
       const dates = document.createElement("small");
-      const openedAt = Number(tranche.openedAt || round.openedAt);
-      const closedAt = Number(tranche.closedAt || 0);
+      const openedAt = Number(round.openedAt);
+      const closedAt = Number(round.closedAt || 0);
       dates.textContent = `Opened ${time(openedAt, false)}${closedAt ? ` · closed ${time(closedAt, false)}` : ""}`;
       identity.append(title, dates);
       const badge = document.createElement("span");
       badge.className = `transaction-badge ${stateClass}`;
-      badge.textContent = isOpen ? "OPEN NOW" : net > 0 ? "CLOSED · PROFIT" : net < 0 ? "CLOSED · LOSS" : "CLOSED · FLAT";
+      badge.textContent = isOpen ? "OPEN ROUND" : net > 0 ? "CLOSED · PROFIT" : net < 0 ? "CLOSED · LOSS" : "CLOSED · FLAT";
       header.append(identity, badge);
       card.append(header);
 
       const result = document.createElement("div");
       result.className = "pair-result";
       const resultLabel = document.createElement("span");
-      resultLabel.textContent = isOpen ? "Current pair estimate · after costs" : "Combined pair result · after costs";
+      resultLabel.textContent = isOpen ? "Current round estimate · after costs" : "Combined round result · after costs";
       const resultValue = document.createElement("strong");
       resultValue.textContent = usd(net);
       if (signed(net)) resultValue.classList.add(signed(net));
@@ -508,9 +452,9 @@
       const legs = document.createElement("div");
       legs.className = "pair-legs";
       for (const asset of ["BTC", "ETH"]) {
-        const entry = fillSummary(pairTrades, "OPEN_FILL", asset);
-        const exit = fillSummary(pairTrades, "CLOSE_FILL", asset);
-        const position = (snapshot.positions || []).find((row) => row.trancheId === tranche.id && row.baseAsset === asset);
+        const entry = fillSummary(roundTrades, ["OPEN_FILL", "GRID_ADD"], asset);
+        const exit = fillSummary(roundTrades, "CLOSE_FILL", asset);
+        const position = (snapshot.positions || []).find((row) => row.roundId === round.id && row.baseAsset === asset);
         const direction = entry?.direction || position?.direction || (asset === "BTC" ? "LONG" : "SHORT");
         const leg = document.createElement("div");
         leg.className = `pair-leg ${direction.toLowerCase()}`;
@@ -524,12 +468,14 @@
         legHeader.append(legTitle, legTag);
         const entryLine = document.createElement("small");
         entryLine.textContent = entry
-          ? `Entry ${num(entry.quantity, asset === "BTC" ? 5 : 4)} @ ${usd(entry.price, asset === "BTC" ? 1 : 2)}${entry.partial ? " · partial fill" : ""}`
-          : "Entry fill details unavailable";
+          ? `Total paper buys/sells ${num(entry.quantity, asset === "BTC" ? 5 : 4)} · avg ${usd(entry.price, asset === "BTC" ? 2 : 3)}${entry.partial ? " · partial fill" : ""}`
+          : position ? `Open quantity ${num(position.quantity, asset === "BTC" ? 5 : 4)}`
+            : "No fill recorded";
         const exitLine = document.createElement("small");
         exitLine.textContent = exit
-          ? `Exit ${num(exit.quantity, asset === "BTC" ? 5 : 4)} @ ${usd(exit.price, asset === "BTC" ? 1 : 2)}`
-          : isOpen ? "Still open" : "No exit fill recorded";
+          ? `Closed ${num(exit.quantity, asset === "BTC" ? 5 : 4)} @ ${usd(exit.price, asset === "BTC" ? 2 : 3)}`
+          : isOpen ? "Position remains open"
+            : "No exit fill recorded";
         leg.append(legHeader, entryLine, exitLine);
         legs.append(leg);
       }
@@ -537,9 +483,10 @@
 
       const footer = document.createElement("div");
       footer.className = "pair-transaction-foot";
+      const seed = round.seedSpot || {};
       footer.textContent = isOpen
-        ? `Net target ${usd(tranche.targetNetUsd)} · ${exitReasonText("TRANCHE_NET_AFTER_FEES")} to close this pair.`
-        : exitReasonText(tranche.exitReason || round.exitReason);
+        ? `Seed spot: BTC ${usd(seed.BTC?.price, 2)} · ETH ${usd(seed.ETH?.price, 3)} · target ${usd(round.targetNetUsd || 200)} net for the whole round.`
+        : exitReasonText(round.exitReason);
       card.append(footer);
       container.append(card);
     }
@@ -557,8 +504,12 @@
       return;
     }
     for (const trade of rows) {
+      const label = trade.action === "OPEN_FILL" ? "SEED"
+        : trade.action === "GRID_ADD" ? `GRID ADD${Array.isArray(trade.gridLevels) && trade.gridLevels.length ? ` L${trade.gridLevels.join(",")}` : ""}`
+          : "ROUND EXIT";
+      const isClose = trade.action === "CLOSE_FILL";
       const tr = document.createElement("tr");
-      tr.className = trade.action === "OPEN_FILL" ? "fill-row-open" : "fill-row-close";
+      tr.className = isClose ? "fill-row-close" : "fill-row-open";
       const values = [
         time(trade.timestamp), trade.asset || trade.symbol || "—", trade.action,
         trade.side || trade.direction, num(trade.quantity, 5), usd(trade.price, 4),
@@ -568,8 +519,8 @@
         const td = document.createElement("td");
         if (i === 2) {
           const action = document.createElement("span");
-          action.className = `fill-action ${trade.action === "OPEN_FILL" ? "open" : "close"}`;
-          action.textContent = trade.action === "OPEN_FILL" ? "ENTRY" : "EXIT";
+          action.className = `fill-action ${isClose ? "close" : "open"}`;
+          action.textContent = label;
           td.append(action);
         } else {
           td.textContent = values[i];
@@ -582,7 +533,7 @@
       card.className = "trade-card";
       const top = document.createElement("div");
       top.className = "trade-card-top";
-      top.innerHTML = `<b>${trade.asset || trade.symbol || "—"}</b><span class="fill-action ${trade.action === "OPEN_FILL" ? "open" : "close"}">${trade.action === "OPEN_FILL" ? "ENTRY" : "EXIT"} · ${trade.side || trade.direction || "—"}</span>`;
+      top.innerHTML = `<b>${trade.asset || trade.symbol || "—"}</b><span class="fill-action ${isClose ? "close" : "open"}">${label} · ${trade.side || trade.direction || "—"}</span>`;
       const info = document.createElement("div");
       info.className = "trade-card-info";
       info.textContent = `${time(trade.timestamp)} · ${num(trade.quantity, 5)} @ ${usd(trade.price, 4)} · fee ${usd(trade.fee)} · net ${usd(trade.netPnl)}`;
@@ -627,8 +578,11 @@
     renderPairHistory(snapshot);
     renderTrades(snapshot.trades);
     renderEvents(snapshot.events);
-    const connection = snapshot.market?.feedStatus === "connected" ? "connected" : "";
-    setConnection(connection, snapshot.market?.feedStatus === "connected" ? "Feeds live" : "Waiting for feeds");
+    const perpsLive = snapshot.market?.feedStatus === "connected";
+    const spotLive = snapshot.market?.referenceStatus === "connected";
+    const connection = perpsLive && spotLive ? "connected" : perpsLive ? "disconnected" : "";
+    setConnection(connection, perpsLive && spotLive ? "Spot + perps live"
+      : perpsLive ? "Spot feed stale" : "Waiting for feeds");
   }
 
   async function loadSnapshot() {

@@ -1,31 +1,28 @@
-# Anyclaw BTC / ETH Paired Spread — Paper Only
+# Anyclaw BTC / ETH Spot Grid — Paper Only
 
-This service simulates a live-mark BTC-long/ETH-short relative-spread strategy. It does not sign transactions, authenticate to a trading account, submit orders, or place live trades.
-
-## Data and execution
-
-- Perpetual marks, instrument metadata, funding rates, fee schedules, and visible books come from Polymarket's public Perps API.
-- Closed 5-minute reference data is used to estimate BTC/ETH beta and stress; candle direction and candle shape are not entry signals. A stale or missing mark, book, or required beta sample blocks entries.
-- Entries and exits are simulated as IOC marketable-limit orders that sweep visible book depth, with a 25 bps price cap. Partial fills are recorded; the simulation never assumes a passive maker order filled just because a price was touched.
-- Crypto fee rows are not always present in the public fee response. When absent, the dashboard labels the tier-0 estimate of 0.05% taker / 0.02% maker; this strategy uses taker fills. Funding uses the last public rate and scheduled funding time. Both may differ from an actual account's charges.
-- The current public instrument feed exposes maximum leverage and notional risk tiers, but not maintenance-margin formulas. The paper account reports initial-margin estimates, not liquidation prices.
+This service simulates a fixed-direction BTC-long / ETH-short grid. It has no wallet signer, trading-account authentication, or live order-submission route.
 
 ## Strategy
 
-1. When fresh BTC/ETH marks and rolling beta are ready, open a seed LONG BTC / SHORT ETH pair. Direction is fixed; there is no candle-pattern entry.
-2. Lock the rolling beta for the round and track the relative log spread `ln(BTC) - beta × ln(ETH)`. Add one fixed-size matched pair each time that spread moves another 0.1% against the seed. Adds never double in size.
-3. Estimate beta from up to 144 aligned 5-minute returns. Size ETH short notional from the beta-adjusted BTC notional so the pair targets relative exposure rather than a standalone BTC bet.
-4. Each tranche uses up to 8% of equity in modeled stress risk, with a hard limit of 10 total tranches per round. The aggregate entry budget and BTC +/-$10,000/hour plus beta/residual-based ETH stress guard are both 80%. Existing per-pair gross sizing and instrument leverage tiers still constrain fills.
-5. BTC and ETH share account equity and free margin (cross-margin paper model). A tranche closes only when a fresh full-depth paper sweep is projected to leave its combined net P&L, including entry fees, estimated exit fees and funding, at or above 2x estimated round-trip costs. The exit is all-or-none across the tranche; if the book cannot fill the whole tranche or the projected net is below target, it remains open.
-6. The 1%-of-equity loss threshold, 80% modeled stress cap, pair-fill mismatch, and 12-hour limit pause new adds; none force-closes an unprofitable tranche. A risk pause can leave positions open indefinitely and does not cap losses. New tranche sizing still uses current equity and remaining stress capacity; this is paper compounding, not a profit guarantee.
+- Start a round with BTC long and ETH short. Allocate 2% of closed account equity to the initial pair, split equally; at $5,000 that is $50 margin per leg.
+- Use a target leverage of 50× per leg. Published instrument tiers are checked; if 50× is unavailable for the order size, that order is blocked rather than silently reduced.
+- Store the Coinbase spot BTC-USD and ETH-USD prices at round start as independent anchors. A 0.10% BTC drop adds $100 margin to BTC long; a 0.10% ETH rise adds $100 margin to ETH short. Each leg has up to ten additions.
+- The anchors stay fixed for the whole round. If price crosses several levels between scans, one aggregated paper sweep uses the visible book once; partial fills and the levels they consumed are recorded.
+- Close both legs together only when a fresh full-depth exit plan is projected to leave at least $200 combined net for the round after entry fees, exit fees, slippage and funding. Then immediately start another round with initial margin recalculated at 2% of closed equity. Grid additions remain fixed at $100 margin each.
 
-Stress-loss figures are model outputs, not promises that the account will survive every move. Real gaps, spread changes, outages, funding changes, correlation breaks, and liquidation rules can produce losses beyond the modeled scenario.
+## Feeds and paper execution
 
-## Ledger migration
+- BTC-USD and ETH-USD spot last-trade prices and source timestamps come from Coinbase's public spot ticker endpoint. Stale or invalid spot trades block new seeds and grid additions; there is no fallback to a perpetual mark.
+- Polymarket's public Perps API supplies marks, instrument metadata, funding, fees, and order books.
+- Simulated execution sweeps visible Polymarket depth as IOC marketable-limit orders with a 25 bps price cap. Partial fills are recorded; a touched price alone never counts as a fill.
+- When the public crypto fee schedule omits an applicable row, the bot records the tier-zero taker estimate of 0.05% (maker estimate 0.02%). Funding uses the most recent public rate and scheduled settlement timestamp. Actual charges may differ.
+- The engine pauses new entries/adds if estimated initial margin would exceed 80% of equity or shared free margin is insufficient. This is a margin-use guard, not a liquidation model. The current public instrument feed does not expose maintenance-margin formulas.
 
-The wallet-copy ledger remains separately archived. This release uses a new one-time reset request ID: when `PERPS_STARTUP_RESET_ID` matches that ID, startup archives the current perps ledger, then starts a fresh $5,000 paper ledger with empty positions, trades, rounds and equity history. The operation is idempotent; later restarts see the saved marker and do not reset again. The token-protected reset endpoint remains available. The persistent data directory must remain attached so the archive and new ledger survive deploys.
+At $5,000 starting equity, $50 seed margin on each leg and ten $100 additions on each leg could reach about $105,000 gross notional (21× starting equity) before P&L changes. This is paper math, not a safety or profit guarantee. Fast gaps, correlation breaks, funding changes and venue liquidation rules can cause losses beyond what this simulation models.
 
-Railway should keep `DATA_DIR=/data` and its existing persistent volume. No exchange credentials or secrets are required.
+## Ledger reset
+
+The approved one-time startup reset archives the previous paper ledger and begins a new $5,000 ledger with empty positions, trades, rounds and equity history. `PERPS_STARTUP_RESET_ID` must match the new reset request ID once; the saved marker makes later restarts idempotent. Keep the persistent Railway data volume attached so both the archive and new ledger survive deploys. No exchange credentials are required.
 
 ## Run and verify
 
@@ -39,4 +36,4 @@ npm start
 - Read-only state: `/api/snapshot` and `/api/state`
 - Paper controls: `POST /api/perps/pause` and `POST /api/perps/resume`
 
-The HTTP API contains no live order-submission route.
+All orders and ledger changes are paper-only.

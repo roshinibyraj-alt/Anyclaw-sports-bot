@@ -34,7 +34,7 @@ test('migration archives the old copier ledger and starts a separate empty $5,00
   const archived = path.join(tempDir, 'archive', 'legacy-wallet-copy-ledger.json');
   assert.equal(fs.readFileSync(legacy, 'utf8'), original);
   assert.equal(fs.readFileSync(archived, 'utf8'), original);
-  assert.equal(state.strategyId, 'anyclaw-trend-cross-hedge-v1');
+  assert.equal(state.strategyId, storage.STRATEGY_ID);
   assert.equal(state.account.startingCapital, 5000);
   assert.equal(state.account.cash, 5000);
   assert.equal(state.positions.length, 0);
@@ -123,6 +123,38 @@ test('armed startup reset archives the saved ledger once and is idempotent', () 
   assert.equal(again.historyReset.requestId, storage.RESET_REQUEST_ID);
   assert.equal(again.account.cash, 5000);
   assert.equal(again.positions.length, 0);
+  delete process.env.PERPS_STARTUP_RESET_ID;
+});
+
+test('legacy cross-hedge ledger is refused without the reset marker and archived when armed', () => {
+  const state = storage.freshState(1700000003500, 5000, null);
+  const archivePath = path.join(tempDir, 'archive',
+    `perps-ledger-before-${storage.RESET_REQUEST_ID}.json`);
+  fs.rmSync(archivePath, { force: true });
+  state.strategyId = storage.LEGACY_STRATEGY_ID;
+  state.historyReset.requestId = 'legacy-reset-marker';
+  state.account.cash = 4780;
+  state.positions = [{ id: 'legacy-position-1' }];
+  state.trades = [{ id: 'legacy-trade-1' }];
+  state.rounds = [{ id: 'legacy-round-1' }];
+  storage.saveState(state);
+  delete process.env.PERPS_STARTUP_RESET_ID;
+  assert.throws(() => storage.loadState(1700000003600), /requires the approved one-time archive\/reset marker/i);
+
+  process.env.PERPS_STARTUP_RESET_ID = storage.RESET_REQUEST_ID;
+  const reset = storage.loadState(1700000003700);
+  const archived = JSON.parse(fs.readFileSync(archivePath, 'utf8'));
+  assert.equal(reset.strategyId, storage.STRATEGY_ID);
+  assert.equal(reset.historyReset.archived, true);
+  assert.equal(reset.historyReset.previousOpenPositions, 1);
+  assert.equal(reset.historyReset.previousTradeCount, 1);
+  assert.equal(reset.historyReset.previousRoundCount, 1);
+  assert.equal(reset.account.cash, 5000);
+  assert.equal(reset.positions.length, 0);
+  assert.equal(reset.trades.length, 0);
+  assert.equal(reset.rounds.length, 0);
+  assert.equal(archived.account.cash, 4780);
+  assert.equal(archived.positions[0].id, 'legacy-position-1');
   delete process.env.PERPS_STARTUP_RESET_ID;
 });
 

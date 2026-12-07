@@ -1,5 +1,5 @@
 {
-  "name": "anyclaw-perps-btc-eth-spread-paper",
+  "name": "anyclaw-perps-btc-eth-spot-grid-paper",
   "version": "1.0.0",
   "private": true,
   "description": "Paper-only BTC-long/ETH-short paired spread simulator",

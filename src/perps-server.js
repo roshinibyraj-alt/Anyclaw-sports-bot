@@ -5,15 +5,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { PerpsPublicApi } = require('./perps-public-api');
-const { ReferenceApi } = require('./reference-api');
-const { TrendHedgeBot } = require('./trend-hedge-bot');
+const { CoinbaseSpotApi } = require('./spot-api');
+const { BtcEthGridBot } = require('./grid-bot');
 const { loadState, saveState, resetCurrentLedger } = require('./perps-storage');
 
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
-const bot = new TrendHedgeBot({
+const bot = new BtcEthGridBot({
   api: new PerpsPublicApi(),
-  referenceApi: new ReferenceApi(),
+  spotApi: new CoinbaseSpotApi(),
   store: { load: loadState, save: saveState },
   intervalMs: Number(process.env.PERPS_SCAN_INTERVAL_MS || 15000),
 });
@@ -160,7 +160,7 @@ server.headersTimeout = 15000;
 server.requestTimeout = 15000;
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Anyclaw multi-asset perps simulator listening on port ${PORT}.`);
+  console.log(`Anyclaw BTC/ETH spot-grid perps simulator listening on port ${PORT}.`);
   console.log('Mode is PAPER_ONLY; no wallet signer or order-submission module is loaded.');
   bot.publish = publish;
   bot.initialize().then(() => {

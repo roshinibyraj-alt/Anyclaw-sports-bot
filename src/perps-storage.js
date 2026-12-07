@@ -4,9 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
-// Keep the on-disk ledger identity stable so strategy revisions do not reset the user's account.
-const STRATEGY_ID = 'anyclaw-trend-cross-hedge-v1';
-const RESET_REQUEST_ID = 'anyclaw-perps-10x-10tranche-reset-20261207-v2';
+// Keep the state file path stable so the approved migration can archive the existing ledger.
+const STRATEGY_ID = 'anyclaw-btc-eth-spot-grid-v1';
+const LEGACY_STRATEGY_ID = 'anyclaw-trend-cross-hedge-v1';
+const RESET_REQUEST_ID = 'anyclaw-btc-eth-spot-grid-reset-20261207-v1';
 const RESET_STARTING_CAPITAL = 5000;
 const DEFAULT_PAIR_SPREAD_STEP_PCT = 0.001;
 const DEFAULT_LEGACY_WALLET = '0xeebde7a0e019a63e6b476eb425505b7b3e6eba30';
@@ -23,7 +24,7 @@ function freshState(now = Date.now(), capital = startingCapital(), archive = nul
     createdAt: now,
     updatedAt: now,
     status: 'starting',
-    statusMessage: 'Waiting for fresh Polymarket Perps marks and reference candles.',
+    statusMessage: 'Waiting for fresh Coinbase spot trades and Polymarket Perps marks.',
     paused: false,
     account: {
       startingCapital: capital,
@@ -40,11 +41,12 @@ function freshState(now = Date.now(), capital = startingCapital(), archive = nul
       feedStatus: 'waiting',
       referenceStatus: 'waiting',
       assets: {},
+      spot: {},
       instruments: {},
     },
     execution: {
       mode: 'PAPER_ONLY',
-      orderModel: 'IOC marketable-limit simulation against visible depth',
+      orderModel: 'Paper IOC marketable-limit sweeps of visible Polymarket Perps depth',
       feeStatus: 'waiting',
       feeSchedule: [],
       feeEstimates: {},
@@ -54,6 +56,13 @@ function freshState(now = Date.now(), capital = startingCapital(), archive = nul
       lastBooks: {},
     },
     risk: {
+      initialMarginPct: 0.02,
+      gridStepPct: 0.001,
+      gridUnitMarginUsd: 100,
+      gridLeverage: 50,
+      maxAddsPerLeg: 10,
+      roundNetTargetUsd: 200,
+      initialMarginUseCapPct: 0.8,
       shockUsd: 10000,
       shockWindow: '1 hour',
       shockLossCapPct: 0.8,
@@ -161,7 +170,8 @@ function resetCurrentLedger(state, now = Date.now()) {
   if (!validateState(state)) {
     throw new Error('Saved perps ledger is invalid; refusing to reset it.');
   }
-  if (state.historyReset?.requestId === RESET_REQUEST_ID) {
+  if (state.strategyId === STRATEGY_ID
+    && state.historyReset?.requestId === RESET_REQUEST_ID) {
     return { state, alreadyReset: true };
   }
 
@@ -172,7 +182,8 @@ function resetCurrentLedger(state, now = Date.now()) {
 }
 
 function validateState(state) {
-  return Boolean(state && state.schemaVersion === 1 && state.strategyId === STRATEGY_ID
+  return Boolean(state && state.schemaVersion === 1
+    && [STRATEGY_ID, LEGACY_STRATEGY_ID].includes(state.strategyId)
     && state.account && Array.isArray(state.positions) && Array.isArray(state.trades)
     && Array.isArray(state.rounds) && state.risk);
 }
@@ -218,8 +229,15 @@ function loadState(now = Date.now()) {
     if (!validateState(state)) {
       throw new Error('Saved perps ledger does not match the active strategy; refusing to overwrite it.');
     }
+    if (state.strategyId === LEGACY_STRATEGY_ID
+      && process.env.PERPS_STARTUP_RESET_ID !== RESET_REQUEST_ID) {
+      throw new Error('Legacy strategy ledger requires the approved one-time archive/reset marker; refusing to load it into the new grid engine.');
+    }
     const current = process.env.PERPS_STARTUP_RESET_ID === RESET_REQUEST_ID
       ? resetCurrentLedger(state, now).state : state;
+    if (current.strategyId !== STRATEGY_ID) {
+      throw new Error('Strategy ledger migration did not complete; refusing to start the grid engine.');
+    }
     return migratePairSpreadStep(current);
   }
   const archive = archiveLegacyLedger();
@@ -239,6 +257,7 @@ function saveState(state) {
 module.exports = {
   DATA_DIR,
   STRATEGY_ID,
+  LEGACY_STRATEGY_ID,
   RESET_REQUEST_ID,
   RESET_STARTING_CAPITAL,
   freshState,

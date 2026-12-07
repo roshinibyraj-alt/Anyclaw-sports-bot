@@ -184,7 +184,10 @@ test('seed opens BTC long and ETH short with 2% equity margin per leg at 50x', a
   assert.equal(round.gridStepPct, 0.002);
   assert.equal(round.maxAddsPerLeg, 20);
   assert.equal(round.targetNetPct, 0.04);
-  assert.equal(round.targetNetUsd, 200);
+  assert.equal(round.targetBasis, 'FILLED_MARGIN');
+  assert.equal(round.deployedMarginUsd,
+    harness.state.positions.reduce((sum, row) => sum + row.entryNotional / row.leverage, 0));
+  assert.equal(round.targetNetUsd, round.deployedMarginUsd * ROUND_NET_TARGET_PCT);
   assert.equal(snapshot.strategy.maximumGrossNotionalUsd, 205000);
   assert.equal(snapshot.strategy.noLiveOrders, true);
 });
@@ -212,6 +215,31 @@ test('BTC and ETH grid additions trigger independently from their fixed round-st
   assert.ok(harness.state.trades.some((trade) => trade.asset === 'ETH' && trade.action === 'GRID_ADD'));
 });
 
+test('the 4% net target scales with actual filled margin across both legs and adds', async () => {
+  const harness = createHarness();
+  await seed(harness);
+  const round = harness.state.currentRound;
+  const seedTarget = round.targetNetUsd;
+  const btcSeed = round.seedSpot.BTC.price;
+  const ethSeed = round.seedSpot.ETH.price;
+
+  harness.setSpot('BTC', btcSeed * (1 - GRID_STEP_PCT));
+  harness.advance();
+  await harness.bot.tick();
+  assert.ok(round.targetNetUsd > seedTarget);
+  assert.equal(round.deployedMarginUsd,
+    harness.state.positions.reduce((sum, row) => sum + row.entryNotional / row.leverage, 0));
+  assert.equal(round.targetNetUsd, round.deployedMarginUsd * ROUND_NET_TARGET_PCT);
+  const oneAddTarget = round.targetNetUsd;
+
+  harness.setSpot('BTC', btcSeed);
+  harness.setSpot('ETH', ethSeed * (1 + GRID_STEP_PCT));
+  harness.advance();
+  await harness.bot.tick();
+  assert.ok(round.targetNetUsd > oneAddTarget);
+  assert.equal(round.targetNetUsd, round.deployedMarginUsd * ROUND_NET_TARGET_PCT);
+});
+
 test('a price jump batches crossed levels into one visible-book sweep without exceeding twenty adds', async () => {
   const harness = createHarness();
   await seed(harness);
@@ -232,7 +260,7 @@ test('a price jump batches crossed levels into one visible-book sweep without ex
   assert.deepEqual(btcAdds[0].gridLevels, Array.from({ length: 17 }, (_, index) => index + 4));
 });
 
-test('an already-open saved round keeps its 0.10% grid, ten-add cap, and fixed $200 target', async () => {
+test('an already-open round migrates to filled-margin target and keeps saved grid settings', async () => {
   const harness = createHarness();
   await seed(harness);
   const round = harness.state.currentRound;
@@ -240,6 +268,8 @@ test('an already-open saved round keeps its 0.10% grid, ten-add cap, and fixed $
   round.maxAddsPerLeg = 10;
   round.targetNetUsd = 200;
   delete round.targetNetPct;
+  delete round.targetBasis;
+  delete round.deployedMarginUsd;
 
   harness.setSpot('BTC', round.seedSpot.BTC.price * 0.9985);
   harness.advance();
@@ -253,7 +283,12 @@ test('an already-open saved round keeps its 0.10% grid, ten-add cap, and fixed $
   const snapshot = harness.bot.buildSnapshot();
   assert.equal(snapshot.strategy.gridStepPct, 0.001);
   assert.equal(snapshot.strategy.maxAddsPerLeg, 10);
-  assert.equal(snapshot.strategy.roundNetTargetUsd, 200);
+  assert.equal(round.targetBasis, 'FILLED_MARGIN');
+  assert.equal(round.targetNetPct, ROUND_NET_TARGET_PCT);
+  assert.equal(round.deployedMarginUsd,
+    harness.state.positions.reduce((sum, row) => sum + row.entryNotional / row.leverage, 0));
+  assert.equal(snapshot.strategy.roundNetTargetUsd,
+    round.deployedMarginUsd * ROUND_NET_TARGET_PCT);
 });
 
 test('stale Coinbase spot blocks new seeds and does not fall back to perps marks', async () => {
@@ -267,7 +302,7 @@ test('stale Coinbase spot blocks new seeds and does not fall back to perps marks
   assert.match(harness.state.statusMessage, /fresh Coinbase spot/i);
 });
 
-test('a round remains open below the after-cost $200 target and close waits for full exit depth', async () => {
+test('round closes only after the filled-margin net target and full exit depth are available', async () => {
   const harness = createHarness();
   await seed(harness);
   harness.api.marks.BTC = 52000;
@@ -277,12 +312,12 @@ test('a round remains open below the after-cost $200 target and close waits for 
   harness.advance();
   await harness.bot.tick();
   assert.equal(harness.state.rounds.length, 1);
-  assert.ok(harness.state.rounds[0].netPnl >= 200);
+  assert.ok(harness.state.rounds[0].netPnl >= harness.state.rounds[0].targetNetUsd);
   assert.equal(harness.state.currentRound.seedMarginPerLegUsd,
     harness.state.currentRound.startEquity * 0.01);
   assert.equal(harness.state.currentRound.targetNetPct, ROUND_NET_TARGET_PCT);
   assert.equal(harness.state.currentRound.targetNetUsd,
-    harness.state.currentRound.startEquity * ROUND_NET_TARGET_PCT);
+    harness.state.currentRound.deployedMarginUsd * ROUND_NET_TARGET_PCT);
   assert.equal(harness.state.currentRound.gridStepPct, GRID_STEP_PCT);
   assert.equal(harness.state.currentRound.maxAddsPerLeg, GRID_MAX_ADDS_PER_LEG);
 
@@ -300,9 +335,24 @@ test('a round remains open below the after-cost $200 target and close waits for 
   assert.ok(!waiting.state.trades.some((trade) => trade.action === 'CLOSE_FILL'));
 });
 
+test('partial seed pairs cannot close before both opening legs are complete', async () => {
+  const harness = createHarness();
+  await seed(harness);
+  const round = harness.state.currentRound;
+  round.seedComplete = false;
+  harness.api.marks.BTC = 52000;
+  harness.api.marks.ETH = 2800;
+  await harness.bot.refreshMetadata();
+  await harness.bot.refreshMarket();
+  assert.equal(await harness.bot.closeRoundAtTarget(), false);
+  assert.equal(harness.state.rounds.length, 0);
+  assert.equal(harness.state.positions.length, 2);
+  assert.ok(!harness.state.trades.some((trade) => trade.action === 'CLOSE_FILL'));
+});
+
 test('high taker fees keep the whole round below target even when one leg is strongly profitable', async () => {
   const harness = createHarness();
-  harness.api.takerFee = 0.01;
+  harness.api.takerFee = 0.05;
   await seed(harness);
   harness.api.marks.BTC = 53000;
   harness.api.marks.ETH = 3000;
@@ -312,7 +362,7 @@ test('high taker fees keep the whole round below target even when one leg is str
   await harness.bot.tick();
   assert.equal(harness.state.rounds.length, 0);
   assert.equal(harness.state.positions.length, 2);
-  assert.ok(harness.bot.roundNetPnl() < 200);
+  assert.ok(harness.bot.roundNetPnl() < harness.state.currentRound.targetNetUsd);
 });
 
 test('fresh perps exits remain active when Coinbase spot goes stale, but no new seed starts', async () => {

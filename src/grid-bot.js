@@ -16,7 +16,9 @@ const GRID_STEP_PCT = 0.002;
 const GRID_UNIT_MARGIN_USD = 100;
 const GRID_LEVERAGE = 50;
 const GRID_MAX_ADDS_PER_LEG = 20;
+const INITIAL_MARGIN_PCT = 0.02;
 const ROUND_NET_TARGET_PCT = 0.04;
+const ROUND_TARGET_BASIS = 'FILLED_MARGIN';
 const LEGACY_ROUND_NET_TARGET_USD = 200;
 const MAX_MARGIN_USE_PCT = 0.8;
 const SPOT_MAX_AGE_MS = 20000;
@@ -52,9 +54,15 @@ function crossedGridLevels(
 }
 
 function roundTargetUsd(round) {
+  const targetPct = Number(round?.targetNetPct);
+  const deployedMargin = Number(round?.deployedMarginUsd);
+  if (round?.targetBasis === ROUND_TARGET_BASIS
+    && Number.isFinite(targetPct) && targetPct > 0
+    && Number.isFinite(deployedMargin) && deployedMargin >= 0) {
+    return deployedMargin * targetPct;
+  }
   const savedTarget = Number(round?.targetNetUsd);
   if (Number.isFinite(savedTarget) && savedTarget > 0) return savedTarget;
-  const targetPct = Number(round?.targetNetPct);
   const startEquity = Number(round?.startEquity);
   if (Number.isFinite(targetPct) && targetPct > 0
     && Number.isFinite(startEquity) && startEquity > 0) {
@@ -412,7 +420,7 @@ class BtcEthGridBot {
       this.state.statusMessage = 'Round paused because paper equity is not positive.';
       return false;
     }
-    const marginPerLeg = account.equity * 0.02 / GRID_ASSETS.length;
+    const marginPerLeg = account.equity * INITIAL_MARGIN_PCT / GRID_ASSETS.length;
     const notionalPerLeg = marginPerLeg * GRID_LEVERAGE;
     const btcSizing = this.marginFor(notionalPerLeg, 'BTC');
     const ethSizing = this.marginFor(notionalPerLeg, 'ETH');
@@ -442,7 +450,9 @@ class BtcEthGridBot {
       seedMarginPerLegUsd: marginPerLeg,
       seedNotionalPerLegUsd: notionalPerLeg,
       targetNetPct: ROUND_NET_TARGET_PCT,
-      targetNetUsd: account.equity * ROUND_NET_TARGET_PCT,
+      targetBasis: ROUND_TARGET_BASIS,
+      deployedMarginUsd: 0,
+      targetNetUsd: 0,
       seedSpot,
       gridStepPct: GRID_STEP_PCT,
       maxAddsPerLeg: GRID_MAX_ADDS_PER_LEG,
@@ -457,13 +467,47 @@ class BtcEthGridBot {
     };
     this.state.currentRound = round;
     this.event('GRID_ROUND_STARTED',
-      `Started ${round.id}: 2% of closed equity split across two legs ($${marginPerLeg.toFixed(2)} margin each) at ${GRID_LEVERAGE}×; combined net target is 4% of closed equity ($${round.targetNetUsd.toFixed(2)}).`,
+      `Started ${round.id}: ${(INITIAL_MARGIN_PCT * 100).toFixed(1)}% of closed equity split across two legs ($${marginPerLeg.toFixed(2)} margin each) at ${GRID_LEVERAGE}×; the net target will be ${(ROUND_NET_TARGET_PCT * 100).toFixed(1)}% of actual filled margin.`,
       { roundId: round.id });
     return true;
   }
 
   positionFor(asset, roundId = this.state.currentRound?.id) {
     return this.state.positions.find((row) => row.roundId === roundId && row.baseAsset === asset) || null;
+  }
+
+  updateRoundTargetFromFilledMargin(round, { emit = false } = {}) {
+    if (!round) return 0;
+    const previousTarget = Number(round.targetNetUsd);
+    const previousBasis = round.targetBasis;
+    const targetPct = Number(round.targetNetPct) > 0
+      ? Number(round.targetNetPct) : ROUND_NET_TARGET_PCT;
+    const deployedMarginUsd = this.state.positions
+      .filter((position) => position.roundId === round.id)
+      .reduce((sum, position) => {
+        const entryNotional = Number(position.entryNotional) > 0
+          ? Number(position.entryNotional)
+          : Number(position.quantity || 0) * Number(position.entryPrice || 0);
+        const leverage = Number(position.leverage) > 0
+          ? Number(position.leverage) : GRID_LEVERAGE;
+        return sum + entryNotional / leverage;
+      }, 0);
+    const targetNetUsd = deployedMarginUsd * targetPct;
+    round.targetBasis = ROUND_TARGET_BASIS;
+    round.deployedMarginUsd = deployedMarginUsd;
+    round.targetNetPct = targetPct;
+    round.targetNetUsd = targetNetUsd;
+    this.state.risk ||= {};
+    this.state.risk.roundNetTargetPct = targetPct;
+    this.state.risk.roundNetTargetBasis = ROUND_TARGET_BASIS;
+    this.state.risk.roundNetTargetUsd = targetNetUsd;
+    if (emit && (previousBasis !== ROUND_TARGET_BASIS
+      || !Number.isFinite(previousTarget)
+      || Math.abs(previousTarget - targetNetUsd) >= 0.005)) {
+      this.event('ROUND_TARGET_SCALED',
+        `${round.id} net target is ${usdForMessage(targetNetUsd)} (${(targetPct * 100).toFixed(2)}% of ${usdForMessage(deployedMarginUsd)} actual filled margin).`);
+    }
+    return targetNetUsd;
   }
 
   quantityStepNotional(asset) {
@@ -526,6 +570,7 @@ class BtcEthGridBot {
     this.state.account.cash -= entryFee;
     this.state.account.fees += entryFee;
     round.fees += entryFee;
+    this.updateRoundTargetFromFilledMargin(round, { emit: true });
     this.state.tradeCounter = Number(this.state.tradeCounter || 0) + 1;
     this.state.trades.unshift({
       id: `trade-${this.state.tradeCounter}`,
@@ -742,7 +787,7 @@ class BtcEthGridBot {
 
   async closeRoundAtTarget() {
     const round = this.state.currentRound;
-    if (!round) return false;
+    if (!round || !round.seedComplete) return false;
     const targetNetUsd = roundTargetUsd(round);
     const markedNet = this.roundNetPnl();
     round.netPnl = markedNet;
@@ -830,6 +875,7 @@ class BtcEthGridBot {
       return;
     }
     if (this.state.currentRound) {
+      this.updateRoundTargetFromFilledMargin(this.state.currentRound, { emit: true });
       const closed = await this.closeRoundAtTarget();
       if (closed) {
         if (!this.state.paused) {
@@ -1122,7 +1168,9 @@ class BtcEthGridBot {
     const activeMaxAdds = Number.isInteger(Number(round?.maxAddsPerLeg))
       ? Number(round.maxAddsPerLeg) : GRID_MAX_ADDS_PER_LEG;
     const targetNetUsd = round
-      ? roundTargetUsd(round) : Math.max(0, Number(account.equity) || 0) * ROUND_NET_TARGET_PCT;
+      ? roundTargetUsd(round)
+      : Math.max(0, Number(account.equity) || 0)
+        * INITIAL_MARGIN_PCT * ROUND_NET_TARGET_PCT;
     const currentRound = round ? {
       ...round,
       netPnl: this.roundNetPnl(),
@@ -1146,14 +1194,12 @@ class BtcEthGridBot {
         addRule: round
           ? `Current round: BTC down ${(activeGridStepPct * 100).toFixed(2)}% adds $100 margin to BTC long; ETH up ${(activeGridStepPct * 100).toFixed(2)}% adds $100 margin to ETH short, up to ${activeMaxAdds} additions per leg. Next round: 0.20% steps, up to 20 adds per leg.`
           : 'BTC down 0.20% from round-start spot adds $100 margin to BTC long; ETH up 0.20% adds $100 margin to ETH short. Each leg has up to 20 additions.',
-        exitRule: round && !(Number(round.targetNetPct) > 0)
-          ? `Current saved round keeps its ${usdForMessage(targetNetUsd)} net target. New rounds target 4% of closed equity at round start; close both legs only when a full-depth paper exit is projected to meet the target after fees, slippage, and funding.`
-          : `Close all open BTC and ETH positions together only when a full-depth paper close is projected to leave at least 4% of round-start closed equity (${usdForMessage(targetNetUsd)}) net after entry/exit fees, slippage, and funding; restart immediately using 2% of the newly closed equity.`,
+        exitRule: `Close both legs together only when a full-depth paper exit is projected to leave at least ${(ROUND_NET_TARGET_PCT * 100).toFixed(1)}% of actual filled margin (${usdForMessage(targetNetUsd)}) net after entry/exit fees, slippage, and funding. The target increases with each filled seed/add; restart using ${(INITIAL_MARGIN_PCT * 100).toFixed(1)}% of newly closed equity.`,
         sizingRule: 'Seed: 2% of closed equity total split equally across legs. Adds: $100 margin per triggered leg per grid level × 50×, subject to tiers and the 80% initial-margin-use guard.',
         leverageRule: 'Target 50× per leg; use the published per-instrument notional tier and block an order if 50× is unavailable.',
         executionRule: 'Paper IOC marketable-limit sweeps of visible Polymarket Perps depth with a 25 bps cap; taker fees, funding, and partial fills are recorded.',
         spotPriceSource: 'Coinbase BTC-USD and ETH-USD spot last trades with source timestamps; stale spot data blocks new entries/adds.',
-        initialMarginPct: 0.02,
+        initialMarginPct: INITIAL_MARGIN_PCT,
         initialMarginPerLegUsd: round?.seedMarginPerLegUsd ?? null,
         gridUnitMarginUsd: GRID_UNIT_MARGIN_USD,
         gridLeverage: GRID_LEVERAGE,
@@ -1166,7 +1212,8 @@ class BtcEthGridBot {
           : ROUND_NET_TARGET_PCT,
         nextRoundNetTargetPct: ROUND_NET_TARGET_PCT,
         roundNetTargetUsd: targetNetUsd,
-        targetBasis: 'Closed equity at round start; target stays fixed for that round.',
+        targetBasis: 'Sum of actual filled notional divided by leverage across both legs and all filled adds.',
+        deployedMarginUsd: round ? Number(round.deployedMarginUsd) || 0 : null,
         maximumGrossNotionalUsd: maximumGrossNotionalUsd,
         noLiveOrders: true,
       },

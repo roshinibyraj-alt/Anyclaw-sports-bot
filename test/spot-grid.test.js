@@ -9,6 +9,7 @@ const {
   GRID_LEVERAGE,
   GRID_MAX_ADDS_PER_LEG,
   GRID_STEP_PCT,
+  ROUND_NET_TARGET_PCT,
   MAX_MARGIN_USE_PCT,
 } = require('../src/grid-bot');
 const { CoinbaseSpotApi } = require('../src/spot-api');
@@ -180,7 +181,11 @@ test('seed opens BTC long and ETH short with 2% equity margin per leg at 50x', a
   assert.equal(snapshot.liveOrderSubmission, false);
   assert.equal(snapshot.strategy.marginMode, 'CROSS');
   assert.equal(snapshot.strategy.initialMarginPct, 0.02);
-  assert.equal(snapshot.strategy.maximumGrossNotionalUsd, 105000);
+  assert.equal(round.gridStepPct, 0.002);
+  assert.equal(round.maxAddsPerLeg, 20);
+  assert.equal(round.targetNetPct, 0.04);
+  assert.equal(round.targetNetUsd, 200);
+  assert.equal(snapshot.strategy.maximumGrossNotionalUsd, 205000);
   assert.equal(snapshot.strategy.noLiveOrders, true);
 });
 
@@ -207,24 +212,48 @@ test('BTC and ETH grid additions trigger independently from their fixed round-st
   assert.ok(harness.state.trades.some((trade) => trade.asset === 'ETH' && trade.action === 'GRID_ADD'));
 });
 
-test('a price jump batches crossed levels into one visible-book sweep without exceeding ten adds', async () => {
+test('a price jump batches crossed levels into one visible-book sweep without exceeding twenty adds', async () => {
   const harness = createHarness();
   await seed(harness);
   const seedSpot = harness.state.currentRound.seedSpot.BTC.price;
-  harness.setSpot('BTC', seedSpot * (1 - 0.0032));
+  harness.setSpot('BTC', seedSpot * (1 - 0.0062));
   harness.advance();
   await harness.bot.tick();
   const add = harness.state.trades.find((trade) => trade.action === 'GRID_ADD' && trade.asset === 'BTC');
   assert.deepEqual(add.gridLevels, [1, 2, 3]);
   assert.equal(harness.state.currentRound.gridAdds.BTC, 3);
-  assert.equal(crossedGridLevels('BTC', seedSpot * 0.98, seedSpot, 0), GRID_MAX_ADDS_PER_LEG);
-  harness.setSpot('BTC', seedSpot * 0.98);
+  assert.equal(crossedGridLevels('BTC', seedSpot * 0.96, seedSpot, 0), GRID_MAX_ADDS_PER_LEG);
+  harness.setSpot('BTC', seedSpot * 0.96);
   harness.advance();
   await harness.bot.tick();
   assert.equal(harness.state.currentRound.gridAdds.BTC, GRID_MAX_ADDS_PER_LEG);
   const btcAdds = harness.state.trades.filter((trade) => trade.asset === 'BTC' && trade.action === 'GRID_ADD');
   assert.equal(btcAdds.length, 2);
-  assert.deepEqual(btcAdds[0].gridLevels, [4, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(btcAdds[0].gridLevels, Array.from({ length: 17 }, (_, index) => index + 4));
+});
+
+test('an already-open saved round keeps its 0.10% grid, ten-add cap, and fixed $200 target', async () => {
+  const harness = createHarness();
+  await seed(harness);
+  const round = harness.state.currentRound;
+  round.gridStepPct = 0.001;
+  round.maxAddsPerLeg = 10;
+  round.targetNetUsd = 200;
+  delete round.targetNetPct;
+
+  harness.setSpot('BTC', round.seedSpot.BTC.price * 0.9985);
+  harness.advance();
+  await harness.bot.tick();
+  assert.equal(round.gridAdds.BTC, 1);
+
+  harness.setSpot('BTC', round.seedSpot.BTC.price * 0.998);
+  harness.advance();
+  await harness.bot.tick();
+  assert.equal(round.gridAdds.BTC, 2);
+  const snapshot = harness.bot.buildSnapshot();
+  assert.equal(snapshot.strategy.gridStepPct, 0.001);
+  assert.equal(snapshot.strategy.maxAddsPerLeg, 10);
+  assert.equal(snapshot.strategy.roundNetTargetUsd, 200);
 });
 
 test('stale Coinbase spot blocks new seeds and does not fall back to perps marks', async () => {
@@ -251,6 +280,11 @@ test('a round remains open below the after-cost $200 target and close waits for 
   assert.ok(harness.state.rounds[0].netPnl >= 200);
   assert.equal(harness.state.currentRound.seedMarginPerLegUsd,
     harness.state.currentRound.startEquity * 0.01);
+  assert.equal(harness.state.currentRound.targetNetPct, ROUND_NET_TARGET_PCT);
+  assert.equal(harness.state.currentRound.targetNetUsd,
+    harness.state.currentRound.startEquity * ROUND_NET_TARGET_PCT);
+  assert.equal(harness.state.currentRound.gridStepPct, GRID_STEP_PCT);
+  assert.equal(harness.state.currentRound.maxAddsPerLeg, GRID_MAX_ADDS_PER_LEG);
 
   const waiting = createHarness();
   await seed(waiting);
@@ -314,6 +348,23 @@ test('50x tier and the shared cross-margin usage guard block unsafe orders', asy
   assert.equal(result.ok, false);
   assert.match(result.reason, /80% cross-margin usage guard/i);
   assert.equal(MAX_MARGIN_USE_PCT, 0.8);
+});
+
+test('cross-margin dashboard estimates both asset thresholds and clearly flags model-only assumptions', async () => {
+  const harness = createHarness();
+  await seed(harness);
+  for (const position of harness.state.positions) position.quantity *= 5;
+  const snapshot = harness.bot.buildSnapshot();
+  const btc = snapshot.risk.liquidationEstimates.BTC;
+  const eth = snapshot.risk.liquidationEstimates.ETH;
+  assert.equal(btc.available, true);
+  assert.equal(eth.available, true);
+  assert.equal(btc.direction, 'LONG');
+  assert.equal(eth.direction, 'SHORT');
+  assert.ok(btc.estimatedPrice < btc.currentMark);
+  assert.ok(eth.estimatedPrice > eth.currentMark);
+  assert.equal(snapshot.risk.liquidationModel.status, 'MODEL_ONLY');
+  assert.match(snapshot.risk.liquidationModel.caveat, /not venue liquidation prices/i);
 });
 
 test('reset marker is unique to the new BTC/ETH grid strategy', () => {

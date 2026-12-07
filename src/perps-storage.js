@@ -57,10 +57,11 @@ function freshState(now = Date.now(), capital = startingCapital(), archive = nul
     },
     risk: {
       initialMarginPct: 0.02,
-      gridStepPct: 0.001,
+      gridStepPct: 0.002,
       gridUnitMarginUsd: 100,
       gridLeverage: 50,
-      maxAddsPerLeg: 10,
+      maxAddsPerLeg: 20,
+      roundNetTargetPct: 0.04,
       roundNetTargetUsd: 200,
       initialMarginUseCapPct: 0.8,
       shockUsd: 10000,

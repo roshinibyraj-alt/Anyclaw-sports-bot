@@ -6,9 +6,9 @@ This service simulates a fixed-direction BTC-long / ETH-short grid. It has no wa
 
 - Start a round with BTC long and ETH short. Allocate 2% of closed account equity to the initial pair, split equally; at $5,000 that is $50 margin per leg.
 - Use a target leverage of 50× per leg. Published instrument tiers are checked; if 50× is unavailable for the order size, that order is blocked rather than silently reduced.
-- Store the Coinbase spot BTC-USD and ETH-USD prices at round start as independent anchors. A 0.10% BTC drop adds $100 margin to BTC long; a 0.10% ETH rise adds $100 margin to ETH short. Each leg has up to ten additions.
+- Store the Coinbase spot BTC-USD and ETH-USD prices at round start as independent anchors. A 0.20% BTC drop adds $100 margin to BTC long; a 0.20% ETH rise adds $100 margin to ETH short. Each leg has up to 20 additions, subject to the shared margin-use guard.
 - The anchors stay fixed for the whole round. If price crosses several levels between scans, one aggregated paper sweep uses the visible book once; partial fills and the levels they consumed are recorded.
-- Close both legs together only when a fresh full-depth exit plan is projected to leave at least $200 combined net for the round after entry fees, exit fees, slippage and funding. Then immediately start another round with initial margin recalculated at 2% of closed equity. Grid additions remain fixed at $100 margin each.
+- Each new round fixes its combined net target at 4% of closed equity at round start. Close both legs together only when a fresh full-depth exit plan is projected to leave at least that target after entry fees, exit fees, slippage and funding. Then immediately start another round with initial margin recalculated at 2% of newly closed equity.
 
 ## Feeds and paper execution
 
@@ -16,9 +16,9 @@ This service simulates a fixed-direction BTC-long / ETH-short grid. It has no wa
 - Polymarket's public Perps API supplies marks, instrument metadata, funding, fees, and order books.
 - Simulated execution sweeps visible Polymarket depth as IOC marketable-limit orders with a 25 bps price cap. Partial fills are recorded; a touched price alone never counts as a fill.
 - When the public crypto fee schedule omits an applicable row, the bot records the tier-zero taker estimate of 0.05% (maker estimate 0.02%). Funding uses the most recent public rate and scheduled settlement timestamp. Actual charges may differ.
-- The engine pauses new entries/adds if estimated initial margin would exceed 80% of equity or shared free margin is insufficient. This is a margin-use guard, not a liquidation model. The current public instrument feed does not expose maintenance-margin formulas.
+- The engine pauses new entries/adds if estimated initial margin would exceed 80% of equity or shared free margin is insufficient. This is not a liquidation-prevention guarantee. The top dashboard shows indicative cross-margin price estimates using 1 / published maximum leverage as a maintenance proxy plus the published liquidation-fee rate; it assumes the other leg stays at its current mark. The venue's actual maintenance-margin formula is not in the public feed, so these are not venue-confirmed liquidation prices.
 
-At $5,000 starting equity, $50 seed margin on each leg and ten $100 additions on each leg could reach about $105,000 gross notional (21× starting equity) before P&L changes. This is paper math, not a safety or profit guarantee. Fast gaps, correlation breaks, funding changes and venue liquidation rules can cause losses beyond what this simulation models.
+At $5,000 starting equity, the seed pair plus 20 $100 additions per leg could reach about $205,000 gross notional (41× starting equity) before P&L changes; the 80% margin-use guard may stop adds earlier. This is paper math, not a safety or profit guarantee. Fast gaps, correlation breaks, funding changes and venue liquidation rules can cause losses beyond what this simulation models.
 
 ## Ledger reset
 

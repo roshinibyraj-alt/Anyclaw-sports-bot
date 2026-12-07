@@ -130,16 +130,38 @@
     fill.style.width = `${ratio * 100}%`;
     fill.classList.toggle("over", Boolean(Number.isFinite(usedPct) && Number.isFinite(capPct) && usedPct > capPct));
     const note = Number.isFinite(usedPct)
-      ? `Using ${num(usedPct * 100, 1)}% of equity as initial margin. New entries/adds pause at ${num(capPct * 100, 0)}%; open positions remain managed. This is not a liquidation-price model.`
+      ? `Using ${num(usedPct * 100, 1)}% of equity as initial margin. New entries/adds pause at ${num(capPct * 100, 0)}%; open positions remain managed. This guard does not prevent liquidation.`
       : "Waiting for fresh marks to calculate shared cross-margin use.";
     setText("stress-note", note);
+
+    const estimates = risk.liquidationEstimates || {};
+    for (const asset of ["BTC", "ETH"]) {
+      const estimate = estimates[asset] || {};
+      const prefix = asset.toLowerCase();
+      const label = estimate.available
+        ? usd(estimate.estimatedPrice, 2)
+        : estimate.reason || "Waiting for open position";
+      setText(`${prefix}-liq-price`, label);
+      const side = estimate.direction || (asset === "BTC" ? "LONG" : "SHORT");
+      const adverse = estimate.adverseDirection || (asset === "BTC" ? "DOWN" : "UP");
+      const movement = adverse === "DOWN" ? "falls" : "rises";
+      const detail = estimate.available
+        ? estimate.alreadyAtThreshold
+          ? `At modeled threshold now · ${side} · other leg held at current mark`
+          : `${side} · if ${asset} ${movement}; other leg held at current mark · ${num(Number(estimate.distancePct) * 100, 1)}% away`
+        : "Indicative only; requires fresh marks and an open position.";
+      setText(`${prefix}-liq-detail`, detail);
+    }
+    const model = risk.liquidationModel || {};
+    setText("liq-model-note",
+      `${model.caveat || "Model estimate only; not a venue-confirmed liquidation price."} ${model.maintenanceProxy || ""}; ${model.liquidationFee || ""}. ${model.scenario || ""}`);
   }
 
   function renderCurrentAction(snapshot) {
     const round = snapshot.currentRound;
     const positions = Array.isArray(snapshot.positions) ? snapshot.positions : [];
     const signal = snapshot.currentSignal || {};
-    const maxAdds = Number(snapshot.strategy?.maxAddsPerLeg || 10);
+    const maxAdds = Number(snapshot.strategy?.maxAddsPerLeg || 20);
     const gridAdds = round?.gridAdds || { BTC: 0, ETH: 0 };
     const stateBadge = $("action-state");
     let title = "Waiting for BTC and ETH spot data";
@@ -161,7 +183,12 @@
       badgeClass = "ready";
     } else if (round) {
       title = "BTC long / ETH short grid is active";
-      copy = `BTC ${Number(gridAdds.BTC) || 0}/${maxAdds} adverse adds · ETH ${Number(gridAdds.ETH) || 0}/${maxAdds} adverse adds · one shared $200 net round target.`;
+      const activeTarget = Number(round.targetNetUsd || snapshot.strategy?.roundNetTargetUsd);
+      const targetPct = Number(round.targetNetPct);
+      const targetDescription = Number.isFinite(targetPct) && targetPct > 0
+        ? `${num(targetPct * 100, 1)}% of its closed-equity start (${usd(activeTarget)})`
+        : `its saved ${usd(activeTarget)} target`;
+      copy = `BTC ${Number(gridAdds.BTC) || 0}/${maxAdds} adverse adds · ETH ${Number(gridAdds.ETH) || 0}/${maxAdds} adverse adds · shared net target ${targetDescription}.`;
       badge = "ROUND OPEN";
       badgeClass = "open";
     } else if (signal.ready) {
@@ -177,8 +204,8 @@
 
     const btcNext = Number(signal.btcNextAddSpot);
     const ethNext = Number(signal.ethNextAddSpot);
-    $("btc-next-add").textContent = Number.isFinite(btcNext) ? usd(btcNext, 2) : round ? "10/10 used" : "After seed";
-    $("eth-next-add").textContent = Number.isFinite(ethNext) ? usd(ethNext, 2) : round ? "10/10 used" : "After seed";
+    $("btc-next-add").textContent = Number.isFinite(btcNext) ? usd(btcNext, 2) : round ? `${maxAdds}/${maxAdds} used` : "After seed";
+    $("eth-next-add").textContent = Number.isFinite(ethNext) ? usd(ethNext, 2) : round ? `${maxAdds}/${maxAdds} used` : "After seed";
     const btcSpot = Number(signal.btcSpot);
     const ethSpot = Number(signal.ethSpot);
     $("next-add-note").textContent = signal.btcSpot != null && signal.ethSpot != null
@@ -190,7 +217,11 @@
     if (round) {
       const netValue = Number(signal.roundNetPnl);
       const net = signal.roundNetPnl != null && Number.isFinite(netValue) ? netValue : null;
-      const target = Number(snapshot.strategy?.roundNetTargetUsd || 200);
+      const target = Number(round.targetNetUsd || snapshot.strategy?.roundNetTargetUsd || 0);
+      const activeTargetPct = Number(round.targetNetPct);
+      setText("pair-target-title", Number.isFinite(activeTargetPct) && activeTargetPct > 0
+        ? `Combined round net · ${num(activeTargetPct * 100, 1)}% closed-equity target`
+        : `Combined round net · saved ${usd(target)} target`);
       const progress = target > 0 && net != null ? Math.max(0, Math.min(100, net / target * 100)) : 0;
       setText("pair-net-now", `${usd(net)} / ${usd(target)}`);
       setText("close-target", usd(target));
@@ -200,9 +231,10 @@
       progressFill.parentElement.setAttribute("aria-valuenow", String(Math.round(progress)));
       targetCard.classList.remove("hidden");
     } else {
+      setText("pair-target-title", "Combined round net · 4% next-round target");
       setText("pair-net-now", "No pair open");
-      setText("close-target", usd(snapshot.strategy?.roundNetTargetUsd || 200));
-      setText("pair-progress-note", "The round target is combined net P&L after all modeled costs.");
+      setText("close-target", usd(snapshot.strategy?.roundNetTargetUsd));
+      setText("pair-progress-note", "Next round target: 4% of closed equity, net of modeled costs.");
       const progressFill = $("pair-progress-fill");
       progressFill.style.width = "0%";
       progressFill.parentElement.setAttribute("aria-valuenow", "0");
@@ -210,8 +242,13 @@
     }
     setText("round-stop", round
       ? `BTC ${Number(gridAdds.BTC) || 0}/${maxAdds} · ETH ${Number(gridAdds.ETH) || 0}/${maxAdds}`
-      : `10 adds per leg`);
-    setText("action-foot", "Both legs close together only at the $200 net round target. The 80% margin-use guard stops new adds; it is not a liquidation guarantee. Paper only; no live orders are submitted.");
+      : `${maxAdds} adds per leg`);
+    const target = Number(round?.targetNetUsd || snapshot.strategy?.roundNetTargetUsd);
+    const targetPct = round ? Number(round.targetNetPct) : Number(snapshot.strategy?.roundNetTargetPct);
+    const targetDescription = Number.isFinite(targetPct) && targetPct > 0
+      ? `${num(targetPct * 100, 1)}% of closed equity (${usd(target)})`
+      : `the saved ${usd(target)} target`;
+    setText("action-foot", `Both legs close together only when projected net P&L reaches ${targetDescription} after costs. The 80% margin-use guard stops new adds; it is not a liquidation guarantee. Paper only; no live orders are submitted.`);
   }
 
   function renderMarket(snapshot) {
@@ -263,7 +300,7 @@
     setText("signal-5m", percent(signal.btcMoveFromSeed, 3));
     setText("signal-15m", percent(signal.ethMoveFromSeed, 3));
     const adds = round?.gridAdds || {};
-    const max = Number(snapshot.strategy?.maxAddsPerLeg || 10);
+    const max = Number(snapshot.strategy?.maxAddsPerLeg || 20);
     setText("signal-edge", `${num(adds.BTC || 0, 0)} / ${num(max, 0)}`);
     setText("signal-beta", `${num(adds.ETH || 0, 0)} / ${num(max, 0)}`);
   }
@@ -272,7 +309,8 @@
     const positions = Array.isArray(snapshot.positions) ? snapshot.positions : [];
     const container = $("positions-list");
     const adds = snapshot.currentRound?.gridAdds || {};
-    setText("position-count", `${positions.length} open legs · BTC ${adds.BTC || 0}/10 adds · ETH ${adds.ETH || 0}/10 adds`);
+    const maxAdds = Number(snapshot.strategy?.maxAddsPerLeg || 20);
+    setText("position-count", `${positions.length} open legs · BTC ${adds.BTC || 0}/${maxAdds} adds · ETH ${adds.ETH || 0}/${maxAdds} adds`);
     container.replaceChildren();
     if (!positions.length) {
       container.innerHTML = '<div class="empty-card">No open grid legs. A new round starts when Coinbase spot and Polymarket Perps feeds are fresh.</div>';
@@ -387,7 +425,7 @@
 
   function exitReasonText(reason) {
     const labels = {
-      ROUND_NET_TARGET: "Both legs closed at the combined $200 net target",
+      ROUND_NET_TARGET: "Both legs closed at the combined net round target",
     };
     return labels[reason] || (reason ? String(reason).replaceAll("_", " ").toLowerCase() : "Round still open");
   }

@@ -7,7 +7,7 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), '
 // Keep the state file path stable so the approved migration can archive the existing ledger.
 const STRATEGY_ID = 'anyclaw-btc-eth-spot-grid-v1';
 const LEGACY_STRATEGY_ID = 'anyclaw-trend-cross-hedge-v1';
-const RESET_REQUEST_ID = 'anyclaw-btc-eth-spot-grid-reset-20261207-v1';
+const RESET_REQUEST_ID = 'anyclaw-btc-eth-spot-grid-reset-20261207-v2';
 const RESET_STARTING_CAPITAL = 5000;
 const DEFAULT_PAIR_SPREAD_STEP_PCT = 0.001;
 const DEFAULT_LEGACY_WALLET = '0xeebde7a0e019a63e6b476eb425505b7b3e6eba30';
@@ -57,10 +57,11 @@ function freshState(now = Date.now(), capital = startingCapital(), archive = nul
     },
     risk: {
       initialMarginPct: 0.02,
-      gridStepPct: 0.001,
+      gridStepPct: 0.002,
       gridUnitMarginUsd: 100,
       gridLeverage: 50,
-      maxAddsPerLeg: 10,
+      maxAddsPerLeg: 20,
+      roundNetTargetPct: 0.04,
       roundNetTargetUsd: 200,
       initialMarginUseCapPct: 0.8,
       shockUsd: 10000,

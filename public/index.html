@@ -28,7 +28,7 @@
           <div>
             <p class="eyebrow">YOUR PAPER BOT</p>
             <h1>What it’s doing<br /><span>right now.</span></h1>
-            <p class="hero-copy">This paper bot opens BTC long and ETH short. Each leg adds on its own 0.10% adverse spot-price levels from the round start, then both close together only after the round is at least $200 net after costs.</p>
+            <p class="hero-copy">This paper bot opens BTC long and ETH short. New rounds use independent 0.20% adverse spot levels and a 4% net target on closed equity; a round already open keeps its saved settings until it closes.</p>
           </div>
           <aside class="mode-card">
             <div class="mode-row"><span class="pulse"></span><span>EXECUTION MODE</span></div>
@@ -39,6 +39,26 @@
               <span id="mode-pause">Entries active</span>
             </div>
           </aside>
+        </section>
+
+        <section class="liq-estimates panel" aria-label="Estimated cross-margin liquidation prices">
+          <div class="section-head">
+            <div><p class="eyebrow">CROSS-MARGIN RISK · MODEL ONLY</p><h2>Estimated liquidation prices</h2></div>
+            <span class="model-chip">NOT VENUE-CONFIRMED</span>
+          </div>
+          <div class="liq-grid">
+            <article class="liq-card btc-liq-card">
+              <div class="liq-card-top"><span class="liq-symbol">BTC</span><span class="liq-direction">LONG</span></div>
+              <strong id="btc-liq-price">Waiting for open position</strong>
+              <small id="btc-liq-detail">Indicative only; requires fresh marks and an open position.</small>
+            </article>
+            <article class="liq-card eth-liq-card">
+              <div class="liq-card-top"><span class="liq-symbol">ETH</span><span class="liq-direction">SHORT</span></div>
+              <strong id="eth-liq-price">Waiting for open position</strong>
+              <small id="eth-liq-detail">Indicative only; requires fresh marks and an open position.</small>
+            </article>
+          </div>
+          <p class="liq-model-note" id="liq-model-note">The public feed does not publish venue maintenance-margin rules. Estimates are indicative, not liquidation guarantees.</p>
         </section>
 
         <section class="metrics" aria-label="Paper account summary">
@@ -70,12 +90,12 @@
           </div>
           <div class="action-bottom">
             <div class="pair-target-card" id="pair-target-card">
-              <div class="target-heading"><span>Combined round net · $200 target</span><b id="pair-net-now">—</b></div>
+              <div class="target-heading"><span id="pair-target-title">Combined round net target</span><b id="pair-net-now">—</b></div>
               <div class="target-track" role="progressbar" aria-label="Open pair progress to its net close target" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="pair-progress-fill"></span></div>
               <small id="pair-progress-note">Both legs close together after costs.</small>
             </div>
-            <div class="action-fact"><span>Close target</span><b id="close-target">$200.00</b><small>combined net after all modeled costs</small></div>
-            <div class="action-fact"><span>Grid adds used</span><b id="round-stop">BTC 0/10 · ETH 0/10</b><small>each leg has its own ten-add limit</small></div>
+            <div class="action-fact"><span>Close target</span><b id="close-target">$200.00</b><small>4% of closed equity at round start</small></div>
+            <div class="action-fact"><span>Grid adds used</span><b id="round-stop">BTC 0/20 · ETH 0/20</b><small>each leg has its own 20-add limit</small></div>
           </div>
           <p class="action-foot" id="action-foot">Each pair is one BTC leg plus one ETH leg. No live orders are submitted.</p>
         </section>
@@ -122,8 +142,8 @@
             <div class="signal-facts">
               <div><span>BTC spot move from seed</span><b id="signal-5m">—</b></div>
               <div><span>ETH spot move from seed</span><b id="signal-15m">—</b></div>
-              <div><span>BTC adds / 10</span><b id="signal-edge">—</b></div>
-              <div><span>ETH adds / 10</span><b id="signal-beta">—</b></div>
+              <div><span>BTC adds / cap</span><b id="signal-edge">—</b></div>
+              <div><span>ETH adds / cap</span><b id="signal-beta">—</b></div>
             </div>
           </div>
         </section>
@@ -144,7 +164,7 @@
               <div><span>Peak-to-current drawdown</span><b id="drawdown">—</b></div>
               <div><span>Exchange leverage tier</span><b id="leverage-tier">—</b></div>
             </div>
-            <p class="caveat">Initial margin is not a liquidation-price model. The public instrument feed does not expose maintenance-margin rules; modeled stress loss is not a survival guarantee.</p>
+            <p class="caveat">The liquidation estimate uses a 50×-tier margin proxy plus the published liquidation fee. The venue’s actual maintenance-margin rules are not exposed in the feed, so the estimate is not venue-confirmed.</p>
           </article>
         </section>
 
@@ -169,13 +189,13 @@
           <div class="details-body">
             <div class="rule-grid">
               <div><span>Round seed</span><p>Start a BTC long and ETH short together using 2% of closed equity total, split equally. At $5,000, that is $50 margin per leg ($2,500 notional each) at 50×.</p></div>
-              <div><span>Independent grid levels</span><p>Lock each asset’s Coinbase spot price at round start. Every 0.10% BTC decline adds $100 margin to BTC long; every 0.10% ETH rise adds $100 margin to ETH short. Each leg may add up to 10 times.</p></div>
-              <div><span>Combined round exit</span><p>There is one $200 net target for the whole round. The bot estimates a full-depth close for both legs and closes all positions only if the projected combined result remains at least $200 after entry fees, exit fees, slippage and funding.</p></div>
-              <div><span>Compounding</span><p>After the round closes, the next initial pair allocation is recalculated as 2% of the newly closed equity and split equally across both legs. The ten $100 grid-add units remain fixed per leg.</p></div>
+              <div><span>Independent grid levels</span><p>Lock each asset’s Coinbase spot price at round start. Every 0.20% BTC decline adds $100 margin to BTC long; every 0.20% ETH rise adds $100 margin to ETH short. Each leg may add up to 20 times. A round already open during this update keeps its saved grid settings.</p></div>
+              <div><span>Combined round exit</span><p>Each new round sets its net target to 4% of closed equity at that round’s start, then keeps that dollar target fixed until the round closes. The bot estimates a full-depth close and closes both legs only if projected profit after entry fees, exit fees, slippage and funding still meets the target.</p></div>
+              <div><span>Compounding</span><p>After a round closes, the next initial pair allocation is recalculated as 2% of newly closed equity and split equally across both legs. Each triggered add remains $100 margin at 50×, subject to the existing 80% margin-use guard.</p></div>
               <div><span>Execution and guard</span><p>Paper IOC marketable-limit sweeps use visible Polymarket Perps depth with a 25 bps price cap; partial fills are recorded. New entries/adds stop when initial margin would exceed 80% of equity or a fresh market/spot feed is unavailable.</p></div>
-              <div><span>Leverage limitation</span><p>50× is the requested per-leg target, not a liquidation guarantee. The public feed does not expose the venue’s maintenance-margin formula. With $50 on each initial leg and 10 $100 adds on each leg, planned maximum gross notional is about $105,000 (21× a $5,000 account) before P&amp;L changes.</p></div>
+              <div><span>Leverage and liquidation estimates</span><p>50× is the requested per-leg target, not a liquidation guarantee. The dashboard’s cross-margin estimates use 1 / published maximum leverage as a maintenance proxy plus the published liquidation fee, and assume only one asset moves while the other stays at its current mark. The public feed does not expose the venue’s actual maintenance-margin formula.</p></div>
             </div>
-            <p class="strong-caveat">Paper simulation only: no live orders are submitted. Actual maintenance margin and liquidation prices are not published in the current feed; this model cannot guarantee survival of a sharp move or a correlation break.</p>
+            <p class="strong-caveat">Paper simulation only: no live orders are submitted. The liquidation figures are model estimates, not venue-confirmed prices. The 80% guard only blocks new adds; it does not guarantee survival of a sharp move or a correlation break.</p>
           </div>
         </details>
 

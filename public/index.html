@@ -28,7 +28,7 @@
           <div>
             <p class="eyebrow">YOUR PAPER BOT</p>
             <h1>What it’s doing<br /><span>right now.</span></h1>
-            <p class="hero-copy">This paper bot opens BTC long and ETH short. New rounds use independent 0.20% adverse spot levels and a 4% net target on actual filled margin; that dollar target grows with filled adds.</p>
+            <p class="hero-copy">This paper bot opens BTC long and ETH short. New rounds use independent 0.20% adverse spot levels and a 4% net target on actual filled margin. At 5 adds on either leg, it closes the opposite leg and trails the heavy leg’s take-profit.</p>
           </div>
           <aside class="mode-card">
             <div class="mode-row"><span class="pulse"></span><span>EXECUTION MODE</span></div>
@@ -97,7 +97,7 @@
             <div class="action-fact"><span>Close target</span><b id="close-target">—</b><small>4% of actual filled margin this round</small></div>
             <div class="action-fact"><span>Grid adds used</span><b id="round-stop">BTC 0/20 · ETH 0/20</b><small>each leg has its own 20-add limit</small></div>
           </div>
-          <p class="action-foot" id="action-foot">Each pair is one BTC leg plus one ETH leg. No live orders are submitted.</p>
+          <p class="action-foot" id="action-foot">At five filled adds on either leg, the opposite paper leg closes and its net P&amp;L is excluded from target progress. No live orders are submitted.</p>
         </section>
 
         <section class="positions-section">
@@ -190,7 +190,9 @@
             <div class="rule-grid">
               <div><span>Round seed</span><p>Start a BTC long and ETH short together using 2% of closed equity total, split equally. At $5,000, that is $50 margin per leg ($2,500 notional each) at 50×.</p></div>
               <div><span>Independent grid levels</span><p>Lock each asset’s Coinbase spot price at round start. Every 0.20% BTC decline adds $100 margin to BTC long; every 0.20% ETH rise adds $100 margin to ETH short. Each leg may add up to 20 times. A round already open during this update keeps its saved grid settings.</p></div>
-              <div><span>Combined round exit</span><p>The net target is 4% of actual filled margin across both seed legs and every filled add. It grows as size is added. The bot closes both legs only when a full-depth paper exit is projected to meet that target after entry fees, exit fees, slippage and funding.</p></div>
+              <div><span>Five-add recovery exit</span><p>When BTC long or ETH short reaches five filled adds, the opposite leg closes using the paper order-book model. Its net P&amp;L is booked to account equity but excluded from target progress. The 4% target remains based on total filled margin, including the closed leg.</p></div>
+              <div><span>Trailing take-profit</span><p>The heavy leg’s trail arms after its perps mark reaches 0.20% beyond its weighted average entry. It exits after a 0.20% pullback from the best favorable mark, even if target progress is below 4%. Once the trail arms, no further grid adds are opened on that leg.</p></div>
+              <div><span>Combined round target</span><p>Until a five-add recovery starts, both legs close together only when a full-depth paper exit is projected to leave at least 4% of total actual filled margin after entry fees, exit fees, slippage and funding. After recovery starts, target progress excludes the closed opposite leg’s net P&amp;L.</p></div>
               <div><span>Compounding</span><p>After a round closes, the next initial pair allocation is recalculated as 2% of newly closed equity and split equally across both legs. Each triggered add remains $100 margin at 50×, subject to the existing 80% margin-use guard.</p></div>
               <div><span>Execution and guard</span><p>Paper IOC marketable-limit sweeps use visible Polymarket Perps depth with a 25 bps price cap; partial fills are recorded. New entries/adds stop when initial margin would exceed 80% of equity or a fresh market/spot feed is unavailable.</p></div>
               <div><span>Leverage and liquidation estimates</span><p>50× is the requested per-leg target, not a liquidation guarantee. The dashboard’s cross-margin estimates use 1 / published maximum leverage as a maintenance proxy plus the published liquidation fee, and assume only one asset moves while the other stays at its current mark. The public feed does not expose the venue’s actual maintenance-margin formula.</p></div>

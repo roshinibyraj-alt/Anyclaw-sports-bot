@@ -182,14 +182,21 @@
       badge = "SEEDING";
       badgeClass = "ready";
     } else if (round) {
-      title = "BTC long / ETH short grid is active";
+      const recovery = round.recoveryMode;
+      title = recovery
+        ? (recovery.trailArmed
+          ? `${recovery.heavyAsset} recovery trailing TP is active`
+          : `${recovery.heavyAsset} reached the five-add recovery rule`)
+        : "BTC long / ETH short grid is active";
       const activeTarget = Number(round.targetNetUsd || snapshot.strategy?.roundNetTargetUsd);
       const targetPct = Number(round.targetNetPct);
       const targetDescription = Number.isFinite(targetPct) && targetPct > 0
         ? `${num(targetPct * 100, 1)}% of actual filled margin (${usd(activeTarget)})`
         : `its saved ${usd(activeTarget)} target`;
-      copy = `BTC ${Number(gridAdds.BTC) || 0}/${maxAdds} adverse adds · ETH ${Number(gridAdds.ETH) || 0}/${maxAdds} adverse adds · shared net target ${targetDescription}.`;
-      badge = "ROUND OPEN";
+      copy = recovery
+        ? `${recovery.oppositeAsset} opposite leg: ${String(recovery.oppositeCloseStatus || "pending").toLowerCase()} · closed-leg net P&L is excluded from target progress · trail ${recovery.trailArmed ? `armed; stop ${usd(recovery.trailStopPrice)}` : "arms at +0.20% from average"}.`
+        : `BTC ${Number(gridAdds.BTC) || 0}/${maxAdds} adverse adds · ETH ${Number(gridAdds.ETH) || 0}/${maxAdds} adverse adds · shared net target ${targetDescription}.`;
+      badge = recovery ? "5+ ADD RECOVERY" : "ROUND OPEN";
       badgeClass = "open";
     } else if (signal.ready) {
       title = "Ready to seed the next round";
@@ -217,15 +224,21 @@
     if (round) {
       const netValue = Number(signal.roundNetPnl);
       const net = signal.roundNetPnl != null && Number.isFinite(netValue) ? netValue : null;
+      const progressValue = Number(signal.targetProgressNetPnl);
+      const targetProgress = signal.targetProgressNetPnl != null && Number.isFinite(progressValue)
+        ? progressValue : net;
       const target = Number(round.targetNetUsd || snapshot.strategy?.roundNetTargetUsd || 0);
       const activeTargetPct = Number(round.targetNetPct);
       setText("pair-target-title", Number.isFinite(activeTargetPct) && activeTargetPct > 0
-        ? `Combined round net · ${num(activeTargetPct * 100, 1)}% filled-margin target`
+        ? `${round.recoveryMode ? "Target-eligible net" : "Combined round net"} · ${num(activeTargetPct * 100, 1)}% filled-margin target`
         : `Combined round net · saved ${usd(target)} target`);
-      const progress = target > 0 && net != null ? Math.max(0, Math.min(100, net / target * 100)) : 0;
-      setText("pair-net-now", `${usd(net)} / ${usd(target)}`);
+      const progress = target > 0 && targetProgress != null
+        ? Math.max(0, Math.min(100, targetProgress / target * 100)) : 0;
+      setText("pair-net-now", `${usd(targetProgress)} / ${usd(target)}`);
       setText("close-target", usd(target));
-      setText("pair-progress-note", "One combined result across both legs, after entry fees, funding and estimated exit fees.");
+      setText("pair-progress-note", round.recoveryMode
+        ? `Whole-round estimate ${usd(net)}; closed ${round.recoveryMode.oppositeAsset} net P&L is booked to equity but excluded from target progress.`
+        : "One combined result across both legs, after entry fees, funding and estimated exit fees.");
       const progressFill = $("pair-progress-fill");
       progressFill.style.width = `${progress}%`;
       progressFill.parentElement.setAttribute("aria-valuenow", String(Math.round(progress)));
@@ -248,7 +261,10 @@
     const targetDescription = Number.isFinite(targetPct) && targetPct > 0
       ? `${num(targetPct * 100, 1)}% of filled margin (${usd(target)})`
       : `the saved ${usd(target)} target`;
-    setText("action-foot", `Both legs close together only when projected net P&L reaches ${targetDescription} after costs. The 80% margin-use guard stops new adds; it is not a liquidation guarantee. Paper only; no live orders are submitted.`);
+    const recovery = round?.recoveryMode;
+    setText("action-foot", recovery
+      ? `At ${recovery.triggerAdds}+ ${recovery.heavyAsset} adds, the ${recovery.oppositeAsset} leg closes and its net P&L is excluded from target progress. The ${recovery.heavyAsset} trail arms at +0.20% from average entry and exits on a 0.20% pullback from its best favorable mark; it may close before the 4% target. New adds stop after the trail arms. Paper only.`
+      : `Both legs close together only when projected net P&L reaches ${targetDescription} after costs. The 80% margin-use guard stops new adds; it is not a liquidation guarantee. Paper only; no live orders are submitted.`);
   }
 
   function renderMarket(snapshot) {
@@ -426,6 +442,7 @@
   function exitReasonText(reason) {
     const labels = {
       ROUND_NET_TARGET: "Both legs closed at the combined net round target",
+      FIVE_ADD_TRAILING_TP: "Heavy leg closed by its 0.20% trailing take-profit",
     };
     return labels[reason] || (reason ? String(reason).replaceAll("_", " ").toLowerCase() : "Round still open");
   }
@@ -544,7 +561,9 @@
     for (const trade of rows) {
       const label = trade.action === "OPEN_FILL" ? "SEED"
         : trade.action === "GRID_ADD" ? `GRID ADD${Array.isArray(trade.gridLevels) && trade.gridLevels.length ? ` L${trade.gridLevels.join(",")}` : ""}`
-          : "ROUND EXIT";
+          : trade.exitReason === "FIVE_ADD_OPPOSITE_CLOSE" ? "OPPOSITE LEG EXIT"
+            : trade.exitReason === "FIVE_ADD_TRAILING_TP" ? "TRAILING TP"
+              : "ROUND EXIT";
       const isClose = trade.action === "CLOSE_FILL";
       const tr = document.createElement("tr");
       tr.className = isClose ? "fill-row-close" : "fill-row-open";

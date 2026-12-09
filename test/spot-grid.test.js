@@ -365,6 +365,122 @@ test('high taker fees keep the whole round below target even when one leg is str
   assert.ok(harness.bot.roundNetPnl() < harness.state.currentRound.targetNetUsd);
 });
 
+test('five BTC adds close ETH, preserve the 4% total-margin target, and exclude ETH net P&L', async () => {
+  const harness = createHarness();
+  await seed(harness);
+  const round = harness.state.currentRound;
+  const originalTarget = round.targetNetUsd;
+  const originalMargin = round.deployedMarginUsd;
+  const eth = harness.state.positions.find((row) => row.baseAsset === 'ETH');
+  round.gridAdds.BTC = 5;
+  harness.api.marks.ETH = 3100;
+  harness.setSpot('ETH', 3100);
+  harness.advance();
+  await harness.bot.tick();
+
+  assert.equal(round.recoveryMode.heavyAsset, 'BTC');
+  assert.equal(round.recoveryMode.oppositeAsset, 'ETH');
+  assert.equal(round.recoveryMode.oppositeCloseStatus, 'CLOSED');
+  assert.equal(harness.state.positions.some((row) => row.baseAsset === 'ETH'), false);
+  assert.equal(harness.state.positions.some((row) => row.baseAsset === 'BTC'), true);
+  assert.ok(round.targetExcludedNetPnlUsd < 0, 'the user-selected close-at-five rule closes even if ETH is red');
+  assert.equal(round.targetNetUsd, originalTarget);
+  assert.equal(round.deployedMarginUsd, originalMargin);
+  assert.ok(Math.abs(round.targetClosedMarginUsd - (originalMargin
+    - harness.state.positions.find((row) => row.baseAsset === 'BTC').entryNotional / GRID_LEVERAGE)) < 1e-8);
+  assert.equal(round.targetProgressNetPnlUsd,
+    round.netPnl - round.targetExcludedNetPnlUsd);
+  const snapshot = harness.bot.buildSnapshot();
+  assert.equal(snapshot.strategy.fiveAddRecoveryThreshold, 5);
+  assert.equal(snapshot.strategy.recoveryTrailArmPct, 0.002);
+  assert.equal(snapshot.strategy.recoveryTrailDistancePct, 0.002);
+  assert.match(snapshot.strategy.exitRule, /exclude its net P&L from target progress/);
+  assert.equal(snapshot.currentRound.recoveryMode.heavyAsset, 'BTC');
+  const dashboard = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, '../public/index.html'), 'utf8');
+  assert.match(dashboard, /Five-add recovery exit/);
+  assert.match(dashboard, /0\.20% pullback from the best favorable mark/);
+  assert.ok(harness.state.trades.some((trade) =>
+    trade.asset === 'ETH' && trade.action === 'CLOSE_FILL'
+      && trade.exitReason === 'FIVE_ADD_OPPOSITE_CLOSE'));
+  assert.equal(round.recoveryMode.trailStatus, 'WAITING_FOR_0_20_PERCENT_GAIN');
+});
+
+test('five ETH adds close BTC as the opposite leg', async () => {
+  const harness = createHarness();
+  await seed(harness);
+  const round = harness.state.currentRound;
+  round.gridAdds.ETH = 5;
+  harness.advance();
+  await harness.bot.tick();
+
+  assert.equal(round.recoveryMode.heavyAsset, 'ETH');
+  assert.equal(round.recoveryMode.oppositeCloseStatus, 'CLOSED');
+  assert.equal(harness.state.positions.some((row) => row.baseAsset === 'BTC'), false);
+  assert.equal(harness.state.positions.some((row) => row.baseAsset === 'ETH'), true);
+  assert.ok(harness.state.trades.some((trade) =>
+    trade.asset === 'BTC' && trade.exitReason === 'FIVE_ADD_OPPOSITE_CLOSE'));
+});
+
+test('partial opposite-leg closes are recorded and retried without excluding P&L twice', async () => {
+  const harness = createHarness();
+  await seed(harness);
+  const round = harness.state.currentRound;
+  round.gridAdds.BTC = 5;
+  harness.api.bookQuantity = 0.1;
+  harness.advance();
+  await harness.bot.tick();
+  assert.equal(round.recoveryMode.oppositeCloseStatus, 'PARTIAL');
+  assert.ok(harness.state.positions.find((row) => row.baseAsset === 'ETH').quantity > 0);
+  assert.equal(round.targetExcludedNetPnlUsd, 0);
+  assert.ok(harness.state.trades.some((trade) =>
+    trade.exitReason === 'FIVE_ADD_OPPOSITE_CLOSE' && trade.fillStatus === 'PARTIAL_FILL'));
+
+  harness.api.bookQuantity = 100;
+  harness.advance();
+  await harness.bot.tick();
+  assert.equal(round.recoveryMode.oppositeCloseStatus, 'CLOSED');
+  const excludedAfterClose = round.targetExcludedNetPnlUsd;
+  harness.advance();
+  await harness.bot.tick();
+  assert.equal(round.targetExcludedNetPnlUsd, excludedAfterClose);
+  assert.equal(harness.state.positions.some((row) => row.baseAsset === 'ETH'), false);
+});
+
+test('five-add trailing TP arms at +0.20%, trails by 0.20%, and may close before 4%', async () => {
+  const harness = createHarness();
+  await seed(harness);
+  const round = harness.state.currentRound;
+  round.gridAdds.BTC = 5;
+  harness.advance();
+  await harness.bot.tick();
+  assert.equal(round.recoveryMode.oppositeCloseStatus, 'CLOSED');
+
+  const btc = harness.state.positions.find((row) => row.baseAsset === 'BTC');
+  const entry = btc.entryPrice;
+  harness.api.marks.BTC = entry * 1.0021;
+  harness.advance();
+  await harness.bot.tick();
+  assert.equal(round.recoveryMode.trailArmed, true);
+  assert.equal(round.recoveryMode.trailEntryPrice, entry);
+  assert.ok(round.targetProgressNetPnlUsd < round.targetNetUsd);
+
+  harness.api.marks.BTC = entry * 1.0025;
+  harness.advance();
+  await harness.bot.tick();
+  const expectedStop = harness.api.marks.BTC * (1 - 0.002);
+  assert.ok(Math.abs(round.recoveryMode.trailStopPrice - expectedStop) < 1e-8);
+  assert.ok(round.targetProgressNetPnlUsd < round.targetNetUsd);
+
+  harness.api.marks.BTC = expectedStop * 0.9999;
+  harness.advance();
+  await harness.bot.tick();
+  assert.equal(round.recoveryMode.trailStatus, 'CLOSED');
+  assert.equal(harness.state.rounds[0].exitReason, 'FIVE_ADD_TRAILING_TP');
+  assert.ok(harness.state.rounds[0].targetProgressNetPnlUsd < harness.state.rounds[0].targetNetUsd);
+  assert.notEqual(harness.state.currentRound, null, 'a completed trailing exit starts a fresh round');
+});
+
 test('fresh perps exits remain active when Coinbase spot goes stale, but no new seed starts', async () => {
   const harness = createHarness();
   await seed(harness);

@@ -19,6 +19,9 @@ const GRID_MAX_ADDS_PER_LEG = 20;
 const INITIAL_MARGIN_PCT = 0.02;
 const ROUND_NET_TARGET_PCT = 0.04;
 const ROUND_TARGET_BASIS = 'FILLED_MARGIN';
+const FIVE_ADD_RECOVERY_THRESHOLD = 5;
+const RECOVERY_TRAIL_ARM_PCT = 0.002;
+const RECOVERY_TRAIL_DISTANCE_PCT = 0.002;
 const LEGACY_ROUND_NET_TARGET_USD = 200;
 const MAX_MARGIN_USE_PCT = 0.8;
 const SPOT_MAX_AGE_MS = 20000;
@@ -458,6 +461,9 @@ class BtcEthGridBot {
       maxAddsPerLeg: GRID_MAX_ADDS_PER_LEG,
       gridAdds: { BTC: 0, ETH: 0 },
       seedFilledNotional: { BTC: 0, ETH: 0 },
+      targetClosedMarginUsd: 0,
+      targetExcludedNetPnlUsd: 0,
+      recoveryMode: null,
       seedComplete: false,
       realizedPnl: 0,
       fees: 0,
@@ -476,6 +482,209 @@ class BtcEthGridBot {
     return this.state.positions.find((row) => row.roundId === roundId && row.baseAsset === asset) || null;
   }
 
+  beginFiveAddRecovery(round) {
+    if (!round || round.recoveryMode || !round.seedComplete) return false;
+    const candidates = GRID_ASSETS
+      .filter((asset) => Number(round.gridAdds?.[asset] || 0) >= FIVE_ADD_RECOVERY_THRESHOLD)
+      .sort((a, b) => Number(round.gridAdds[b] || 0) - Number(round.gridAdds[a] || 0)
+        || GRID_ASSETS.indexOf(a) - GRID_ASSETS.indexOf(b));
+    if (!candidates.length) return false;
+
+    const heavyAsset = candidates[0];
+    const oppositeAsset = heavyAsset === 'BTC' ? 'ETH' : 'BTC';
+    round.targetClosedMarginUsd = Number(round.targetClosedMarginUsd || 0);
+    round.targetExcludedNetPnlUsd = Number(round.targetExcludedNetPnlUsd || 0);
+    round.recoveryMode = {
+      triggerAdds: Number(round.gridAdds[heavyAsset]),
+      heavyAsset,
+      oppositeAsset,
+      startedAt: this.clock(),
+      oppositeCloseStatus: 'PENDING',
+      oppositeNetPnlUsd: null,
+      trailArmed: false,
+      trailStatus: 'WAITING_FOR_0_20_PERCENT_GAIN',
+      trailEntryPrice: null,
+      bestFavorablePrice: null,
+      trailStopPrice: null,
+      trailArmedAt: null,
+      trailExitTriggeredAt: null,
+      heavyCloseStatus: 'OPEN',
+    };
+    this.event('FIVE_ADD_RECOVERY_STARTED',
+      `${heavyAsset} reached ${round.gridAdds[heavyAsset]} filled adds; closing ${oppositeAsset} and switching ${heavyAsset} to a 0.20% trailing take-profit.`,
+      { roundId: round.id, heavyAsset, oppositeAsset, adds: round.gridAdds[heavyAsset] });
+    return true;
+  }
+
+  async attemptRecoveryLegClose(round, asset, exitReason) {
+    const position = this.positionFor(asset, round.id);
+    if (!position) return { complete: true, position: null };
+    if (!(Number(position.quantity) > EPSILON)) return { complete: true, position };
+    const book = await this.freshBook(asset);
+    const side = position.direction === 'LONG' ? 'SELL' : 'BUY';
+    const fill = sweepBook(side === 'BUY' ? book.asks : book.bids, {
+      side,
+      quantity: position.quantity,
+      decimals: Number(this.instrumentRows[asset].quantity_decimals),
+      slippageBps: MAX_SLIPPAGE_BPS,
+    });
+    if (!(fill.filledQuantity > 0)) {
+      return {
+        complete: false,
+        position,
+        reason: `${asset} recovery close is waiting for visible depth inside the 25 bps fill limit.`,
+      };
+    }
+    const fee = feeRate(this.state, this.instrumentRows[asset], 'TAKER', this.clock());
+    this.closePosition({ position, book, side, fill, fee }, exitReason);
+    this.state.positions = this.state.positions.filter((row) => row.quantity > EPSILON);
+    const complete = position.quantity <= EPSILON;
+    return { complete, position, fill, reason: complete ? null : `${asset} recovery close partially filled; the remainder stays open.` };
+  }
+
+  completeRecoveryLegClose(round, mode, asset, position, { excludeFromTarget = false } = {}) {
+    if (mode[asset === mode.oppositeAsset ? 'oppositeCloseStatus' : 'heavyCloseStatus'] === 'CLOSED') {
+      return;
+    }
+    const leverage = Number(position?.leverage) > 0 ? Number(position.leverage) : GRID_LEVERAGE;
+    round.targetClosedMarginUsd = Number(round.targetClosedMarginUsd || 0)
+      + Number(position?.entryNotional || 0) / leverage;
+    this.state.positions = this.state.positions.filter((row) => row.quantity > EPSILON);
+    if (excludeFromTarget) {
+      const excludedNet = Number(position?.realizedPnl || 0)
+        - Number(position?.entryFee || 0)
+        - Number(position?.exitFees || 0)
+        + Number(position?.fundingPnl || 0);
+      round.targetExcludedNetPnlUsd = Number(round.targetExcludedNetPnlUsd || 0) + excludedNet;
+      mode.oppositeNetPnlUsd = excludedNet;
+      mode.oppositeCloseStatus = 'CLOSED';
+      mode.oppositeClosedAt = this.clock();
+      this.updateRoundTargetFromFilledMargin(round, { emit: true });
+      this.event('FIVE_ADD_OPPOSITE_LEG_CLOSED',
+        `${mode.oppositeAsset} closed after ${mode.heavyAsset} reached ${mode.triggerAdds} adds; its net P&L is excluded from target progress.`,
+        { roundId: round.id, heavyAsset: mode.heavyAsset, oppositeAsset: mode.oppositeAsset, excludedNetPnlUsd: excludedNet });
+    } else {
+      mode.heavyCloseStatus = 'CLOSED';
+      mode.heavyClosedAt = this.clock();
+    }
+  }
+
+  updateFiveAddTrail(round) {
+    const mode = round?.recoveryMode;
+    if (!mode || mode.trailExitTriggeredAt) return;
+    const position = this.positionFor(mode.heavyAsset, round.id);
+    const markRow = this.state.market.assets?.[mode.heavyAsset];
+    const mark = Number(markRow?.mark);
+    if (!position || !(Number(position.quantity) > EPSILON)
+      || markRow?.stale || !(mark > 0)) return;
+
+    const directionSign = sign(position.direction);
+    if (!mode.trailArmed) {
+      const entryPrice = Number(position.entryPrice);
+      const activationPrice = entryPrice * (1 + directionSign * RECOVERY_TRAIL_ARM_PCT);
+      const activated = directionSign > 0 ? mark >= activationPrice : mark <= activationPrice;
+      if (!activated) {
+        mode.trailStatus = 'WAITING_FOR_0_20_PERCENT_GAIN';
+        return;
+      }
+      mode.trailArmed = true;
+      mode.trailStatus = 'ARMED';
+      mode.trailEntryPrice = entryPrice;
+      mode.bestFavorablePrice = mark;
+      mode.trailArmedAt = this.clock();
+      mode.trailStopPrice = mark * (1 - directionSign * RECOVERY_TRAIL_DISTANCE_PCT);
+      this.event('FIVE_ADD_TRAIL_ARMED',
+        `${mode.heavyAsset} ${position.direction.toLowerCase()} reached +0.20% from its average entry; the take-profit now trails best favorable mark by 0.20%.`,
+        { roundId: round.id, asset: mode.heavyAsset, entryPrice, mark, trailStopPrice: mode.trailStopPrice });
+      return;
+    }
+
+    const previousBest = Number(mode.bestFavorablePrice);
+    mode.bestFavorablePrice = directionSign > 0
+      ? Math.max(previousBest > 0 ? previousBest : mark, mark)
+      : Math.min(previousBest > 0 ? previousBest : mark, mark);
+    mode.trailStopPrice = mode.bestFavorablePrice
+      * (1 - directionSign * RECOVERY_TRAIL_DISTANCE_PCT);
+    const exitHit = directionSign > 0
+      ? mark <= mode.trailStopPrice
+      : mark >= mode.trailStopPrice;
+    if (exitHit) {
+      mode.trailExitTriggeredAt = this.clock();
+      mode.trailStatus = 'EXIT_PENDING';
+      this.event('FIVE_ADD_TRAIL_EXIT_TRIGGERED',
+        `${mode.heavyAsset} mark retraced 0.20% from its best favorable price; closing the remaining leg.`,
+        { roundId: round.id, asset: mode.heavyAsset, mark, bestFavorablePrice: mode.bestFavorablePrice, trailStopPrice: mode.trailStopPrice });
+    }
+  }
+
+  async processFiveAddRecovery(round) {
+    const mode = round?.recoveryMode;
+    if (!mode) return false;
+    if (mode.oppositeCloseStatus !== 'CLOSED') {
+      mode.oppositeCloseStatus = 'CLOSING';
+      const result = await this.attemptRecoveryLegClose(round, mode.oppositeAsset, 'FIVE_ADD_OPPOSITE_CLOSE');
+      if (result.complete) {
+        if (result.position) {
+          this.completeRecoveryLegClose(round, mode, mode.oppositeAsset, result.position, { excludeFromTarget: true });
+        } else {
+          mode.oppositeCloseStatus = 'CLOSED';
+          mode.oppositeClosedAt = this.clock();
+        }
+      } else {
+        mode.oppositeCloseStatus = 'PARTIAL';
+        this.state.statusMessage = result.reason;
+      }
+    }
+
+    this.updateFiveAddTrail(round);
+    if (mode.trailExitTriggeredAt && mode.oppositeCloseStatus === 'CLOSED') {
+      mode.heavyCloseStatus = 'CLOSING';
+      const result = await this.attemptRecoveryLegClose(round, mode.heavyAsset, 'FIVE_ADD_TRAILING_TP');
+      if (result.complete) {
+        if (result.position) this.completeRecoveryLegClose(round, mode, mode.heavyAsset, result.position);
+        if (!this.state.positions.some((row) => row.roundId === round.id)) {
+          mode.trailStatus = 'CLOSED';
+          return this.finishRound(round, 'FIVE_ADD_TRAILING_TP',
+            `${round.id} closed after the ${mode.heavyAsset} 0.20% trailing take-profit.`);
+        }
+      } else {
+        mode.heavyCloseStatus = 'PARTIAL';
+        this.state.statusMessage = result.reason;
+      }
+    }
+    if (mode.oppositeCloseStatus !== 'CLOSED') {
+      this.state.statusMessage = `${mode.heavyAsset} has 5+ adds; waiting to close ${mode.oppositeAsset} before target exits.`;
+    } else if (mode.trailExitTriggeredAt) {
+      this.state.statusMessage = `${mode.heavyAsset} trailing take-profit triggered; closing remaining paper position.`;
+    } else if (!mode.trailArmed) {
+      this.state.statusMessage = `${mode.oppositeAsset} is closed; waiting for ${mode.heavyAsset} to gain 0.20% from average entry before trailing.`;
+    } else {
+      this.state.statusMessage = `${mode.heavyAsset} trailing take-profit is armed; stop follows the best favorable mark by 0.20%.`;
+    }
+    return false;
+  }
+
+  finishRound(round, exitReason, message) {
+    if (this.state.positions.some((row) => row.roundId === round.id)) return false;
+    round.closedAt = this.clock();
+    round.exitReason = exitReason;
+    round.status = 'CLOSED';
+    round.netPnl = Number(round.realizedPnl || 0) - Number(round.fees || 0)
+      + Number(round.fundingPnl || 0);
+    round.targetProgressNetPnlUsd = round.netPnl - Number(round.targetExcludedNetPnlUsd || 0);
+    this.state.rounds.unshift({
+      ...round,
+      seedSpot: { ...round.seedSpot },
+      gridAdds: { ...round.gridAdds },
+      recoveryMode: round.recoveryMode ? { ...round.recoveryMode } : null,
+    });
+    if (this.state.rounds.length > 500) this.state.rounds.length = 500;
+    this.event(exitReason === 'ROUND_NET_TARGET' ? 'GRID_ROUND_CLOSED' : 'GRID_ROUND_TRAILING_CLOSED',
+      message, { roundId: round.id, exitReason, netPnl: round.netPnl });
+    this.state.currentRound = null;
+    return true;
+  }
+
   updateRoundTargetFromFilledMargin(round, { emit = false } = {}) {
     if (!round) return 0;
     const previousTarget = Number(round.targetNetUsd);
@@ -483,7 +692,8 @@ class BtcEthGridBot {
     const targetPct = Number(round.targetNetPct) > 0
       ? Number(round.targetNetPct) : ROUND_NET_TARGET_PCT;
     const deployedMarginUsd = this.state.positions
-      .filter((position) => position.roundId === round.id)
+      .filter((position) => position.roundId === round.id
+        && Number(position.quantity) > EPSILON)
       .reduce((sum, position) => {
         const entryNotional = Number(position.entryNotional) > 0
           ? Number(position.entryNotional)
@@ -491,7 +701,7 @@ class BtcEthGridBot {
         const leverage = Number(position.leverage) > 0
           ? Number(position.leverage) : GRID_LEVERAGE;
         return sum + entryNotional / leverage;
-      }, 0);
+      }, Number(round.targetClosedMarginUsd || 0));
     const targetNetUsd = deployedMarginUsd * targetPct;
     round.targetBasis = ROUND_TARGET_BASIS;
     round.deployedMarginUsd = deployedMarginUsd;
@@ -751,6 +961,12 @@ class BtcEthGridBot {
     return net;
   }
 
+  roundTargetProgressNetPnl() {
+    const net = this.roundNetPnl();
+    if (net == null) return null;
+    return net - Number(this.state.currentRound?.targetExcludedNetPnlUsd || 0);
+  }
+
   async planRoundClose() {
     const round = this.state.currentRound;
     const positions = this.state.positions.filter((row) => row.roundId === round?.id);
@@ -781,17 +997,20 @@ class BtcEthGridBot {
     const projectedNet = plans.reduce((sum, plan) =>
       sum + plan.gross - plan.exitFee,
     Number(round.realizedPnl || 0) - Number(round.fees || 0)
-      + Number(round.fundingPnl || 0));
+      + Number(round.fundingPnl || 0) - Number(round.targetExcludedNetPnlUsd || 0));
     return { complete: plans.length > 0, plans, projectedNet };
   }
 
   async closeRoundAtTarget() {
     const round = this.state.currentRound;
     if (!round || !round.seedComplete) return false;
+    if (round.recoveryMode && round.recoveryMode.oppositeCloseStatus !== 'CLOSED') return false;
     const targetNetUsd = roundTargetUsd(round);
     const markedNet = this.roundNetPnl();
     round.netPnl = markedNet;
-    if (markedNet == null || markedNet < targetNetUsd - EPSILON) return false;
+    const targetProgressNet = this.roundTargetProgressNetPnl();
+    round.targetProgressNetPnlUsd = targetProgressNet;
+    if (targetProgressNet == null || targetProgressNet < targetNetUsd - EPSILON) return false;
     let plan;
     try {
       plan = await this.planRoundClose();
@@ -805,27 +1024,18 @@ class BtcEthGridBot {
       return false;
     }
     for (const execution of plan.plans) {
-      this.closePosition(execution);
+      this.closePosition(execution, 'ROUND_NET_TARGET');
     }
     this.state.positions = this.state.positions.filter((row) => row.quantity > EPSILON);
     if (this.state.positions.some((row) => row.roundId === round.id)) {
       round.lastDecision = 'Round close was incomplete; remaining fills stay open and visible.';
       return false;
     }
-    round.closedAt = this.clock();
-    round.exitReason = 'ROUND_NET_TARGET';
-    round.status = 'CLOSED';
-    round.netPnl = Number(round.realizedPnl || 0) - Number(round.fees || 0)
-      + Number(round.fundingPnl || 0);
-    this.state.rounds.unshift({ ...round, seedSpot: { ...round.seedSpot }, gridAdds: { ...round.gridAdds } });
-    if (this.state.rounds.length > 500) this.state.rounds.length = 500;
-    this.event('GRID_ROUND_CLOSED',
-      `${round.id} closed after full-depth exits at net $${round.netPnl.toFixed(2)}; restarting from 2% of closed equity.`);
-    this.state.currentRound = null;
-    return true;
+    return this.finishRound(round, 'ROUND_NET_TARGET',
+      `${round.id} closed after full-depth exits; target-eligible net was $${(round.targetProgressNetPnlUsd ?? targetProgressNet).toFixed(2)}; restarting from 2% of closed equity.`);
   }
 
-  closePosition(execution) {
+  closePosition(execution, exitReason = 'ROUND_NET_TARGET') {
     const { position, book, side, fill, fee } = execution;
     const gross = positionGrossPnl(position, fill.averagePrice);
     const exitFee = fill.filledNotional * fee.rate;
@@ -834,7 +1044,11 @@ class BtcEthGridBot {
     position.exitFees += exitFee;
     position.exitNotional = Number(position.exitNotional || 0) + fill.filledNotional;
     position.lastBookAt = book.timestamp;
-    position.lastDecision = `Closed by the combined ${usdForMessage(roundTargetUsd(this.state.currentRound))} net round target.`;
+    position.lastDecision = exitReason === 'FIVE_ADD_OPPOSITE_CLOSE'
+      ? `Closed when the opposite leg reached five filled adds; this leg's net P&L is excluded from target progress.`
+      : exitReason === 'FIVE_ADD_TRAILING_TP'
+        ? 'Closed by the five-add recovery trailing take-profit.'
+        : `Closed by the combined ${usdForMessage(roundTargetUsd(this.state.currentRound))} net round target.`;
     this.state.account.cash += gross - exitFee;
     this.state.account.realizedPnl += gross;
     this.state.account.fees += exitFee;
@@ -860,13 +1074,22 @@ class BtcEthGridBot {
       fee: exitFee,
       realizedPnl: gross,
       netPnl: gross - exitFee,
-      exitReason: 'ROUND_NET_TARGET',
+      exitReason,
       orderType: 'REDUCE_ONLY_IOC_MARKETABLE_LIMIT',
       liquidity: 'TAKER',
       feeStatus: fee.status,
-      fillStatus: 'FULL_FILL',
+      fillStatus: fill.complete ? 'FULL_FILL' : 'PARTIAL_FILL',
       slippageBpsCap: MAX_SLIPPAGE_BPS,
     });
+  }
+
+  async restartAfterRoundClose() {
+    if (!this.state.paused) {
+      this.startRound(accountSnapshot(this.state, this.clock()));
+      if (this.state.currentRound) await this.ensureSeedPair();
+    } else {
+      this.state.statusMessage = 'Round closed; next round waits while entries are paused.';
+    }
   }
 
   async evaluate() {
@@ -874,16 +1097,22 @@ class BtcEthGridBot {
       this.state.statusMessage = 'Waiting for fresh Polymarket perps marks.';
       return;
     }
+    let recoveryProcessedThisTick = false;
     if (this.state.currentRound) {
-      this.updateRoundTargetFromFilledMargin(this.state.currentRound, { emit: true });
+      const activeRound = this.state.currentRound;
+      this.updateRoundTargetFromFilledMargin(activeRound, { emit: true });
+      this.beginFiveAddRecovery(activeRound);
+      if (activeRound.recoveryMode) {
+        await this.processFiveAddRecovery(activeRound);
+        recoveryProcessedThisTick = true;
+        if (!this.state.currentRound) {
+          await this.restartAfterRoundClose();
+          return;
+        }
+      }
       const closed = await this.closeRoundAtTarget();
       if (closed) {
-        if (!this.state.paused) {
-          this.startRound(accountSnapshot(this.state, this.clock()));
-          if (this.state.currentRound) await this.ensureSeedPair();
-        } else {
-          this.state.statusMessage = 'Round closed at target; next round waits while entries are paused.';
-        }
+        await this.restartAfterRoundClose();
         return;
       }
     } else if (this.state.positions.length) {
@@ -906,8 +1135,11 @@ class BtcEthGridBot {
     }
     const round = this.state.currentRound;
     round.netPnl = this.roundNetPnl();
+    round.targetProgressNetPnlUsd = this.roundTargetProgressNetPnl();
     if (this.state.paused) {
-      this.state.statusMessage = `Grid additions paused; the ${usdForMessage(roundTargetUsd(round))} combined net exit remains active.`;
+      this.state.statusMessage = round.recoveryMode
+        ? `${round.recoveryMode.heavyAsset} recovery exit remains active; new grid additions are paused.`
+        : `Grid additions paused; the ${usdForMessage(roundTargetUsd(round))} combined net exit remains active.`;
       return;
     }
     if (!round.seedComplete) {
@@ -916,18 +1148,36 @@ class BtcEthGridBot {
     }
     const added = [];
     for (const asset of GRID_ASSETS) {
+      if (round.recoveryMode
+        && (asset === round.recoveryMode.oppositeAsset
+          || round.recoveryMode.trailArmed
+          || round.recoveryMode.trailExitTriggeredAt)) continue;
       if (Number(round.gridAdds[asset] || 0)
         >= (Number.isInteger(Number(round.maxAddsPerLeg))
           ? Number(round.maxAddsPerLeg) : GRID_MAX_ADDS_PER_LEG)) continue;
       const count = await this.addGridLevels(asset);
-      if (count) added.push(`${asset} +${count}`);
+      if (count) {
+        added.push(`${asset} +${count}`);
+        this.beginFiveAddRecovery(round);
+      }
+    }
+    if (round.recoveryMode && !recoveryProcessedThisTick
+      && round.recoveryMode.oppositeCloseStatus !== 'CLOSED') {
+      await this.processFiveAddRecovery(round);
+      if (!this.state.currentRound) {
+        await this.restartAfterRoundClose();
+        return;
+      }
     }
     round.netPnl = this.roundNetPnl();
+    round.targetProgressNetPnlUsd = this.roundTargetProgressNetPnl();
     const targetNetUsd = roundTargetUsd(round);
     const maxAdds = Number.isInteger(Number(round.maxAddsPerLeg))
       ? Number(round.maxAddsPerLeg) : GRID_MAX_ADDS_PER_LEG;
     if (!added.length) {
-      this.state.statusMessage = `Round ${round.id}: BTC ${round.gridAdds.BTC}/${maxAdds} adverse adds · ETH ${round.gridAdds.ETH}/${maxAdds} · net target ${usdForMessage(targetNetUsd)} after costs.`;
+      this.state.statusMessage = round.recoveryMode
+        ? `${round.recoveryMode.heavyAsset} 5+ add recovery: ${round.recoveryMode.oppositeAsset} close ${round.recoveryMode.oppositeCloseStatus.toLowerCase()} · trailing ${round.recoveryMode.trailStatus.toLowerCase()} · target ${usdForMessage(targetNetUsd)}.`
+        : `Round ${round.id}: BTC ${round.gridAdds.BTC}/${maxAdds} adverse adds · ETH ${round.gridAdds.ETH}/${maxAdds} · net target ${usdForMessage(targetNetUsd)} after costs.`;
     } else {
       this.state.statusMessage = `${added.join(' · ')} at 50×; combined round target remains ${usdForMessage(targetNetUsd)} net after costs.`;
     }
@@ -1010,9 +1260,11 @@ class BtcEthGridBot {
       btcNextAddSpot: Number.isFinite(btcNext) ? btcNext : null,
       ethNextAddSpot: Number.isFinite(ethNext) ? ethNext : null,
       roundNetPnl: round ? this.roundNetPnl() : null,
+      targetProgressNetPnl: round ? this.roundTargetProgressNetPnl() : null,
       targetNetUsd: round ? roundTargetUsd(round) : null,
       gridStepPct: roundStepPct,
       maxAddsPerLeg: roundMaxAdds,
+      recoveryMode: round?.recoveryMode || null,
     };
   }
 
@@ -1174,8 +1426,10 @@ class BtcEthGridBot {
     const currentRound = round ? {
       ...round,
       netPnl: this.roundNetPnl(),
+      targetProgressNetPnlUsd: this.roundTargetProgressNetPnl(),
       seedSpot: { ...round.seedSpot },
       gridAdds: { ...round.gridAdds },
+      recoveryMode: round.recoveryMode ? { ...round.recoveryMode } : null,
     } : null;
     const maximumGrossNotionalUsd = round
       ? 2 * (Number(round.seedNotionalPerLegUsd || 0)
@@ -1194,7 +1448,7 @@ class BtcEthGridBot {
         addRule: round
           ? `Current round: BTC down ${(activeGridStepPct * 100).toFixed(2)}% adds $100 margin to BTC long; ETH up ${(activeGridStepPct * 100).toFixed(2)}% adds $100 margin to ETH short, up to ${activeMaxAdds} additions per leg. Next round: 0.20% steps, up to 20 adds per leg.`
           : 'BTC down 0.20% from round-start spot adds $100 margin to BTC long; ETH up 0.20% adds $100 margin to ETH short. Each leg has up to 20 additions.',
-        exitRule: `Close both legs together only when a full-depth paper exit is projected to leave at least ${(ROUND_NET_TARGET_PCT * 100).toFixed(1)}% of actual filled margin (${usdForMessage(targetNetUsd)}) net after entry/exit fees, slippage, and funding. The target increases with each filled seed/add; restart using ${(INITIAL_MARGIN_PCT * 100).toFixed(1)}% of newly closed equity.`,
+        exitRule: `At ${FIVE_ADD_RECOVERY_THRESHOLD} adds on either leg, close the opposite leg and exclude its net P&L from target progress. Keep the ${((ROUND_NET_TARGET_PCT * 100).toFixed(1))}% target on total filled margin (${usdForMessage(targetNetUsd)}); the remaining leg's trailing TP arms at +${(RECOVERY_TRAIL_ARM_PCT * 100).toFixed(2)}% from average entry and exits on a ${(RECOVERY_TRAIL_DISTANCE_PCT * 100).toFixed(2)}% pullback from its best favorable mark. This trail may close before the target; otherwise the full-depth net target remains active. Restart using ${(INITIAL_MARGIN_PCT * 100).toFixed(1)}% of newly closed equity.`,
         sizingRule: 'Seed: 2% of closed equity total split equally across legs. Adds: $100 margin per triggered leg per grid level × 50×, subject to tiers and the 80% initial-margin-use guard.',
         leverageRule: 'Target 50× per leg; use the published per-instrument notional tier and block an order if 50× is unavailable.',
         executionRule: 'Paper IOC marketable-limit sweeps of visible Polymarket Perps depth with a 25 bps cap; taker fees, funding, and partial fills are recorded.',
@@ -1205,6 +1459,9 @@ class BtcEthGridBot {
         gridLeverage: GRID_LEVERAGE,
         gridStepPct: activeGridStepPct,
         maxAddsPerLeg: activeMaxAdds,
+        fiveAddRecoveryThreshold: FIVE_ADD_RECOVERY_THRESHOLD,
+        recoveryTrailArmPct: RECOVERY_TRAIL_ARM_PCT,
+        recoveryTrailDistancePct: RECOVERY_TRAIL_DISTANCE_PCT,
         nextRoundGridStepPct: GRID_STEP_PCT,
         nextRoundMaxAddsPerLeg: GRID_MAX_ADDS_PER_LEG,
         roundNetTargetPct: round
@@ -1212,7 +1469,7 @@ class BtcEthGridBot {
           : ROUND_NET_TARGET_PCT,
         nextRoundNetTargetPct: ROUND_NET_TARGET_PCT,
         roundNetTargetUsd: targetNetUsd,
-        targetBasis: 'Sum of actual filled notional divided by leverage across both legs and all filled adds.',
+        targetBasis: '4% of total filled margin including the closed opposite leg; that leg’s net P&L is excluded from target progress.',
         deployedMarginUsd: round ? Number(round.deployedMarginUsd) || 0 : null,
         maximumGrossNotionalUsd: maximumGrossNotionalUsd,
         noLiveOrders: true,

@@ -1,12 +1,12 @@
 {
-  "name": "anyclaw-perps-btc-martingale-paper",
+  "name": "anyclaw-btc5m-one-minute-pattern-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 50x compounding martingale simulator",
+  "description": "Paper-only BTC 5-minute candle-pattern strategy",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test test/btc-one-minute-pattern-strategy.test.js test/btc-one-minute-pattern-bot.test.js test/binance-closed-candle-feed.test.js test/binance-one-minute-candle-feed.test.js test/paper-ledger-store.test.js test/ledger-migration.test.js"
   },
   "engines": {
     "node": ">=20"

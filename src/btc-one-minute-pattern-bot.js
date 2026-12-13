@@ -382,12 +382,18 @@ class BtcOneMinutePatternBot extends CalibratedBot {
         ? 'WAITING_FOR_EXECUTABLE_BOOK' : 'WAITING_FOR_MINUTE_CLOSE')
       : 'PATTERN_STAGES_COMPLETE';
     const totalShares = schedule.entries.reduce((sum, entry) => sum + Number(entry.shares || 0), 0);
+    const stageResults = STAGES.map(stage => schedule.stageAttempts[stage.id]);
+    const completionReason = schedule.entries.length
+      ? `Pattern evaluation complete; ${schedule.entries.length} stage buys filled this window.`
+      : stageResults.every(result => result?.status === 'NO_SIGNAL')
+        ? 'None of the three minute-pattern stages matched; no buys in this window.'
+        : 'A pattern matched, but no paper fill passed the execution checks before its deadline.';
     this.decide(record, lastBought ? 'BOUGHT' : 'WAIT',
       lastBought ? lastBought.reason
         : nextStage
           ? schedule.stageAttempts[nextStage.id]?.reason
             || `Following the ${previous.color} previous 5m candle pattern; waiting for minute ${nextStage.minute} to close.`
-          : 'All three minute-pattern stages are complete for this 5-minute window.',
+          : completionReason,
       {
         side,
         previousCandleColor: previous.color,

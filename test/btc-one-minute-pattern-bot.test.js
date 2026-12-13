@@ -146,6 +146,16 @@ test('a mismatched third candle does not place the 300-share stage', () => {
   f.setCandles([candle(1, 'RED'), candle(2, 'RED'), candle(3, 'RED')]);
   f.bot.consider('5m', start + 181_000);
   assert.deepEqual(f.bot.accounts['5m'].positions.map(position => position.initialShares), [100, 100]);
+  assert.match(f.bot.records['5m'].decision.reason, /2 stage buys filled/);
+});
+
+test('dashboard status says when no minute pattern matched', () => {
+  const f = makeBot({ previousColor: 'GREEN' });
+  f.setCandles([candle(1, 'GREEN'), candle(2, 'GREEN'), candle(3, 'RED')]);
+  f.setNow(start + 181_000);
+  f.bot.consider('5m', start + 181_000);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.match(f.bot.records['5m'].decision.reason, /None of the three minute-pattern stages matched/);
 });
 
 test('insufficient depth waits and a later fresh book fills the full stage once', () => {

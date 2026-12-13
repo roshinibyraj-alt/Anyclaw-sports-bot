@@ -1,8 +1,8 @@
 {
-  "name": "anyclaw-perps-btc-eth-spot-grid-paper",
+  "name": "anyclaw-perps-btc-martingale-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC-long/ETH-short paired spread simulator",
+  "description": "Paper-only BTC 50x compounding martingale simulator",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

@@ -5,9 +5,11 @@ const path = require('node:path');
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 // Keep the state file path stable so the approved migration can archive the existing ledger.
-const STRATEGY_ID = 'anyclaw-btc-eth-spot-grid-v1';
+const STRATEGY_ID = 'anyclaw-btc-martingale-50x-v1';
 const LEGACY_STRATEGY_ID = 'anyclaw-trend-cross-hedge-v1';
-const RESET_REQUEST_ID = 'anyclaw-btc-eth-spot-grid-reset-20261207-v2';
+const PREVIOUS_GRID_STRATEGY_ID = 'anyclaw-btc-eth-spot-grid-v1';
+const LEGACY_STRATEGY_IDS = [LEGACY_STRATEGY_ID, PREVIOUS_GRID_STRATEGY_ID];
+const RESET_REQUEST_ID = 'anyclaw-btc-martingale-reset-20261213-v1';
 const RESET_STARTING_CAPITAL = 5000;
 const DEFAULT_PAIR_SPREAD_STEP_PCT = 0.001;
 const DEFAULT_LEGACY_WALLET = '0xeebde7a0e019a63e6b476eb425505b7b3e6eba30';
@@ -24,7 +26,7 @@ function freshState(now = Date.now(), capital = startingCapital(), archive = nul
     createdAt: now,
     updatedAt: now,
     status: 'starting',
-    statusMessage: 'Waiting for fresh Coinbase spot trades and Polymarket Perps marks.',
+    statusMessage: 'Waiting for a fresh Polymarket BTC Perps mark.',
     paused: false,
     account: {
       startingCapital: capital,
@@ -56,12 +58,12 @@ function freshState(now = Date.now(), capital = startingCapital(), archive = nul
       lastBooks: {},
     },
     risk: {
-      initialMarginPct: 0.02,
-      gridStepPct: 0.002,
+      initialMarginPct: 0.01,
+      gridStepPct: 0.005,
       gridUnitMarginUsd: 100,
       gridLeverage: 50,
-      maxAddsPerLeg: 20,
-      roundNetTargetPct: 0.04,
+      maxAddsPerLeg: 6,
+      roundNetTargetPct: 0.01,
       roundNetTargetUsd: null,
       roundNetTargetBasis: 'FILLED_MARGIN',
       initialMarginUseCapPct: 0.8,
@@ -81,7 +83,12 @@ function freshState(now = Date.now(), capital = startingCapital(), archive = nul
       dailyStopPct: 0.01,
       takeProfitR: 2,
       hedgeFraction: 0.5,
+      maxTotalEntries: 7,
+      maxMarginUsePct: 0.8,
+      martingaleAdverseStepPct: 0.005,
+      martingaleTakeProfitPct: 0.01,
     },
+    strategyRuntime: { nextDirection: 'LONG', cycleCounter: 0 },
     positions: [],
     trades: [],
     rounds: [],
@@ -185,7 +192,7 @@ function resetCurrentLedger(state, now = Date.now()) {
 
 function validateState(state) {
   return Boolean(state && state.schemaVersion === 1
-    && [STRATEGY_ID, LEGACY_STRATEGY_ID].includes(state.strategyId)
+    && [STRATEGY_ID, ...LEGACY_STRATEGY_IDS].includes(state.strategyId)
     && state.account && Array.isArray(state.positions) && Array.isArray(state.trades)
     && Array.isArray(state.rounds) && state.risk);
 }
@@ -231,14 +238,14 @@ function loadState(now = Date.now()) {
     if (!validateState(state)) {
       throw new Error('Saved perps ledger does not match the active strategy; refusing to overwrite it.');
     }
-    if (state.strategyId === LEGACY_STRATEGY_ID
+    if (LEGACY_STRATEGY_IDS.includes(state.strategyId)
       && process.env.PERPS_STARTUP_RESET_ID !== RESET_REQUEST_ID) {
-      throw new Error('Legacy strategy ledger requires the approved one-time archive/reset marker; refusing to load it into the new grid engine.');
+      throw new Error('Legacy strategy ledger requires the approved one-time archive/reset marker; refusing to load it into the new BTC martingale engine.');
     }
     const current = process.env.PERPS_STARTUP_RESET_ID === RESET_REQUEST_ID
       ? resetCurrentLedger(state, now).state : state;
     if (current.strategyId !== STRATEGY_ID) {
-      throw new Error('Strategy ledger migration did not complete; refusing to start the grid engine.');
+      throw new Error('Strategy ledger migration did not complete; refusing to start the BTC martingale engine.');
     }
     return migratePairSpreadStep(current);
   }
@@ -260,6 +267,8 @@ module.exports = {
   DATA_DIR,
   STRATEGY_ID,
   LEGACY_STRATEGY_ID,
+  PREVIOUS_GRID_STRATEGY_ID,
+  LEGACY_STRATEGY_IDS,
   RESET_REQUEST_ID,
   RESET_STARTING_CAPITAL,
   freshState,

@@ -533,6 +533,6 @@ test('cross-margin dashboard estimates both asset thresholds and clearly flags m
   assert.match(snapshot.risk.liquidationModel.caveat, /not venue liquidation prices/i);
 });
 
-test('reset marker is unique to the new BTC/ETH grid strategy', () => {
-  assert.equal(RESET_REQUEST_ID, 'anyclaw-btc-eth-spot-grid-reset-20261207-v2');
+test('reset marker is unique to the BTC martingale strategy', () => {
+  assert.equal(RESET_REQUEST_ID, 'anyclaw-btc-martingale-reset-20261213-v1');
 });

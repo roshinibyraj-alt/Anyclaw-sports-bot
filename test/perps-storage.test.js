@@ -158,6 +158,37 @@ test('legacy cross-hedge ledger is refused without the reset marker and archived
   delete process.env.PERPS_STARTUP_RESET_ID;
 });
 
+test('the deployed BTC/ETH grid ledger is archived before the martingale ledger starts', () => {
+  const state = storage.freshState(1700000003900, 5000, null);
+  const archivePath = path.join(tempDir, 'archive',
+    `perps-ledger-before-${storage.RESET_REQUEST_ID}.json`);
+  fs.rmSync(archivePath, { force: true });
+  state.strategyId = storage.PREVIOUS_GRID_STRATEGY_ID;
+  state.historyReset.requestId = 'previous-grid-ledger';
+  state.account.cash = 4321;
+  state.positions = [{ id: 'old-open-btc-position', baseAsset: 'BTC' }];
+  state.trades = [{ id: 'old-btc-fill' }];
+  state.rounds = [{ id: 'old-grid-round' }];
+  storage.saveState(state);
+
+  delete process.env.PERPS_STARTUP_RESET_ID;
+  assert.throws(() => storage.loadState(1700000003950),
+    /requires the approved one-time archive\/reset marker/i);
+
+  process.env.PERPS_STARTUP_RESET_ID = storage.RESET_REQUEST_ID;
+  const reset = storage.loadState(1700000004000);
+  const archived = JSON.parse(fs.readFileSync(archivePath, 'utf8'));
+  assert.equal(reset.strategyId, storage.STRATEGY_ID);
+  assert.equal(reset.account.startingCapital, 5000);
+  assert.equal(reset.positions.length, 0);
+  assert.equal(reset.trades.length, 0);
+  assert.equal(reset.rounds.length, 0);
+  assert.equal(reset.historyReset.previousOpenPositions, 1);
+  assert.equal(archived.account.cash, 4321);
+  assert.equal(archived.positions[0].id, 'old-open-btc-position');
+  delete process.env.PERPS_STARTUP_RESET_ID;
+});
+
 test('loading an open round migrates its next add from 0.50% to 0.10%', () => {
   const state = storage.freshState(1700000004000, 5000, null);
   state.risk.pairSpreadStepPct = 0.005;

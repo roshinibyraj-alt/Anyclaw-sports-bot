@@ -12,6 +12,7 @@ test('strategy defines three-rung entries with a first-trigger side lock', () =>
     [0.20, 100],
   ]);
   assert.match(STRATEGY.sideLockRule, /first observed side/i);
+  assert.match(STRATEGY.startupRule, /next full window/i);
   assert.equal(STRATEGY.maxBuysPerWindow, 6);
   assert.equal(STRATEGY.maxSharesPerWindow, 600);
   assert.equal(STRATEGY.entryWindowSeconds, 180);

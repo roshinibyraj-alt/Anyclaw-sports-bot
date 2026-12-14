@@ -8,9 +8,9 @@ const RUNGS = Object.freeze([
 ]);
 
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-independent-up-down-rungs-paper-v3',
+  id: 'anyclaw-btc5m-independent-up-down-rungs-paper-v4',
   name: 'Anyclaw BTC 5m · First-trigger side-lock price rungs',
-  version: 3,
+  version: 4,
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: ['5m'],
@@ -26,6 +26,7 @@ const STRATEGY = Object.freeze({
   entryWindowSeconds: 180,
   buyExecution: 'Before the 3-minute cutoff, paper taker sweeps use visible asks no higher than the qualifying rung. At the cutoff, untriggered rungs on the locked side become taker buys at then-visible asks; if no side locked, both sides time out into taker buys. Both use fresh depth, shared paper cash, and market fees; each 100-share rung is all-or-none and retries while the market is open.',
   sideLockRule: 'The first observed side to meet a rung price filter locks the window to that side. The opposite side is frozen for new buys; any positions already filled there remain open. If neither side triggers before the 3-minute cutoff, timeout buys apply to both sides.',
+  startupRule: 'If the bot starts after a market window has already opened, it skips that partial window and begins with the next full window.',
   exits: 'Hold each filled position to official Polymarket resolution. No take-profit, stop-loss, flip, or recovery entry.',
   resolution: 'At official resolution, each UP/DOWN position pays $1 per share if that side wins and $0 otherwise.',
   warning: 'Paper-only experiment; no live orders or wallet signing. A low token price is not evidence of positive expected value.',

@@ -11,6 +11,7 @@ This paper-only bot watches the UP and DOWN tokens in the active BTC 5-minute Po
 - At the three-minute cutoff, any remaining rungs on the locked side become taker buys at then-visible asks. If neither side triggered a rung, timeout buys apply to both sides.
 - Rungs are all-or-none; no fills are assumed from price alone. A side can reach 300 shares; when neither side triggered by timeout, both sides can reach 300 shares each.
 - Any opposite-side positions already filled remain open. The positions share one $5,000 paper balance.
+- If the bot starts or restarts after a window has already opened, it skips that partial window and begins with the next full window.
 - Hold every filled position until official market resolution. There is no take-profit, stop-loss, flip, or recovery buy.
 - No live order submission or wallet signing exists in this app.
 

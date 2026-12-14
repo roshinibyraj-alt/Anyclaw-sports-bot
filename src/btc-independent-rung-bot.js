@@ -6,7 +6,7 @@ const { SIDES, RUNGS, STRATEGY, rungKey } = require('./btc-independent-rung-stra
 
 const STARTING_CAPITAL = 5000;
 const ENTRY_WINDOW_MS = STRATEGY.entryWindowSeconds * 1000;
-const RESET_REQUEST_ID = 'anyclaw-btc5m-side-lock-timeout-taker-ledger-20261214-v1';
+const RESET_REQUEST_ID = 'anyclaw-btc5m-side-lock-timeout-taker-ledger-20261214-v2';
 
 function emptyAccount() {
   return {
@@ -37,6 +37,7 @@ class BtcIndependentRungBot extends CalibratedBot {
   constructor(options = {}) {
     super(options);
     this.accounts = { '5m': emptyAccount() };
+    this.startedAt = this.now();
     this.windowSchedules = {};
     this.tradeSequence = 0;
     this.ledgerReset = null;
@@ -55,6 +56,7 @@ class BtcIndependentRungBot extends CalibratedBot {
         lockedAt: null,
         lockedByRungId: null,
         lockReason: null,
+        monitoringStartedAt: null,
       };
     }
     const schedule = this.windowSchedules[key];
@@ -62,6 +64,7 @@ class BtcIndependentRungBot extends CalibratedBot {
     schedule.lockedAt ??= null;
     schedule.lockedByRungId ??= null;
     schedule.lockReason ??= null;
+    schedule.monitoringStartedAt ??= null;
     if (!schedule.rungAttempts) schedule.rungAttempts = blankRungAttempts();
     for (const side of SIDES) {
       schedule.rungAttempts[side] ||= {};
@@ -138,6 +141,30 @@ class BtcIndependentRungBot extends CalibratedBot {
 
     const schedule = this.scheduleFor(market);
     this.pruneSchedules();
+    if (schedule.monitoringStartedAt == null && Number(market.start) < this.startedAt) {
+      if (schedule.status !== 'SKIPPED_LATE_START') {
+        schedule.status = 'SKIPPED_LATE_START';
+        for (const side of SIDES) {
+          for (const rung of RUNGS) {
+            this.setRungAttempt(schedule, side, rung, {
+              status: 'SKIPPED_STARTUP',
+              side,
+              rungId: rung.id,
+              threshold: rung.threshold,
+              shares: rung.shares,
+              reason: 'This window was already open when the bot started; waiting for the next full window.',
+            });
+          }
+        }
+        this.dirty = true;
+      }
+      this.decide(record, 'WAIT', 'This window started before the bot; skipping the partial window and waiting for the next full one.');
+      return;
+    }
+    if (schedule.monitoringStartedAt == null) {
+      schedule.monitoringStartedAt = now;
+      this.dirty = true;
+    }
     const entryCutoff = Number(market.start) + ENTRY_WINDOW_MS;
     const entryWindowOpen = now < entryCutoff;
 
@@ -566,6 +593,7 @@ class BtcIndependentRungBot extends CalibratedBot {
       lockedAt: schedule?.lockedAt || null,
       lockedByRungId: schedule?.lockedByRungId || null,
       lockReason: schedule?.lockReason || null,
+      startupSkipped: schedule?.status === 'SKIPPED_LATE_START',
       rungs,
       scheduleStatus: schedule?.status || 'WAITING_FOR_MARKET',
       entryCutoff,

@@ -19,7 +19,7 @@ const market = {
 };
 
 function makeBot({ askUp = 0.45, askDown = 0.45 } = {}) {
-  let now = start + 30_000;
+  let now = start;
   const data = {};
   const bot = new BtcIndependentRungBot({ now: () => now, marketData: data });
   bot.records['5m'].market = market;
@@ -34,20 +34,64 @@ function makeBot({ askUp = 0.45, askDown = 0.45 } = {}) {
       bids: [{ price: Math.max(0.01, ask - 0.01), size }],
     };
   };
+  const setNow = value => {
+    now = value;
+    for (const quote of Object.values(bot.records['5m'].quotes)) {
+      quote.updatedAt = now;
+      quote.exchangeAt = now;
+    }
+  };
   setAsk('UP', askUp);
   setAsk('DOWN', askDown);
-  return {
-    bot,
-    setNow(value) {
-      now = value;
-      for (const quote of Object.values(bot.records['5m'].quotes)) {
-        quote.updatedAt = now;
-        quote.exchangeAt = now;
-      }
-    },
-    setAsk,
-  };
+  setNow(start + 30_000);
+  return { bot, setNow, setAsk };
 }
+
+test('startup skips a partial window, then begins monitoring the next full window', () => {
+  let now = start + 180_000;
+  const bot = new BtcIndependentRungBot({ now: () => now, marketData: {} });
+  bot.records['5m'].market = market;
+  for (const side of ['UP', 'DOWN']) {
+    bot.records['5m'].quotes[side] = {
+      tokenId: market.tokens[side],
+      updatedAt: now,
+      exchangeAt: now,
+      bestAsk: 0.19,
+      bestBid: 0.18,
+      asks: [{ price: 0.19, size: 1000 }],
+      bids: [{ price: 0.18, size: 1000 }],
+    };
+  }
+
+  bot.consider('5m', now);
+  assert.equal(bot.accounts['5m'].positions.length, 0);
+  assert.equal(bot.windowSchedules[String(start)].status, 'SKIPPED_LATE_START');
+  assert.ok(Object.values(bot.windowSchedules[String(start)].rungAttempts)
+    .flatMap(Object.values).every(attempt => attempt.status === 'SKIPPED_STARTUP'));
+
+  const nextStart = start + WINDOW_MS;
+  now = nextStart + 1000;
+  bot.records['5m'].market = {
+    ...market,
+    start: nextStart,
+    end: nextStart + WINDOW_MS,
+    tokens: { UP: 'next-up-token', DOWN: 'next-down-token' },
+  };
+  for (const side of ['UP', 'DOWN']) {
+    bot.records['5m'].quotes[side] = {
+      tokenId: bot.records['5m'].market.tokens[side],
+      updatedAt: now,
+      exchangeAt: now,
+      bestAsk: 0.45,
+      bestBid: 0.44,
+      asks: [{ price: 0.45, size: 1000 }],
+      bids: [{ price: 0.44, size: 1000 }],
+    };
+  }
+  bot.consider('5m', now);
+  assert.equal(bot.windowSchedules[String(nextStart)].monitoringStartedAt, now);
+  assert.equal(bot.accounts['5m'].positions.length, 0);
+});
 
 test('the first side to qualify locks the window and freezes new opposite-side buys', () => {
   const f = makeBot({ askUp: 0.39, askDown: 0.45 });

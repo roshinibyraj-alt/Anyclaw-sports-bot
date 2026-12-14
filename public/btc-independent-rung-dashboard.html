@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <title>Anyclaw · BTC independent-rung paper bot</title>
+  <style>
+    :root{color-scheme:dark;--bg:#101827;--panel:#172337;--panel2:#1c2b42;--line:#30415c;--ink:#f3f6fb;--muted:#a8b5c8;--green:#49d9a4;--red:#ff7b8d;--amber:#ffd166;--blue:#8fb7ff;--accent:#ffcc55}
+    *{box-sizing:border-box}html{background:var(--bg)}body{margin:0;background:radial-gradient(ellipse at 92% 0,#273858 0,transparent 38rem),var(--bg);color:var(--ink);font:500 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+    main{max-width:1060px;margin:auto;padding:14px 12px 28px}.top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:3px 0 16px}.brand{font-size:13px;font-weight:950;letter-spacing:.12em}.brand span{color:var(--accent)}.tag{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;padding:5px 9px;color:var(--green);font-size:10px;font-weight:900;letter-spacing:.08em}
+    h1{font-size:clamp(22px,6vw,32px);line-height:1.1;letter-spacing:-.04em;margin:0;font-weight:900}h2{font-size:16px;line-height:1.2;margin:0;font-weight:850}.muted,.sub{color:var(--muted)}.sub{font-size:12px}.eyebrow{font-size:10px;color:var(--muted);font-weight:850;letter-spacing:.1em;text-transform:uppercase}
+    .card{background:linear-gradient(145deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:11px;box-shadow:0 12px 32px #0002;min-width:0}.hero{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end}.hero-equity{font-size:clamp(31px,8vw,47px);font-weight:950;letter-spacing:-.055em;line-height:1.05;font-variant-numeric:tabular-nums;margin-top:5px}.hero-pnl{font-size:14px;font-weight:850;font-variant-numeric:tabular-nums;text-align:right}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
+    .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:13px}.metric{background:#101a2a;border:1px solid var(--line);border-radius:11px;padding:9px;min-width:0}.metric label{display:block;font-size:9px;color:var(--muted);font-weight:850;text-transform:uppercase;letter-spacing:.06em}.metric strong{display:block;margin-top:4px;font-size:14px;font-weight:900;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+    .window-head,.side-head,.section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.window-head{align-items:center}.badge{border:1px solid var(--line);border-radius:99px;padding:4px 8px;font-size:9px;font-weight:900;color:var(--muted);white-space:nowrap}.badge.live{color:var(--green);border-color:#277659}.badge.warn{color:var(--amber);border-color:#786333}.badge.error{color:var(--red);border-color:#874250}
+    .window-title{font-weight:850;font-size:14px;margin-top:2px;overflow-wrap:anywhere}.window-meta{display:flex;gap:12px;flex-wrap:wrap;margin-top:7px;font-size:11px;color:var(--muted)}.window-meta b{color:var(--ink);font-variant-numeric:tabular-nums}
+    .sides{display:grid;grid-template-columns:1fr 1fr;gap:9px}.side-card{padding:12px;background:#111b2b;border:1px solid var(--line);border-radius:13px;min-width:0}.side-head{align-items:center}.side-name{font-weight:950;letter-spacing:.06em;font-size:12px}.side-name.up{color:var(--green)}.side-name.down{color:#b8a6ff}.quote{display:flex;justify-content:space-between;gap:6px;margin:9px 0 10px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}.quote strong{color:var(--ink);font-size:14px}.rungs{display:grid;gap:6px}.rung{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:7px 8px;border-radius:9px;background:#1b2940;font-size:11px}.rung b{font-variant-numeric:tabular-nums}.rung-status{font-size:9px;font-weight:900;color:var(--muted);text-align:right}.rung-status.filled{color:var(--green)}.rung-status.waiting_for_price{color:var(--blue)}.rung-status.missed,.rung-status.not_triggered{color:#748299}
+    .chart-wrap{height:145px;margin-top:4px}.chart-wrap svg{width:100%;height:100%;display:block}.chart-caption{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:10px}.positions{display:grid;gap:6px;margin-top:9px}.position{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;padding:9px;border-radius:10px;background:#111b2b}.side-dot{width:8px;height:8px;border-radius:50%;background:var(--green)}.side-dot.down{background:#b8a6ff}.position-main{min-width:0}.position-main b{display:block;font-size:11px}.position-main small{display:block;color:var(--muted);font-size:10px;overflow-wrap:anywhere}.position-value{text-align:right;font-size:11px;font-weight:850;font-variant-numeric:tabular-nums}.empty{padding:13px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:10px;font-size:11px}
+    details.card{padding:0}details.card summary{cursor:pointer;list-style:none;padding:13px 14px;font-weight:850}details.card summary::-webkit-details-marker{display:none}details.card summary:after{content:"+";float:right;color:var(--accent);font-size:18px;line-height:1}details.card[open] summary:after{content:"−"}details .inside{padding:0 14px 14px}.rule{padding:8px 0;border-top:1px solid #ffffff12;font-size:11px}.history-row{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid #ffffff12;font-size:11px}.foot{text-align:center;color:var(--muted);font-size:10px;padding:8px 4px}.status-line{margin-top:10px;font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+    @media(min-width:700px){main{padding:22px 18px 40px}.hero-card{padding:19px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.sides{gap:12px}.side-card{padding:15px}.rung{padding:9px 10px}.chart-wrap{height:185px}.below{display:grid;grid-template-columns:1.1fr .9fr;gap:11px;align-items:start}.below .card{height:100%}}
+    @media(max-width:360px){main{padding-left:9px;padding-right:9px}.card{padding:11px}.side-card{padding:9px}.rung{padding:6px;font-size:10px}.quote{font-size:10px}}
+  </style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div><div class="brand">ANYCLAW <span>· BTC</span></div><div class="sub">Independent UP/DOWN paper strategy</div></div>
+    <span id="mode" class="tag">PAPER ONLY</span>
+  </header>
+
+  <section class="card hero-card">
+    <div class="hero">
+      <div><div class="eyebrow">Marked equity</div><div id="equity" class="hero-equity">—</div></div>
+      <div><div id="pnl" class="hero-pnl">—</div><div class="sub" style="text-align:right">total P&amp;L</div></div>
+    </div>
+    <div class="metrics">
+      <div class="metric"><label>Available cash</label><strong id="cash">—</strong></div>
+      <div class="metric"><label>Settled balance</label><strong id="settled">—</strong></div>
+      <div class="metric"><label>Realized P&amp;L</label><strong id="realized">—</strong></div>
+      <div class="metric"><label>Open positions</label><strong id="positionCount">0</strong></div>
+    </div>
+    <div id="connection" class="status-line">Connecting to paper state…</div>
+    <div id="resetNotice" class="status-line" hidden></div>
+  </section>
+
+  <section class="card">
+    <div class="window-head">
+      <div><div class="eyebrow">Current BTC 5-minute window</div><div id="windowTitle" class="window-title">Waiting for market</div></div>
+      <span id="countdown" class="badge warn">—</span>
+    </div>
+    <div class="window-meta">
+      <span>Entry time left <b id="entryTime">—</b></span>
+      <span>Filled <b id="filledCount">0 / 6</b></span>
+      <span>Shares <b id="sharesEntered">0 / 600</b></span>
+    </div>
+  </section>
+
+  <section class="sides" aria-label="Independent UP and DOWN price rungs">
+    <article class="side-card">
+      <div class="side-head"><span class="side-name up">UP</span><span id="upFresh" class="badge">NO QUOTE</span></div>
+      <div class="quote"><span>Bid <strong id="upBid">—</strong></span><span>Ask <strong id="upAsk">—</strong></span></div>
+      <div id="upRungs" class="rungs"></div>
+    </article>
+    <article class="side-card">
+      <div class="side-head"><span class="side-name down">DOWN</span><span id="downFresh" class="badge">NO QUOTE</span></div>
+      <div class="quote"><span>Bid <strong id="downBid">—</strong></span><span>Ask <strong id="downAsk">—</strong></span></div>
+      <div id="downRungs" class="rungs"></div>
+    </article>
+  </section>
+
+  <section class="card" style="margin-top:11px">
+    <div class="section-head"><div><h2>Marked equity</h2><div class="sub">Gaps mean open positions could not be priced</div></div><span id="curveSamples" class="badge">0 points</span></div>
+    <div class="chart-wrap"><svg viewBox="0 0 1000 220" role="img" aria-label="Paper equity chart"><path id="area" fill="#49d9a4" fill-opacity=".12"></path><path id="line" fill="none" stroke="#49d9a4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></path><circle id="dot" r="6" fill="#ffd166"></circle></svg></div>
+    <div class="chart-caption"><span id="chartRange">Waiting for equity samples</span><span id="drawdown">Max drawdown —</span></div>
+  </section>
+
+  <section class="card">
+    <div class="section-head"><div><h2>Open positions</h2><div class="sub">Each filled rung is tracked separately</div></div></div>
+    <div id="positions" class="positions"><div class="empty">No open positions</div></div>
+  </section>
+
+  <div class="below">
+    <details class="card">
+      <summary>Recent results <span id="historyCount" class="badge">0 settled</span></summary>
+      <div id="history" class="inside"><div class="empty">No settled trades yet</div></div>
+    </details>
+    <details class="card">
+      <summary>Strategy and system</summary>
+      <div class="inside">
+        <div class="rule">During the first 3 minutes, UP and DOWN are checked independently.</div>
+        <div class="rule">Each side can buy 100 shares at $0.40, $0.30, and $0.20 or lower; each rung fires once.</div>
+        <div class="rule">Paper taker fills use visible asks, available depth, shared $5,000 starting cash, and market fees.</div>
+        <div class="rule">No cancellation between sides, TP, SL, flip, or recovery. Positions hold to official resolution.</div>
+        <div class="rule">This is a paper-only experiment. No real Polymarket orders are sent.</div>
+        <div id="systemStatus" class="status-line"></div>
+      </div>
+    </details>
+  </div>
+  <footer class="foot">PAPER ONLY · Up to 600 shares per 5-minute window across both sides.</footer>
+</main>
+<script>
+  const $=id=>document.getElementById(id);
+  const n=v=>v==null||v===''||!Number.isFinite(Number(v))?null:Number(v);
+  const money=v=>n(v)==null?'—':'$'+n(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+  const price=v=>n(v)==null?'—':'$'+n(v).toFixed(2);
+  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const time=v=>v?new Date(Number(v)).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
+  function statusClass(s){return String(s||'').toLowerCase().replace(/[^a-z0-9_-]/g,'_')}
+  function renderRungs(side,items){
+    const list=items||[];
+    $(`${side.toLowerCase()}Rungs`).innerHTML=list.map(r=>{
+      const attempt=r.attempt||{},status=r.status||'WAITING_FOR_PRICE';
+      return `<div class="rung"><b>${price(r.threshold)} · 100</b><span class="rung-status ${statusClass(status)}">${esc(status.replaceAll('_',' '))}</span></div>`;
+    }).join('')||'<div class="empty">Waiting for quote</div>';
+  }
+  function renderChart(account,now){
+    const points=(account.equityCurve||[]).map(p=>({at:n(p?.at),equity:n(p?.equity)})).filter(p=>p.at!=null).sort((a,b)=>a.at-b.at);
+    const current=n(account.equity),at=n(now)||Date.now();
+    if(current!=null){const last=points.at(-1);if(last?.at===at)last.equity=current;else points.push({at,equity:current})}
+    const valid=points.filter(p=>p.equity!=null);$('curveSamples').textContent=`${valid.length} priced points`;
+    if(!valid.length){$('line').setAttribute('d','');$('area').setAttribute('d','');$('dot').setAttribute('cx',-10);$('dot').setAttribute('cy',-10);$('chartRange').textContent='Waiting for complete position marks';$('drawdown').textContent='Max drawdown —';return}
+    const vals=valid.map(p=>p.equity),min=Math.min(...vals),max=Math.max(...vals),pad=Math.max((max-min)*.12,Math.abs(max)*.002,1),low=min-pad,high=max+pad;
+    const left=30,right=970,top=12,bottom=205,span=Math.max(1,points.at(-1).at-points[0].at);
+    const coords=points.map((p,i)=>p.equity==null?null:{x:points.length===1?500:left+(p.at-points[0].at)/span*(right-left),y:bottom-(p.equity-low)/(high-low)*(bottom-top)});
+    let d='',afterGap=true;
+    for(const p of coords){if(!p){afterGap=true;continue}d+=`${afterGap?'M':'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)} `;afterGap=false}
+    $('line').setAttribute('d',d.trim());$('area').setAttribute('d','');const last=coords.at(-1);
+    if(last){$('dot').setAttribute('cx',last.x);$('dot').setAttribute('cy',last.y)}else{$('dot').setAttribute('cx',-10);$('dot').setAttribute('cy',-10)}
+    let peak=vals[0],maxDD=0;for(const v of vals){peak=Math.max(peak,v);maxDD=Math.max(maxDD,peak-v)}
+    $('chartRange').textContent=`${money(low)} – ${money(high)} · ${time(valid[0].at)}–${time(valid.at(-1).at)}`;$('drawdown').textContent=`Max drawdown ${money(maxDD)}`;
+  }
+  function renderPositions(rows){
+    const list=(rows||[]).slice().sort((a,b)=>Number(b.openedAt)-Number(a.openedAt));
+    if(!list.length){$('positions').innerHTML='<div class="empty">No open positions</div>';return}
+    $('positions').innerHTML=list.slice(0,10).map(p=>{
+      const floating=n(p.unrealizedPnl),cls=floating==null?'neutral':floating>=0?'positive':'negative';
+      return `<div class="position"><i class="side-dot ${p.side==='DOWN'?'down':''}"></i><div class="position-main"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(0)} shares · ${price(p.rungThreshold)}</b><small>Avg ${price(p.entryPrice)} · ${esc(p.status||'OPEN')}</small></div><div class="position-value ${cls}">${floating==null?'Mark —':money(floating)}</div></div>`;
+    }).join('')+(list.length>10?`<div class="sub">Showing 10 of ${list.length} open positions</div>`:'');
+  }
+  function renderHistory(rows){
+    const list=(rows||[]).slice(0,12);$('historyCount').textContent=`${(rows||[]).length} settled`;
+    $('history').innerHTML=list.length?list.map(p=>{
+      const pnl=n(p.pnl)||0;
+      return `<div class="history-row"><span>${esc(p.side)} · ${esc(p.rungId||'rung')} · ${Number(p.initialShares||p.shares||0).toFixed(0)} sh · ${time(p.closedAt)}</span><b class="${pnl>=0?'positive':'negative'}">${money(pnl)}</b></div>`;
+    }).join(''):'<div class="empty">No settled trades yet</div>';
+  }
+  function render(s){
+    const a=s.account||s.accounts?.['5m']||{},w=s.currentWindow||{},market=s.markets?.['5m']||{};
+    $('mode').textContent='PAPER ONLY';
+    const equity=n(a.equity),pnl=n(a.realizedPnl),unreal=n(a.unrealizedPnl),openCount=(a.positions||[]).length;
+    $('equity').textContent=equity==null?'Mark pending':money(equity);
+    const total=equity==null&&openCount>0?null:pnl==null?null:pnl+(unreal||0);
+    $('pnl').textContent=total==null?'Mark pending':money(total);
+    $('pnl').className=`hero-pnl ${total==null?'neutral':total>=0?'positive':'negative'}`;
+    $('cash').textContent=money(a.cash);$('settled').textContent=money(a.settledBalance);$('realized').textContent=money(pnl);$('realized').className=`${pnl==null?'':pnl>=0?'positive':'negative'}`;
+    $('positionCount').textContent=String(openCount);
+    $('windowTitle').textContent=w.title||'Waiting for market';
+    $('countdown').textContent=w.secondsRemaining==null?'—':`${w.secondsRemaining}s left`;
+    $('countdown').className=`badge ${Number(w.secondsRemaining)<30?'warn':'live'}`;
+    $('entryTime').textContent=w.entrySecondsRemaining==null?'—':`${w.entrySecondsRemaining}s`;
+    $('filledCount').textContent=`${Number(w.entryCount||0)} / 6`;$('sharesEntered').textContent=`${Number(w.sharesEntered||0)} / 600`;
+    for(const side of ['UP','DOWN']){
+      const q=w.quotes?.[side]||{},fresh=Boolean(q.tokenId&&q.updatedAt&&Date.now()-Number(q.updatedAt)<=4000);
+      $(`${side.toLowerCase()}Bid`).textContent=price(q.bestBid);$(`${side.toLowerCase()}Ask`).textContent=price(q.bestAsk);
+      $(`${side.toLowerCase()}Fresh`).textContent=fresh?'LIVE BOOK':'NO QUOTE';$(`${side.toLowerCase()}Fresh`).className=`badge ${fresh?'live':'warn'}`;
+      renderRungs(side,w.rungs?.[side]);
+    }
+    renderChart(a,s.now);renderPositions(a.positions);renderHistory(a.history);
+    $('connection').textContent=`${s.status||'RUNNING'} · Updated ${time(s.now)}`;
+    $('connection').className=`status-line ${s.status==='ERROR'?'negative':''}`;
+    $('systemStatus').textContent=s.lastError||s.persistence?.error||'Paper ledger saving normally.';
+    const reset=s.ledgerReset;
+    if(reset?.requestId){$('resetNotice').hidden=false;$('resetNotice').textContent=`Fresh $${Number(reset.initialCapital).toLocaleString()} ledger. Previous trades and positions archived.`}
+  }
+  async function poll(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error(`State request failed (${r.status})`);render(await r.json())}catch(e){$('connection').textContent=e.message;$('connection').className='status-line negative'}}
+  poll();setInterval(poll,2000);
+</script>
+</body>
+</html>

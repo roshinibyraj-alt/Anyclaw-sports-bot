@@ -5,12 +5,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const BtcOneMinutePatternBot = require('../src/btc-one-minute-pattern-bot');
+const BtcIndependentRungBot = require('../src/btc-independent-rung-bot');
 const PaperLedgerStore = require('../src/paper-ledger-store');
 const { preparePaperLedger } = require('../src/ledger-migration');
 
 function createBot(store) {
-  return new BtcOneMinutePatternBot({
+  return new BtcIndependentRungBot({
     ledgerStore: store,
     marketData: {},
     directionFeed: { start() {}, stop() {}, snapshot: () => ({ status: 'WAITING' }), candles: [] },
@@ -44,8 +44,8 @@ test('archives the old Anyclaw ledger, starts at $5,000, and restores idempotent
   const first = await preparePaperLedger({
     bot: firstBot,
     store,
-    strategyId: BtcOneMinutePatternBot.STRATEGY.id,
-    requestId: BtcOneMinutePatternBot.RESET_REQUEST_ID,
+    strategyId: BtcIndependentRungBot.STRATEGY.id,
+    requestId: BtcIndependentRungBot.RESET_REQUEST_ID,
     legacyLedgerPath,
     archiveDirectory,
   });
@@ -54,7 +54,7 @@ test('archives the old Anyclaw ledger, starts at $5,000, and restores idempotent
   assert.equal(fs.readFileSync(legacyLedgerPath, 'utf8'), legacyContents);
   assert.equal(fs.readFileSync(first.archivePath, 'utf8'), legacyContents);
   const saved = store.load();
-  assert.equal(saved.strategyId, BtcOneMinutePatternBot.STRATEGY.id);
+  assert.equal(saved.strategyId, BtcIndependentRungBot.STRATEGY.id);
   assert.equal(saved.accounts['5m'].initialCapital, 5000);
   assert.equal(saved.accounts['5m'].cash, 5000);
   assert.equal(saved.accounts['5m'].positions.length, 0);
@@ -66,14 +66,50 @@ test('archives the old Anyclaw ledger, starts at $5,000, and restores idempotent
   const second = await preparePaperLedger({
     bot: secondBot,
     store,
-    strategyId: BtcOneMinutePatternBot.STRATEGY.id,
-    requestId: BtcOneMinutePatternBot.RESET_REQUEST_ID,
+    strategyId: BtcIndependentRungBot.STRATEGY.id,
+    requestId: BtcIndependentRungBot.RESET_REQUEST_ID,
     legacyLedgerPath,
     archiveDirectory,
   });
   assert.equal(second.status, 'restored');
   assert.equal(secondBot.accounts['5m'].cash, 5000);
   assert.equal(fs.readdirSync(archiveDirectory).length, 1);
+});
+
+test('archives a known strategy ledger at the active path before resetting it', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anyclaw-current-ledger-'));
+  const ledgerPath = path.join(dataDir, 'btc-one-minute-pattern-ledger-v1.json');
+  const archiveDirectory = path.join(dataDir, 'archive');
+  const prior = {
+    strategyId: 'anyclaw-btc5m-previous-candle-1m-pattern-paper-v1',
+    historyResetRequestId: 'previous-reset',
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 4950,
+        positions: [{ id: 'old-open' }],
+        history: [{ id: 'old-closed' }],
+      },
+    },
+  };
+  fs.writeFileSync(ledgerPath, JSON.stringify(prior));
+  const store = new PaperLedgerStore(ledgerPath);
+  const bot = createBot(store);
+  const result = await preparePaperLedger({
+    bot,
+    store,
+    strategyId: BtcIndependentRungBot.STRATEGY.id,
+    requestId: BtcIndependentRungBot.RESET_REQUEST_ID,
+    legacyLedgerPath: path.join(dataDir, 'not-present.json'),
+    archiveDirectory,
+  });
+
+  assert.equal(result.status, 'reset');
+  assert.equal(result.archivedStrategyId, prior.strategyId);
+  assert.equal(JSON.parse(fs.readFileSync(result.archivePath, 'utf8')).strategyId, prior.strategyId);
+  assert.equal(store.load().accounts['5m'].cash, 5000);
+  assert.equal(store.load().accounts['5m'].positions.length, 0);
+  assert.equal(store.load().accounts['5m'].history.length, 0);
 });
 
 test('refuses to archive an unrecognized previous strategy', async () => {
@@ -86,8 +122,8 @@ test('refuses to archive an unrecognized previous strategy', async () => {
     preparePaperLedger({
       bot: createBot(store),
       store,
-      strategyId: BtcOneMinutePatternBot.STRATEGY.id,
-      requestId: BtcOneMinutePatternBot.RESET_REQUEST_ID,
+      strategyId: BtcIndependentRungBot.STRATEGY.id,
+      requestId: BtcIndependentRungBot.RESET_REQUEST_ID,
       legacyLedgerPath,
       archiveDirectory: path.join(dataDir, 'archive'),
     }),

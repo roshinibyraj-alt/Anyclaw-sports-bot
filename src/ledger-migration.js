@@ -7,6 +7,7 @@ const LEGACY_STRATEGY_IDS = new Set([
   'anyclaw-btc-martingale-50x-v1',
   'anyclaw-trend-cross-hedge-v1',
   'anyclaw-btc-eth-spot-grid-v1',
+  'anyclaw-btc5m-previous-candle-1m-pattern-paper-v1',
 ]);
 
 function strategyIdOf(ledger) {
@@ -53,12 +54,26 @@ async function preparePaperLedger({
 }) {
   const current = store.load();
   if (current) {
-    if (current.strategyId !== strategyId || current.historyResetRequestId !== requestId) {
-      throw new Error('The active paper ledger does not match this strategy reset; refusing to overwrite it.');
+    if (current.strategyId === strategyId && current.historyResetRequestId === requestId) {
+      bot.restoreLedger(current);
+      await bot.flushLedger();
+      return { status: 'restored', archivePath: current.ledgerReset?.archiveFile || null };
     }
-    bot.restoreLedger(current);
+    if (!LEGACY_STRATEGY_IDS.has(strategyIdOf(current))) {
+      throw new Error(`Unexpected existing ledger strategy "${strategyIdOf(current) || 'unknown'}"; refusing to archive or reset it.`);
+    }
+    const archived = archivePreviousLedger({
+      ledgerPath: store.filePath,
+      archiveDirectory,
+      requestId,
+    });
+    bot.resetPaperHistory(archived.ledger, archived.archivePath, requestId);
     await bot.flushLedger();
-    return { status: 'restored', archivePath: current.ledgerReset?.archiveFile || null };
+    return {
+      status: 'reset',
+      archivePath: archived.archivePath,
+      archivedStrategyId: strategyIdOf(archived.ledger),
+    };
   }
 
   const archived = archivePreviousLedger({

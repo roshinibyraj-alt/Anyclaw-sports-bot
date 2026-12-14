@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
-const BtcOneMinutePatternBot = require('./src/btc-one-minute-pattern-bot');
+const BtcIndependentRungBot = require('./src/btc-independent-rung-bot');
 const PaperLedgerStore = require('./src/paper-ledger-store');
 const { preparePaperLedger } = require('./src/ledger-migration');
 
@@ -14,7 +14,7 @@ const LEDGER_PATH = path.resolve(process.env.PAPER_LEDGER_PATH
 const LEGACY_LEDGER_PATH = path.resolve(process.env.PAPER_LEGACY_LEDGER_PATH
   || path.join(DATA_DIR, 'perps-trend-cross-hedge-v1.json'));
 const ARCHIVE_DIR = path.join(DATA_DIR, 'archive');
-const DASHBOARD_PATH = path.join(__dirname, 'public', 'btc-one-minute-pattern-dashboard.html');
+const DASHBOARD_PATH = path.join(__dirname, 'public', 'btc-independent-rung-dashboard.html');
 
 function sendJson(res, status, body) {
   res.writeHead(status, {
@@ -67,12 +67,12 @@ async function main() {
   if (!fs.existsSync(DASHBOARD_PATH)) throw new Error('The paper dashboard file is missing.');
 
   const store = new PaperLedgerStore(LEDGER_PATH);
-  const bot = new BtcOneMinutePatternBot({ ledgerStore: store });
+  const bot = new BtcIndependentRungBot({ ledgerStore: store });
   const migration = await preparePaperLedger({
     bot,
     store,
-    strategyId: BtcOneMinutePatternBot.STRATEGY.id,
-    requestId: BtcOneMinutePatternBot.RESET_REQUEST_ID,
+    strategyId: BtcIndependentRungBot.STRATEGY.id,
+    requestId: BtcIndependentRungBot.RESET_REQUEST_ID,
     legacyLedgerPath: LEGACY_LEDGER_PATH,
     archiveDirectory: ARCHIVE_DIR,
   });
@@ -85,8 +85,8 @@ async function main() {
     server.listen(PORT, '0.0.0.0', resolve);
   });
 
-  console.log(`Anyclaw BTC 5-minute candle-pattern paper bot listening on port ${PORT}.`);
-  console.log(`Strategy ${BtcOneMinutePatternBot.STRATEGY.id}; ledger ${migration.status}; live orders disabled.`);
+  console.log(`Anyclaw BTC 5-minute independent-rung paper bot listening on port ${PORT}.`);
+  console.log(`Strategy ${BtcIndependentRungBot.STRATEGY.id}; ledger ${migration.status}; live orders disabled.`);
   if (migration.archivePath) console.log(`Previous ledger archived at ${migration.archivePath}.`);
 
   let stopping = false;

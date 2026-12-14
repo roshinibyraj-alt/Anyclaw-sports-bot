@@ -6,7 +6,7 @@ const { SIDES, RUNGS, STRATEGY, rungKey } = require('./btc-independent-rung-stra
 
 const STARTING_CAPITAL = 5000;
 const ENTRY_WINDOW_MS = STRATEGY.entryWindowSeconds * 1000;
-const RESET_REQUEST_ID = 'anyclaw-btc5m-independent-rungs-ledger-20261214-v1';
+const RESET_REQUEST_ID = 'anyclaw-btc5m-side-lock-timeout-taker-ledger-20261214-v1';
 
 function emptyAccount() {
   return {
@@ -51,9 +51,17 @@ class BtcIndependentRungBot extends CalibratedBot {
         rungAttempts: blankRungAttempts(),
         entries: [],
         status: 'WATCHING_BOTH_SIDES',
+        lockedSide: null,
+        lockedAt: null,
+        lockedByRungId: null,
+        lockReason: null,
       };
     }
     const schedule = this.windowSchedules[key];
+    schedule.lockedSide ??= null;
+    schedule.lockedAt ??= null;
+    schedule.lockedByRungId ??= null;
+    schedule.lockReason ??= null;
     if (!schedule.rungAttempts) schedule.rungAttempts = blankRungAttempts();
     for (const side of SIDES) {
       schedule.rungAttempts[side] ||= {};
@@ -182,41 +190,89 @@ class BtcIndependentRungBot extends CalibratedBot {
       : [...SIDES].reverse();
     const fees = feeSchedule(market);
 
+    if (!schedule.lockedSide) {
+      const priorTriggers = SIDES.flatMap(side => RUNGS.map(rung => ({
+        side,
+        rung,
+        triggeredAt: schedule.rungAttempts[side][rung.id]?.triggeredAt == null
+          ? null
+          : Number(schedule.rungAttempts[side][rung.id].triggeredAt),
+      }))).filter(item => Number.isFinite(item.triggeredAt));
+      const priorTrigger = priorTriggers.sort((a, b) => a.triggeredAt - b.triggeredAt
+        || sideOrder.indexOf(a.side) - sideOrder.indexOf(b.side))[0];
+      if (priorTrigger) {
+        schedule.lockedSide = priorTrigger.side;
+        schedule.lockedAt = priorTrigger.triggeredAt;
+        schedule.lockedByRungId = priorTrigger.rung.id;
+        schedule.lockReason = `${priorTrigger.side} had the earliest recorded qualifying rung.`;
+        this.dirty = true;
+      }
+    }
+
+    if (!schedule.lockedSide && entryWindowOpen) {
+      const firstObserved = sideOrder.map(side => {
+        const quote = record.quotes?.[side];
+        if (!this.fresh(quote, market, side, now)
+          || !Number.isFinite(Number(quote.bestAsk))
+          || Number(quote.bestAsk) > RUNGS[0].threshold) return null;
+        return {
+          side,
+          quote,
+          observedAt: Number(quote.exchangeAt) || Number(quote.updatedAt) || now,
+          rung: RUNGS.find(rung => Number(quote.bestAsk) <= rung.threshold) || RUNGS[0],
+        };
+      }).filter(Boolean).sort((a, b) => a.observedAt - b.observedAt
+        || sideOrder.indexOf(a.side) - sideOrder.indexOf(b.side))[0];
+
+      if (firstObserved) {
+        schedule.lockedSide = firstObserved.side;
+        schedule.lockedAt = firstObserved.observedAt;
+        schedule.lockedByRungId = firstObserved.rung.id;
+        schedule.lockReason = `${firstObserved.side} was first to meet a rung price filter.`;
+        this.dirty = true;
+        this.log(`Window locked to ${firstObserved.side}: its ${firstObserved.rung.label} rung qualified first.`);
+      }
+    }
+
     for (const rung of RUNGS) {
       for (const side of sideOrder) {
         const attempt = schedule.rungAttempts[side][rung.id];
         if (attempt?.status === 'FILLED' || attempt?.status === 'NOT_TRIGGERED'
           || attempt?.status === 'MISSED') continue;
 
-        if (!entryWindowOpen) {
-          this.setRungAttempt(schedule, side, rung, {
-            status: attempt?.triggeredAt ? 'MISSED' : 'NOT_TRIGGERED',
-            side,
-            rungId: rung.id,
-            threshold: rung.threshold,
-            shares: rung.shares,
-            triggeredAt: attempt?.triggeredAt || null,
-            reason: attempt?.triggeredAt
-              ? `The $${rung.threshold.toFixed(2)} rung did not fill before the 3-minute entry cutoff.`
-              : `No ${side} ask reached $${rung.threshold.toFixed(2)} during the 3-minute entry window.`,
-          });
+        if (schedule.lockedSide && side !== schedule.lockedSide) {
+          if (attempt?.status !== 'FROZEN') {
+            this.setRungAttempt(schedule, side, rung, {
+              status: 'FROZEN',
+              side,
+              rungId: rung.id,
+              threshold: rung.threshold,
+              shares: rung.shares,
+              frozenAt: now,
+              reason: `The window locked to ${schedule.lockedSide} after its first qualifying price rung.`,
+            });
+          }
           continue;
         }
+
+        const timeoutTaker = !entryWindowOpen;
 
         const quote = record.quotes?.[side];
         if (!this.fresh(quote, market, side, now) || !Number.isFinite(Number(quote.bestAsk))) {
           this.setRungAttempt(schedule, side, rung, {
             ...(attempt || {}),
-            status: 'WAITING_FOR_FRESH_BOOK',
+            status: timeoutTaker ? 'WAITING_FOR_TIMEOUT_BOOK' : 'WAITING_FOR_FRESH_BOOK',
             side,
             rungId: rung.id,
             threshold: rung.threshold,
             shares: rung.shares,
-            reason: `Waiting for a fresh ${side} ask and order book.`,
+            reason: timeoutTaker
+              ? `The price-filter period ended; waiting for a fresh ${side} book to place the remaining taker buy.`
+              : `Waiting for a fresh ${side} ask and order book.`,
           });
           continue;
         }
-        if (Number(quote.bestAsk) > rung.threshold) {
+        if (!timeoutTaker && Number(quote.bestAsk) > rung.threshold) {
           this.setRungAttempt(schedule, side, rung, {
             ...(attempt || {}),
             status: 'WAITING_FOR_PRICE',
@@ -229,7 +285,7 @@ class BtcIndependentRungBot extends CalibratedBot {
           continue;
         }
 
-        const triggeredAt = attempt?.triggeredAt || now;
+        const triggeredAt = attempt?.triggeredAt ?? (timeoutTaker ? null : now);
         if (!fees) {
           this.setRungAttempt(schedule, side, rung, {
             ...(attempt || {}),
@@ -238,8 +294,10 @@ class BtcIndependentRungBot extends CalibratedBot {
             rungId: rung.id,
             threshold: rung.threshold,
             shares: rung.shares,
-            triggeredAt,
-            reason: 'The market taker-fee schedule is unavailable.',
+            triggeredAt: attempt?.triggeredAt || null,
+            reason: timeoutTaker
+              ? 'The 3-minute cutoff passed; waiting for the market taker-fee schedule before buying remaining shares.'
+              : 'The market taker-fee schedule is unavailable.',
           });
           continue;
         }
@@ -249,19 +307,21 @@ class BtcIndependentRungBot extends CalibratedBot {
           book,
           account.cash,
           fees,
-          price => price <= rung.threshold,
+          price => timeoutTaker || price <= rung.threshold,
           rung.shares,
         );
         if (!plan) {
           this.setRungAttempt(schedule, side, rung, {
             ...(attempt || {}),
-            status: 'WAITING_FOR_DEPTH_OR_CASH',
+            status: timeoutTaker ? 'WAITING_FOR_TIMEOUT_DEPTH_OR_CASH' : 'WAITING_FOR_DEPTH_OR_CASH',
             side,
             rungId: rung.id,
             threshold: rung.threshold,
             shares: rung.shares,
-            triggeredAt,
-            reason: `Price qualified, but the full ${rung.shares} shares plus fees are not currently executable within the rung price.`,
+            triggeredAt: attempt?.triggeredAt || null,
+            reason: timeoutTaker
+              ? `The price-filter period ended; retrying the ${rung.shares}-share taker buy when fresh ask depth and paper cash can cover it.`
+              : `Price qualified, but the full ${rung.shares} shares plus fees are not currently executable within the rung price.`,
           });
           continue;
         }
@@ -292,7 +352,9 @@ class BtcIndependentRungBot extends CalibratedBot {
           status: 'OPEN',
           rungId: rung.id,
           rungThreshold: rung.threshold,
-          entryReason: `${side} ask reached $${rung.threshold.toFixed(2)} or lower during the first 3 minutes; bought 100 shares from visible asks.`,
+          entryReason: timeoutTaker
+            ? `The $${rung.threshold.toFixed(2)} rung had not filled by the 3-minute cutoff; bought 100 shares with a taker sweep at then-visible asks.`
+          : `${side} ask reached $${rung.threshold.toFixed(2)} or lower during the first 3 minutes; bought 100 shares from visible asks.`,
         };
 
         account.cash -= plan.cost + plan.fees;
@@ -322,7 +384,11 @@ class BtcIndependentRungBot extends CalibratedBot {
           entryPrice: position.entryPrice,
           fee: position.entryFees,
           positionId: position.id,
-          reason: `Bought 100 ${side} shares at $${position.entryPrice.toFixed(4)} VWAP; rung limit was $${rung.threshold.toFixed(2)}.`,
+          executionType: timeoutTaker ? 'TIMEOUT_TAKER' : 'RUNG_TAKER',
+          timeoutAt: timeoutTaker ? now : null,
+          reason: timeoutTaker
+            ? `The $${rung.threshold.toFixed(2)} price filter timed out; bought 100 ${side} shares at $${position.entryPrice.toFixed(4)} VWAP from then-visible asks.`
+            : `Bought 100 ${side} shares at $${position.entryPrice.toFixed(4)} VWAP; rung trigger was $${rung.threshold.toFixed(2)}.`,
         });
         schedule.status = 'ACTIVE';
         this.dirty = true;
@@ -332,12 +398,12 @@ class BtcIndependentRungBot extends CalibratedBot {
           shares: position.initialShares,
           entryPrice: position.entryPrice,
         };
-        this.log(`${side} ${rung.label} rung: bought ${position.initialShares} shares at $${plan.entryPrice.toFixed(4)} VWAP; fees $${plan.fees.toFixed(4)}.`);
+        this.log(`${side} ${rung.label} rung${timeoutTaker ? ' timeout taker' : ''}: bought ${position.initialShares} shares at $${plan.entryPrice.toFixed(4)} VWAP; fees $${plan.fees.toFixed(4)}.`);
       }
     }
 
     const statuses = SIDES.flatMap(side => RUNGS.map(rung => schedule.rungAttempts[side][rung.id]));
-    const terminalCount = statuses.filter(item => ['FILLED', 'NOT_TRIGGERED', 'MISSED'].includes(item?.status)).length;
+    const terminalCount = statuses.filter(item => ['FILLED', 'FROZEN', 'NOT_TRIGGERED', 'MISSED'].includes(item?.status)).length;
     schedule.status = terminalCount === statuses.length
       ? 'ENTRY_WINDOW_COMPLETE'
       : entryWindowOpen ? 'WATCHING_BOTH_SIDES' : 'ENTRY_WINDOW_CLOSED';
@@ -345,8 +411,10 @@ class BtcIndependentRungBot extends CalibratedBot {
     const reason = lastBought
       ? `Bought 100 ${lastBought.side} shares on the $${RUNGS.find(rung => rung.id === lastBought.rungId).threshold.toFixed(2)} rung.`
       : entryWindowOpen
-        ? 'Monitoring UP and DOWN independently for asks at or below $0.40, $0.30, and $0.20.'
-        : 'The 3-minute entry window has closed; filled positions remain open for resolution.';
+        ? schedule.lockedSide
+          ? `Locked to ${schedule.lockedSide}; monitoring its remaining rungs at or below $0.40, $0.30, and $0.20.`
+          : 'Monitoring both sides for the first ask to reach a rung at or below $0.40.'
+        : 'The price-filter period ended; buying remaining rungs with taker orders as fresh books and paper cash allow. Filled positions hold to resolution.';
     this.decide(record, lastBought ? 'BOUGHT' : 'WAIT', reason, {
       entries: filledCount,
       maxEntries: STRATEGY.maxBuysPerWindow,
@@ -386,7 +454,7 @@ class BtcIndependentRungBot extends CalibratedBot {
       previousStartingCapital: savedLedger?.account?.startingCapital
         ?? previous?.initialCapital ?? null,
       previousCash: savedLedger?.account?.cash ?? previous?.cash ?? null,
-      reason: 'User requested independent UP/DOWN $0.40/$0.30/$0.20 paper entries with a clean $5,000 ledger.',
+      reason: 'User requested first-trigger side-lock $0.40/$0.30/$0.20 paper entries, timeout taker buys, and a clean $5,000 ledger.',
     };
     this.historyResetRequestId = requestId;
     this.dirty = true;
@@ -494,6 +562,10 @@ class BtcIndependentRungBot extends CalibratedBot {
       entryCount: entries.length,
       maxEntries: STRATEGY.maxBuysPerWindow,
       sharesEntered: entries.reduce((sum, entry) => sum + Number(entry.shares || 0), 0),
+      lockedSide: schedule?.lockedSide || null,
+      lockedAt: schedule?.lockedAt || null,
+      lockedByRungId: schedule?.lockedByRungId || null,
+      lockReason: schedule?.lockReason || null,
       rungs,
       scheduleStatus: schedule?.status || 'WAITING_FOR_MARKET',
       entryCutoff,

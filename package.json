@@ -1,8 +1,8 @@
 {
-  "name": "anyclaw-btc5m-independent-rungs-paper",
+  "name": "anyclaw-btc5m-side-lock-rungs-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute independent UP/DOWN price-rung strategy",
+  "description": "Paper-only BTC 5-minute first-trigger side-lock price-rung strategy",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

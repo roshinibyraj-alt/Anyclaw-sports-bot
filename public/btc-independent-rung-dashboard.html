@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101827">
-  <title>Anyclaw · BTC independent-rung paper bot</title>
+  <title>Anyclaw · BTC side-lock paper bot</title>
   <style>
     :root{color-scheme:dark;--bg:#101827;--panel:#172337;--panel2:#1c2b42;--line:#30415c;--ink:#f3f6fb;--muted:#a8b5c8;--green:#49d9a4;--red:#ff7b8d;--amber:#ffd166;--blue:#8fb7ff;--accent:#ffcc55}
     *{box-sizing:border-box}html{background:var(--bg)}body{margin:0;background:radial-gradient(ellipse at 92% 0,#273858 0,transparent 38rem),var(--bg);color:var(--ink);font:500 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -14,7 +14,7 @@
     .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:13px}.metric{background:#101a2a;border:1px solid var(--line);border-radius:11px;padding:9px;min-width:0}.metric label{display:block;font-size:9px;color:var(--muted);font-weight:850;text-transform:uppercase;letter-spacing:.06em}.metric strong{display:block;margin-top:4px;font-size:14px;font-weight:900;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
     .window-head,.side-head,.section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.window-head{align-items:center}.badge{border:1px solid var(--line);border-radius:99px;padding:4px 8px;font-size:9px;font-weight:900;color:var(--muted);white-space:nowrap}.badge.live{color:var(--green);border-color:#277659}.badge.warn{color:var(--amber);border-color:#786333}.badge.error{color:var(--red);border-color:#874250}
     .window-title{font-weight:850;font-size:14px;margin-top:2px;overflow-wrap:anywhere}.window-meta{display:flex;gap:12px;flex-wrap:wrap;margin-top:7px;font-size:11px;color:var(--muted)}.window-meta b{color:var(--ink);font-variant-numeric:tabular-nums}
-    .sides{display:grid;grid-template-columns:1fr 1fr;gap:9px}.side-card{padding:12px;background:#111b2b;border:1px solid var(--line);border-radius:13px;min-width:0}.side-head{align-items:center}.side-name{font-weight:950;letter-spacing:.06em;font-size:12px}.side-name.up{color:var(--green)}.side-name.down{color:#b8a6ff}.quote{display:flex;justify-content:space-between;gap:6px;margin:9px 0 10px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}.quote strong{color:var(--ink);font-size:14px}.rungs{display:grid;gap:6px}.rung{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:7px 8px;border-radius:9px;background:#1b2940;font-size:11px}.rung b{font-variant-numeric:tabular-nums}.rung-status{font-size:9px;font-weight:900;color:var(--muted);text-align:right}.rung-status.filled{color:var(--green)}.rung-status.waiting_for_price{color:var(--blue)}.rung-status.missed,.rung-status.not_triggered{color:#748299}
+    .sides{display:grid;grid-template-columns:1fr 1fr;gap:9px}.side-card{padding:12px;background:#111b2b;border:1px solid var(--line);border-radius:13px;min-width:0}.side-head{align-items:center}.side-name{font-weight:950;letter-spacing:.06em;font-size:12px}.side-name.up{color:var(--green)}.side-name.down{color:#b8a6ff}.quote{display:flex;justify-content:space-between;gap:6px;margin:9px 0 10px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}.quote strong{color:var(--ink);font-size:14px}.rungs{display:grid;gap:6px}.rung{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:7px 8px;border-radius:9px;background:#1b2940;font-size:11px}.rung b{font-variant-numeric:tabular-nums}.rung-status{font-size:9px;font-weight:900;color:var(--muted);text-align:right}.rung-status.filled{color:var(--green)}.rung-status.waiting_for_price{color:var(--blue)}.rung-status.frozen{color:var(--amber)}.rung-status.missed,.rung-status.not_triggered{color:#748299}
     .chart-wrap{height:145px;margin-top:4px}.chart-wrap svg{width:100%;height:100%;display:block}.chart-caption{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:10px}.positions{display:grid;gap:6px;margin-top:9px}.position{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;padding:9px;border-radius:10px;background:#111b2b}.side-dot{width:8px;height:8px;border-radius:50%;background:var(--green)}.side-dot.down{background:#b8a6ff}.position-main{min-width:0}.position-main b{display:block;font-size:11px}.position-main small{display:block;color:var(--muted);font-size:10px;overflow-wrap:anywhere}.position-value{text-align:right;font-size:11px;font-weight:850;font-variant-numeric:tabular-nums}.empty{padding:13px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:10px;font-size:11px}
     details.card{padding:0}details.card summary{cursor:pointer;list-style:none;padding:13px 14px;font-weight:850}details.card summary::-webkit-details-marker{display:none}details.card summary:after{content:"+";float:right;color:var(--accent);font-size:18px;line-height:1}details.card[open] summary:after{content:"−"}details .inside{padding:0 14px 14px}.rule{padding:8px 0;border-top:1px solid #ffffff12;font-size:11px}.history-row{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid #ffffff12;font-size:11px}.foot{text-align:center;color:var(--muted);font-size:10px;padding:8px 4px}.status-line{margin-top:10px;font-size:10px;color:var(--muted);overflow-wrap:anywhere}
     @media(min-width:700px){main{padding:22px 18px 40px}.hero-card{padding:19px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.sides{gap:12px}.side-card{padding:15px}.rung{padding:9px 10px}.chart-wrap{height:185px}.below{display:grid;grid-template-columns:1.1fr .9fr;gap:11px;align-items:start}.below .card{height:100%}}
@@ -24,7 +24,7 @@
 <body>
 <main>
   <header class="top">
-    <div><div class="brand">ANYCLAW <span>· BTC</span></div><div class="sub">Independent UP/DOWN paper strategy</div></div>
+    <div><div class="brand">ANYCLAW <span>· BTC</span></div><div class="sub">First-trigger side-lock paper strategy</div></div>
     <span id="mode" class="tag">PAPER ONLY</span>
   </header>
 
@@ -50,6 +50,7 @@
     </div>
     <div class="window-meta">
       <span>Entry time left <b id="entryTime">—</b></span>
+      <span>Side lock <b id="sideLock">None</b></span>
       <span>Filled <b id="filledCount">0 / 6</b></span>
       <span>Shares <b id="sharesEntered">0 / 600</b></span>
     </div>
@@ -87,10 +88,11 @@
     <details class="card">
       <summary>Strategy and system</summary>
       <div class="inside">
-        <div class="rule">During the first 3 minutes, UP and DOWN are checked independently.</div>
-        <div class="rule">Each side can buy 100 shares at $0.40, $0.30, and $0.20 or lower; each rung fires once.</div>
-        <div class="rule">Paper taker fills use visible asks, available depth, shared $5,000 starting cash, and market fees.</div>
-        <div class="rule">No cancellation between sides, TP, SL, flip, or recovery. Positions hold to official resolution.</div>
+        <div class="rule">During the first 3 minutes, the first side with a best ask at or below $0.40 locks the window.</div>
+        <div class="rule">The locked side can buy 100 shares at each qualifying $0.40, $0.30, and $0.20 rung, once each. The opposite side is frozen for new buys.</div>
+        <div class="rule">At the 3-minute cutoff, remaining rungs on the locked side become taker buys at then-current asks. If neither side triggered, both sides time out into taker buys.</div>
+        <div class="rule">Paper taker fills use visible asks, available depth, shared $5,000 starting cash, and market fees. A timed-out buy retries if book depth or cash is insufficient.</div>
+        <div class="rule">Already-filled positions remain open. No TP, SL, flip, or recovery. Positions hold to official resolution.</div>
         <div class="rule">This is a paper-only experiment. No real Polymarket orders are sent.</div>
         <div id="systemStatus" class="status-line"></div>
       </div>
@@ -158,6 +160,7 @@
     $('countdown').textContent=w.secondsRemaining==null?'—':`${w.secondsRemaining}s left`;
     $('countdown').className=`badge ${Number(w.secondsRemaining)<30?'warn':'live'}`;
     $('entryTime').textContent=w.entrySecondsRemaining==null?'—':`${w.entrySecondsRemaining}s`;
+    $('sideLock').textContent=w.lockedSide||'None';
     $('filledCount').textContent=`${Number(w.entryCount||0)} / 6`;$('sharesEntered').textContent=`${Number(w.sharesEntered||0)} / 600`;
     for(const side of ['UP','DOWN']){
       const q=w.quotes?.[side]||{},fresh=Boolean(q.tokenId&&q.updatedAt&&Date.now()-Number(q.updatedAt)<=4000);

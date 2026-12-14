@@ -81,7 +81,7 @@ test('archives a known strategy ledger at the active path before resetting it', 
   const ledgerPath = path.join(dataDir, 'btc-one-minute-pattern-ledger-v1.json');
   const archiveDirectory = path.join(dataDir, 'archive');
   const prior = {
-    strategyId: 'anyclaw-btc5m-previous-candle-1m-pattern-paper-v1',
+    strategyId: 'anyclaw-btc5m-independent-up-down-rungs-paper-v2',
     historyResetRequestId: 'previous-reset',
     accounts: {
       '5m': {

@@ -49,9 +49,10 @@ function makeBot({ askUp = 0.45, askDown = 0.45 } = {}) {
   };
 }
 
-test('UP and DOWN rungs trigger independently as asks reach their thresholds', () => {
+test('the first side to qualify locks the window and freezes new opposite-side buys', () => {
   const f = makeBot({ askUp: 0.39, askDown: 0.45 });
   f.bot.consider('5m', start + 30_000);
+  assert.equal(f.bot.windowSchedules[String(start)].lockedSide, 'UP');
   assert.deepEqual(
     f.bot.accounts['5m'].positions.map(position => [position.side, position.rungId, position.initialShares]),
     [['UP', '40c', 100]],
@@ -63,20 +64,24 @@ test('UP and DOWN rungs trigger independently as asks reach their thresholds', (
   f.bot.consider('5m', start + 60_000);
   assert.deepEqual(
     f.bot.accounts['5m'].positions.map(position => [position.side, position.rungId]),
-    [['UP', '30c'], ['DOWN', '40c'], ['UP', '40c']],
+    [['UP', '30c'], ['UP', '40c']],
   );
+  assert.equal(f.bot.windowSchedules[String(start)].rungAttempts.DOWN['40c'].status, 'FROZEN');
 });
 
-test('all unfilled eligible rungs can fire at the observed ask and each side caps at 300 shares', () => {
+test('all qualifying rungs on the locked side can fire without buying the opposite side', () => {
   const f = makeBot({ askUp: 0.19, askDown: 0.19 });
   f.setNow(start + 40_000);
   f.bot.consider('5m', start + 40_000);
   const positions = f.bot.accounts['5m'].positions;
-  assert.equal(positions.length, 6);
-  assert.equal(positions.filter(position => position.side === 'UP')
-    .reduce((sum, position) => sum + position.initialShares, 0), 300);
-  assert.equal(positions.filter(position => position.side === 'DOWN')
-    .reduce((sum, position) => sum + position.initialShares, 0), 300);
+  const lockedSide = f.bot.windowSchedules[String(start)].lockedSide;
+  const frozenSide = lockedSide === 'UP' ? 'DOWN' : 'UP';
+  assert.equal(positions.length, 3);
+  assert.ok(positions.every(position => position.side === lockedSide));
+  assert.equal(positions.reduce((sum, position) => sum + position.initialShares, 0), 300);
+  assert.ok(f.bot.windowSchedules[String(start)].rungAttempts[frozenSide]
+    && Object.values(f.bot.windowSchedules[String(start)].rungAttempts[frozenSide])
+      .every(attempt => attempt.status === 'FROZEN'));
   assert.ok(positions.every(position => position.entryPrice <= position.rungThreshold));
   assert.equal(f.bot.snapshot().strategy.maxSharesPerWindow, 600);
 });
@@ -90,12 +95,59 @@ test('rung fires only once per side even if its price remains below the trigger'
     && position.rungId === '40c').length, 1);
 });
 
-test('no entries are placed after the first three minutes of the window', () => {
-  const f = makeBot({ askUp: 0.19, askDown: 0.19 });
+test('timeout buys every remaining rung as a taker at then-visible asks', () => {
+  const f = makeBot({ askUp: 0.45, askDown: 0.55 });
   f.setNow(start + 180_000);
   f.bot.consider('5m', start + 180_000);
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  const positions = f.bot.accounts['5m'].positions;
+  assert.equal(positions.length, 6);
+  assert.ok(positions.every(position => position.openedAt === start + 180_000));
+  assert.equal(positions.filter(position => position.side === 'UP').length, 3);
+  assert.equal(positions.filter(position => position.side === 'DOWN').length, 3);
+  assert.ok(positions.filter(position => position.side === 'UP').every(position => position.entryPrice === 0.45));
+  assert.ok(positions.filter(position => position.side === 'DOWN').every(position => position.entryPrice === 0.55));
+  assert.ok(Object.values(f.bot.windowSchedules[String(start)].rungAttempts)
+    .flatMap(Object.values).every(attempt => attempt.status === 'FILLED'
+      && attempt.executionType === 'TIMEOUT_TAKER'));
   assert.equal(f.bot.snapshot().currentWindow.entryWindowOpen, false);
+});
+
+test('a price-triggered side alone receives timeout buys for its remaining rungs', () => {
+  const f = makeBot({ askUp: 0.39, askDown: 0.45 });
+  f.bot.consider('5m', start + 30_000);
+  assert.equal(f.bot.windowSchedules[String(start)].lockedSide, 'UP');
+
+  f.setNow(start + 180_000);
+  f.setAsk('UP', 0.45);
+  f.setAsk('DOWN', 0.19);
+  f.bot.consider('5m', start + 180_000);
+
+  const positions = f.bot.accounts['5m'].positions;
+  assert.equal(positions.length, 3);
+  assert.ok(positions.every(position => position.side === 'UP'));
+  assert.equal(positions.filter(position => position.entryReason.includes('3-minute cutoff')).length, 2);
+  assert.ok(Object.values(f.bot.windowSchedules[String(start)].rungAttempts.DOWN)
+    .every(attempt => attempt.status === 'FROZEN'));
+});
+
+test('timeout taker buys retry when the cutoff book is stale, then stop when the market closes', () => {
+  const f = makeBot({ askUp: 0.45, askDown: 0.55 });
+  f.setNow(start + 180_000);
+  for (const quote of Object.values(f.bot.records['5m'].quotes)) {
+    quote.updatedAt = start + 176_000;
+    quote.exchangeAt = start + 176_000;
+  }
+  f.bot.consider('5m', start + 180_000);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.windowSchedules[String(start)].rungAttempts.UP['40c'].status, 'WAITING_FOR_TIMEOUT_BOOK');
+
+  f.setNow(start + 180_500);
+  f.bot.consider('5m', start + 180_500);
+  assert.equal(f.bot.accounts['5m'].positions.length, 6);
+
+  f.setNow(start + 300_000);
+  f.bot.consider('5m', start + 300_000);
+  assert.equal(f.bot.accounts['5m'].positions.length, 6);
 });
 
 test('an insufficient all-or-none rung can fill later while price still qualifies', () => {

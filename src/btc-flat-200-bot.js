@@ -40,6 +40,7 @@ function shareRound(value) {
 class BtcFlat200Bot extends CalibratedBot {
   constructor(options = {}) {
     super(options);
+    this.marketDiscoveryRetryMs = 2000;
     this.accounts = { '5m': emptyAccount() };
     this.windowOrders = {};
     this.depthStates = {};

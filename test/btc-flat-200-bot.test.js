@@ -104,6 +104,33 @@ test('both qualifying sides skip the window rather than opening two positions', 
   assert.equal(bot.windowOrders[String(START)].status, 'SKIPPED_AMBIGUOUS');
 });
 
+test('retries market discovery after two seconds like the source bot', async () => {
+  let now = START + 1000;
+  let attempts = 0;
+  const marketData = {
+    getBtcMarket: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('gamma-api.polymarket.com HTTP 429');
+      return market;
+    },
+    getBook: async tokenId => ({
+      asset_id: tokenId,
+      timestamp: now,
+      bids: [],
+      asks: [],
+    }),
+  };
+  const bot = new BtcFlat200Bot({ now: () => now, marketData });
+  await assert.rejects(bot.refresh('5m', now), /HTTP 429/);
+  assert.equal(bot.records['5m'].nextLookup, now + 2000);
+  await bot.refresh('5m', now + 1999);
+  assert.equal(attempts, 1);
+  now += 2000;
+  await bot.refresh('5m', now);
+  assert.equal(attempts, 2);
+  assert.equal(bot.records['5m'].market.id, market.id);
+});
+
 test('remaining shares settle at official resolution without modeled fees', async () => {
   const { bot, setNow, setQuote } = createBot({ askUp: 0.72, askDown: 0.48 });
   bot.consider('5m', START + 60_000);

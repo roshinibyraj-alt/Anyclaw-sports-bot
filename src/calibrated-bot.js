@@ -54,6 +54,7 @@ class CalibratedBot {
     this.data = marketData; this.worker = worker; this.ledgerStore = ledgerStore; this.now = now;
     this.status = 'STARTING'; this.running = false; this.busy = false; this.saveChain = Promise.resolve();
     this.events = []; this.lastError = null; this.lastSavedAt = null; this.persistenceError = null; this.dirty = false;
+    this.marketDiscoveryRetryMs = 15000;
     this.accounts = Object.fromEntries(STRATEGY.timeframes.map(tf => [tf, {
       initialCapital: 1500, cash: 1500, positions: [], history: [], equityCurve: [],
     }]));
@@ -101,7 +102,7 @@ class CalibratedBot {
       record.pending = null; record.nextLookup = 0; record.status = 'Discovering current market';
     }
     if (!record.market && now >= record.nextLookup) {
-      record.nextLookup = now + 15000;
+      record.nextLookup = now + this.marketDiscoveryRetryMs;
       record.market = await this.data.getBtcMarket(start, duration);
       if (record.market && (record.market.start !== start || record.market.end !== start+duration)) {
         record.market = null; throw new Error('Market discovery returned wrong window');

@@ -1,21 +1,20 @@
-# Anyclaw BTC 5m Side-Lock Paper Bot
+# Anyclaw BTC 5m Flat-200 Paper Bot
 
-This paper-only bot watches the UP and DOWN tokens in the active BTC 5-minute Polymarket market and locks new entries to the first side that reaches a price rung.
+This paper-only bot trades the UP and DOWN tokens in active BTC 5-minute Polymarket markets. It uses fixed 200-share entries and does not submit live orders.
 
 ## Strategy
 
-- During the first 180 seconds of each 5-minute window, monitor both outcome books.
-- The first side whose fresh best ask reaches $0.40 or lower locks the window; the opposite side is frozen for new buys.
-- The locked side can buy 100 shares at each rung when its fresh best ask is at or below $0.40, $0.30, or $0.20.
-- A qualifying rung simulates an immediate taker buy using only visible asks no higher than that rung, the current market fee schedule, and available paper cash.
-- At the three-minute cutoff, any remaining rungs on the locked side become taker buys at then-visible asks. If neither side triggered a rung, timeout buys apply to both sides.
-- Rungs are all-or-none; no fills are assumed from price alone. A side can reach 300 shares; when neither side triggered by timeout, both sides can reach 300 shares each.
-- Any opposite-side positions already filled remain open. The positions share one $5,000 paper balance.
-- If the bot starts or restarts after a window has already opened, it skips that partial window and begins with the next full window.
-- Hold every filled position until official market resolution. There is no take-profit, stop-loss, flip, or recovery buy.
+- Wait until 60 seconds after a market window opens.
+- If exactly one side's fresh best ask is at least $0.70, place a simulated resting buy limit at $0.70 for 200 shares.
+- Confirm fills only when the visible best ask reaches $0.69 or lower. Fills use available displayed asks and may be partial; accounting records the limit price of $0.70.
+- Rest a take-profit sell at $0.99. When visible best bids reach $0.99 or higher, simulate fills for a $1.00-per-share payout.
+- Model no fees for either resting entry or take-profit sale.
+- Cancel unfilled entry shares at window close. Hold any remaining position until official market resolution.
+- If both sides qualify simultaneously, skip that window. Do not open a second position in the same window.
+- Use a fixed $1,000 starting paper balance. Do not compound or change the 200-share size.
 - No live order submission or wallet signing exists in this app.
 
-The active ledger is reset to $5,000 for this strategy. The prior paper ledger is archived on the mounted Railway volume before the new ledger is written.
+The old paper ledger is archived on the mounted Railway volume before a clean $1,000 ledger starts. The dashboard shows the current order, open positions, account summary, recent trades, and equity history.
 
 ## Run and test
 

@@ -10,6 +10,7 @@ const LEGACY_STRATEGY_IDS = new Set([
   'anyclaw-btc5m-previous-candle-1m-pattern-paper-v1',
   'anyclaw-btc5m-independent-up-down-rungs-paper-v2',
   'anyclaw-btc5m-independent-up-down-rungs-paper-v3',
+  'anyclaw-btc5m-independent-up-down-rungs-paper-v4',
 ]);
 
 function strategyIdOf(ledger) {

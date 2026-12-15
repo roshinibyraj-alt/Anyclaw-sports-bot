@@ -3,18 +3,18 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
-const BtcIndependentRungBot = require('./src/btc-independent-rung-bot');
+const BtcFlat200Bot = require('./src/btc-flat-200-bot');
 const PaperLedgerStore = require('./src/paper-ledger-store');
 const { preparePaperLedger } = require('./src/ledger-migration');
 
 const PORT = Number(process.env.PORT || 8080);
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 const LEDGER_PATH = path.resolve(process.env.PAPER_LEDGER_PATH
-  || path.join(DATA_DIR, 'btc-one-minute-pattern-ledger-v1.json'));
+  || path.join(DATA_DIR, 'btc-flat-200-ledger-v1.json'));
 const LEGACY_LEDGER_PATH = path.resolve(process.env.PAPER_LEGACY_LEDGER_PATH
-  || path.join(DATA_DIR, 'perps-trend-cross-hedge-v1.json'));
+  || path.join(DATA_DIR, 'btc-one-minute-pattern-ledger-v1.json'));
 const ARCHIVE_DIR = path.join(DATA_DIR, 'archive');
-const DASHBOARD_PATH = path.join(__dirname, 'public', 'btc-independent-rung-dashboard.html');
+const DASHBOARD_PATH = path.join(__dirname, 'public', 'btc-flat-200-dashboard.html');
 
 function sendJson(res, status, body) {
   res.writeHead(status, {
@@ -67,12 +67,12 @@ async function main() {
   if (!fs.existsSync(DASHBOARD_PATH)) throw new Error('The paper dashboard file is missing.');
 
   const store = new PaperLedgerStore(LEDGER_PATH);
-  const bot = new BtcIndependentRungBot({ ledgerStore: store });
+  const bot = new BtcFlat200Bot({ ledgerStore: store });
   const migration = await preparePaperLedger({
     bot,
     store,
-    strategyId: BtcIndependentRungBot.STRATEGY.id,
-    requestId: BtcIndependentRungBot.RESET_REQUEST_ID,
+    strategyId: BtcFlat200Bot.STRATEGY.id,
+    requestId: BtcFlat200Bot.RESET_REQUEST_ID,
     legacyLedgerPath: LEGACY_LEDGER_PATH,
     archiveDirectory: ARCHIVE_DIR,
   });
@@ -85,8 +85,8 @@ async function main() {
     server.listen(PORT, '0.0.0.0', resolve);
   });
 
-  console.log(`Anyclaw BTC 5-minute independent-rung paper bot listening on port ${PORT}.`);
-  console.log(`Strategy ${BtcIndependentRungBot.STRATEGY.id}; ledger ${migration.status}; live orders disabled.`);
+  console.log(`Anyclaw BTC 5-minute flat-200 paper bot listening on port ${PORT}.`);
+  console.log(`Strategy ${BtcFlat200Bot.STRATEGY.id}; ledger ${migration.status}; live orders disabled.`);
   if (migration.archivePath) console.log(`Previous ledger archived at ${migration.archivePath}.`);
 
   let stopping = false;

@@ -36,8 +36,18 @@ async function getAssetMarket(asset,windowStart,windowMs){
   const normalized=String(asset).toLowerCase();
   if(!['btc','eth','sol','doge'].includes(normalized))throw new Error(`Unsupported asset: ${asset}`);
   const slug=`${normalized}-updown-${minutes}m-${Math.floor(windowStart/1000)}`;
-  const data=await getJson(`${GAMMA}/markets?slug=${encodeURIComponent(slug)}`);
-  const market=(Array.isArray(data)?data:data.markets||[])[0];
+  let data;
+  let market;
+  try{
+    data=await getJson(`${GAMMA}/markets?slug=${encodeURIComponent(slug)}`);
+    market=(Array.isArray(data)?data:data.markets||[])[0];
+  }catch(error){
+    if(Number(error?.status)!==429)throw error;
+    const events=await getJson(`${GAMMA}/events?slug=${encodeURIComponent(slug)}`);
+    const event=(Array.isArray(events)?events:events.events||[])[0];
+    const markets=Array.isArray(event?.markets)?event.markets:[];
+    market=markets.find(item=>item?.slug===slug)||markets[0]||null;
+  }
   if(!market)return null;
   const outcomes=parseArray(market.outcomes), ids=parseArray(market.clobTokenIds||market.outcomeTokenIds);
   const tokens={};

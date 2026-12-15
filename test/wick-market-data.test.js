@@ -61,3 +61,45 @@ test('Gamma market loader supports all four requested assets and maps UP/DOWN to
     global.fetch = originalFetch;
   }
 });
+
+test('Gamma market loader falls back to the official event endpoint after a markets 429', async () => {
+  const start = 1_800_000_000_000;
+  const slug = `btc-updown-5m-${Math.floor(start / 1000)}`;
+  const originalFetch = global.fetch;
+  const requestedUrls = [];
+  global.fetch = async url => {
+    const parsed = new URL(url);
+    requestedUrls.push(parsed);
+    if (parsed.pathname === '/markets') {
+      return {
+        ok: false,
+        status: 429,
+        headers: { get: () => '3' },
+      };
+    }
+    return {
+      ok: true,
+      json: async () => [{
+        slug,
+        markets: [{
+          id: 'event-market',
+          slug,
+          question: 'Bitcoin Up or Down',
+          outcomes: '["Up","Down"]',
+          clobTokenIds: '["event-up","event-down"]',
+        }],
+      }],
+    };
+  };
+  try {
+    const market = await marketData.getBtcMarket(start, 300_000);
+    assert.equal(requestedUrls.length, 2);
+    assert.equal(requestedUrls[0].pathname, '/markets');
+    assert.equal(requestedUrls[1].pathname, '/events');
+    assert.equal(requestedUrls[1].searchParams.get('slug'), slug);
+    assert.equal(market.id, 'event-market');
+    assert.deepEqual(market.tokens, { UP: 'event-up', DOWN: 'event-down' });
+  } finally {
+    global.fetch = originalFetch;
+  }
+});

@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#081126">
+<title>BTC $250 Strategy · Paper Perps</title>
+<style>
+:root{color-scheme:dark;--bg:#081126;--panel:#111c37;--panel2:#182747;--line:#2c416b;--text:#f7fbff;--muted:#b2c4e7;--green:#41e6a4;--red:#ff6d91;--amber:#ffd166;--blue:#55d9ff;--purple:#b7a2ff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(900px 500px at 90% -10%,#21396a 0%,transparent 65%),var(--bg);color:var(--text);font:700 15px/1.45 Inter,system-ui,-apple-system,Segoe UI,sans-serif;padding:max(12px,env(safe-area-inset-top)) 12px max(24px,env(safe-area-inset-bottom))}
+main{max-width:1060px;margin:0 auto}header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 2px 15px;border-bottom:2px solid var(--line)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,6vw,36px);font-weight:950;letter-spacing:-.9px}.sub{font-size:13px;font-weight:800;color:var(--muted);margin-top:5px}
+.badge{display:inline-flex;align-items:center;gap:8px;border:2px solid #1b9f76;background:#10392e;color:var(--green);font:950 11px var(--mono);letter-spacing:.04em;padding:8px 10px;border-radius:999px;white-space:nowrap}.dot{width:8px;height:8px;background:currentColor;border-radius:50%}.badge.wait{color:var(--amber);border-color:#a27b22;background:#382b0e}.badge.bad{color:var(--red);border-color:#a33a5a;background:#3a1427}
+.status{margin-top:12px;padding:13px 14px;background:linear-gradient(110deg,#152849,#162238);border:2px solid var(--line);border-radius:14px;color:var(--text);font-size:13px;font-weight:850}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}.card{min-width:0;background:linear-gradient(155deg,#172746,#101a31);border:1px solid var(--line);border-radius:16px;padding:13px;box-shadow:0 8px 24px #02081755}.grid .card:first-child{border-top:4px solid var(--blue)}.grid .card:nth-child(2){border-top:4px solid var(--purple)}.grid .card:nth-child(3){border-top:4px solid var(--green)}.grid .card:nth-child(4){border-top:4px solid var(--amber)}.grid .card:nth-child(5){border-top:4px solid #ff8f70}
+.label{color:var(--muted);font:950 10px var(--mono);letter-spacing:.04em;text-transform:uppercase}.metric{font:950 clamp(19px,6vw,30px)/1.1 var(--mono);margin-top:8px;letter-spacing:-1px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.meta{color:var(--muted);font-size:11px;font-weight:750;margin-top:6px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
+.section{margin-top:15px}.section-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0 1px 9px}.section-head h2{font-size:18px;font-weight:950;letter-spacing:-.3px}.small{font-size:11px;font-weight:750;color:var(--muted)}
+.frame{background:linear-gradient(145deg,#162745,#111c35);border:2px solid var(--line);border-radius:16px;padding:14px}.frame-top{display:flex;justify-content:space-between;align-items:center;gap:8px}.frame h3{font-size:16px;font-weight:950}.chip{font:950 10px var(--mono);padding:6px 9px;border-radius:999px;background:#283a5b;color:var(--text);white-space:nowrap}.chip.LONG{background:#104d38;color:var(--green)}.chip.SHORT{background:#59203b;color:var(--red)}.chip.WAIT{background:#55400f;color:var(--amber)}
+.reason{color:var(--muted);font-size:12px;font-weight:750;margin-top:7px}.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.stat{background:#0c1730;border:1px solid #2a3d63;border-radius:11px;padding:10px;min-width:0}.stat span{display:block;color:var(--muted);font:900 9px var(--mono);letter-spacing:.02em;text-transform:uppercase}.stat b{display:block;font:950 13px var(--mono);margin-top:5px;overflow-wrap:anywhere}.stat .small{display:block;margin-top:5px;line-height:1.35;overflow-wrap:anywhere}
+.positions{display:grid;grid-template-columns:1fr;gap:9px}.position{background:linear-gradient(140deg,#132540,#101a30);border:1px solid var(--line);border-radius:14px;padding:13px;min-width:0;border-left:5px solid var(--blue)}.position.LONG{border-left-color:var(--green)}.position.SHORT{border-left-color:var(--red)}.pos-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.symbol{font:950 15px var(--mono)}.detail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}.detail div{background:#0b1730;padding:9px;border-radius:9px;min-width:0}.detail span{display:block;color:var(--muted);font:900 9px var(--mono);text-transform:uppercase;letter-spacing:.02em}.detail b{display:block;font:900 12px var(--mono);margin-top:4px;overflow-wrap:anywhere}
+.chart-wrap{height:230px;position:relative;margin-top:8px}.chart-wrap svg{width:100%;height:100%;overflow:visible}.chart-grid{stroke:#2b3e62;stroke-width:1}.chart-line{fill:none;stroke:var(--blue);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.chart-start{stroke:#869ac1;stroke-width:1;stroke-dasharray:5 5}.chart-axis{fill:var(--muted);font:10px var(--mono)}.chart-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:12px;text-align:center;padding:18px}
+.table-wrap{overflow-x:auto}.table{width:100%;border-collapse:collapse;font-size:11px;min-width:680px}.table th,.table td{text-align:left;padding:9px 7px;border-bottom:1px solid var(--line);white-space:nowrap}.table th{font:950 9px var(--mono);color:var(--blue);text-transform:uppercase;letter-spacing:.04em}.table td.num{text-align:right;font-family:var(--mono);font-weight:900;font-variant-numeric:tabular-nums}
+.rules{display:grid;grid-template-columns:1fr;gap:8px;margin-top:10px}.rule{background:#0c1730;border:1px solid #2a3d63;padding:11px;border-radius:11px;font-size:12px;font-weight:750;color:var(--muted)}.rule b{display:block;color:var(--text);font:950 11px var(--mono);margin-bottom:5px}
+details{margin-top:11px}summary{cursor:pointer;color:var(--blue);font:950 11px var(--mono);text-transform:uppercase;letter-spacing:.04em;padding:7px 0}.event{background:#0c1730;border:1px solid #2a3d63;padding:9px;border-radius:9px;margin-top:7px}.event b{font:950 10px var(--mono);color:var(--blue)}.event span{display:block;font-size:11px;font-weight:700;color:var(--muted);margin-top:4px}.empty{padding:18px;text-align:center;border:2px dashed var(--line);border-radius:12px;color:var(--muted);font-size:12px;font-weight:800}
+footer{color:var(--muted);font:800 10px var(--mono);text-align:center;padding:18px 0 4px}
+@media(min-width:700px){body{padding-left:22px;padding-right:22px}.grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:11px}.positions{grid-template-columns:repeat(2,minmax(0,1fr))}.rules{grid-template-columns:repeat(2,minmax(0,1fr))}.detail{grid-template-columns:repeat(3,minmax(0,1fr))}.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:560px){.table{min-width:0}.table thead{display:none}.table tbody{display:grid;gap:9px}.table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));background:#0c1730;border:1px solid var(--line);border-radius:12px;padding:8px}.table td{white-space:normal;border:0;padding:6px;overflow-wrap:anywhere}.table td:before{content:attr(data-label);display:block;color:var(--muted);font:900 9px var(--mono);text-transform:uppercase;margin-bottom:3px}.table td:first-child{grid-column:1/-1;border-bottom:1px solid var(--line)}}
+@media(max-width:360px){body{padding-left:8px;padding-right:8px}.grid{gap:7px}.card{padding:10px}.metric{font-size:18px}.stats{gap:6px}.stat{padding:8px}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>BTC $250 Strategy</h1><p class="sub">One active side · fixed $250 BTC moves · paper only</p></div>
+    <span id="badge" class="badge wait"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
+  </header>
+  <div id="status" class="status">Loading paper account…</div>
+
+  <section class="grid" aria-label="Paper account">
+    <article class="card"><div class="label">Estimated net equity</div><div id="equity" class="metric">—</div><div id="equityMeta" class="meta">Starting at $5,000</div></article>
+    <article class="card"><div class="label">Closed net equity</div><div id="closedEquity" class="metric">—</div><div id="sizingMeta" class="meta">Compounding updates only after a completed round</div></article>
+    <article class="card"><div class="label">Free cross margin</div><div id="free" class="metric">—</div><div id="marginMeta" class="meta">Used —</div></article>
+    <article class="card"><div class="label">Realized gross P&amp;L</div><div id="realized" class="metric">—</div><div id="feesMeta" class="meta">Fees — · funding —</div></article>
+    <article class="card"><div class="label">BTC mark</div><div id="mark" class="metric">—</div><div id="markMeta" class="meta">Waiting for a fresh Polymarket mark</div></article>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Current round</h2><span id="roundMeta" class="small">No round yet</span></div>
+    <article class="frame">
+      <div class="frame-top"><h3 id="roundTitle">Waiting for a $250 BTC move</h3><span id="phase" class="chip WAIT">WAITING</span></div>
+      <div id="roundReason" class="reason">The first $250 move chooses LONG or SHORT. No 15-minute volatility calculation is used.</div>
+      <div class="stats">
+        <div class="stat"><span>Round anchor</span><b id="anchorGap">—</b></div>
+        <div class="stat"><span>First LONG / SHORT trigger</span><b id="initialTriggers">—</b></div>
+        <div class="stat"><span>Active side / units</span><b id="activeSide">—</b></div>
+        <div class="stat"><span>Fixed gap</span><b id="activeGap">—</b><small id="activeGapMeta" class="small">Fixed $250 · no volatility feed</small></div>
+        <div class="stat"><span>Target / next double</span><b id="targetReverse">—</b></div>
+        <div class="stat"><span>Round net / required target</span><b id="roundPnl">—</b></div>
+        <div class="stat"><span>Max-size recovery timer</span><b id="stuckStatus">—</b><small id="stuckMeta" class="small">—</small></div>
+        <div class="stat"><span>Profit already harvested</span><b id="stuckNet">—</b></div>
+      </div>
+      <div id="roundDecision" class="reason"></div>
+    </article>
+  </section>
+
+  <section class="section card" aria-label="Equity curve and risk statistics">
+    <div class="section-head"><h2>Equity curve</h2><span id="curveMeta" class="small">30-second snapshots</span></div>
+    <div id="riskPeriod" class="reason">Fixed-$250 strategy period since the current ledger reset; older strategy history excluded.</div>
+    <div class="stats risk-stats" aria-label="Drawdown and reversal size">
+      <div class="stat"><span>Maximum drawdown</span><b id="maxDrawdown">—</b><small id="maxDrawdownMeta" class="small">High-water decline from saved account marks</small><small id="maxDrawdownTiming" class="small">Peak/trough timestamps from 30-second samples</small></div>
+      <div class="stat"><span>Current drawdown</span><b id="currentDrawdown">—</b><small id="currentDrawdownMeta" class="small">Distance below the current equity peak</small></div>
+      <div class="stat"><span>Largest reversal leg</span><b id="maxReversalNotional">—</b><small id="maxReversalMeta" class="small">Largest recorded doubled entry</small></div>
+      <div class="stat"><span>Deepest reversal chain</span><b id="maxReversalDepth">—</b><small id="maxReversalDepthMeta" class="small">Most reversal steps in a saved round</small></div>
+    </div>
+    <div class="reason">Risk cards and curve use only the fixed-$250 ledger period. The engine maximum uses account high-water marks; peak/trough times and the chart marker are sampled every 30 seconds. Reversal statistics exclude earlier strategy history.</div>
+    <div id="curveWrap" class="chart-wrap" role="img" aria-label="Estimated net account equity with largest sampled pullback marked"><div class="chart-empty">Collecting equity snapshots</div></div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Open BTC positions</h2><span id="positionMeta" class="small">One active side · shared 50× cross margin</span></div>
+    <div id="positions" class="positions"><div class="empty">No open positions; waiting for the first $250 move.</div></div>
+  </section>
+
+
+
+  <section class="section card">
+    <div class="section-head"><h2>Recent trades</h2><span id="tradeMeta" class="small"></span></div>
+    <div id="trades" class="table-wrap"><div class="empty">No fills recorded</div></div>
+  </section>
+
+  <section class="section card">
+    <h2 style="font-size:14px">Strategy rules</h2>
+    <div id="rules" class="rules"></div>
+    <details><summary>Reset archive and event log</summary><div id="resetInfo" class="rule"></div><div id="events"></div></details>
+  </section>
+  <footer id="updated">Waiting for server</footer>
+</main>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var esc=function(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
+  var num=function(v){return v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))};
+  var money=function(v){return num(v)?'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—'};
+  var signed=function(v){if(!num(v))return'—';var n=Number(v);return(n>0?'+':'')+money(n)};
+  var price=function(v){if(!num(v))return'—';return'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:3})};
+  var qty=function(v){return num(v)?Number(v).toLocaleString('en-US',{maximumFractionDigits:6}):'—'};
+  var cls=function(v){return!num(v)?'neutral':Number(v)>0?'positive':Number(v)<0?'negative':''};
+  var time=function(v){if(!num(v))return'—';try{return new Date(Number(v)).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch(e){return'—'}};
+  var set=function(id,html){if($(id))$(id).innerHTML=html};
+
+  function strategyPeriodStart(s){
+    var marker=s.historyReset||{};
+    return num(marker.at)?Number(marker.at):0;
+  }
+
+  function equityPointsForPeriod(rows,periodStart){
+    return(Array.isArray(rows)?rows:[]).filter(function(p){return p&&Number.isFinite(Number(p.at))&&Number.isFinite(Number(p.equity))&&(!periodStart||Number(p.at)>=periodStart)});
+  }
+
+  function sampledDrawdown(points){
+    var high=-Infinity,highPoint=null,max=0,bestPeak=null,bestTrough=null;
+    (Array.isArray(points)?points:[]).forEach(function(p){var value=Number(p.equity);if(value>high){high=value;highPoint=p}var drop=high-value;if(drop>max){max=drop;bestPeak=highPoint;bestTrough=p}});
+    return{amount:max,peakAt:bestPeak?Number(bestPeak.at):null,troughAt:bestTrough?Number(bestTrough.at):null,peakEquity:bestPeak?Number(bestPeak.equity):null,troughEquity:bestTrough?Number(bestTrough.equity):null};
+  }
+
+  function renderRiskStats(s,periodStart){
+    var a=s.account||{},start=Number(a.startingCapital)||0;
+    var points=equityPointsForPeriod(s.equityCurve,periodStart),sampled=sampledDrawdown(points);
+    var startLabel=periodStart?time(periodStart):(points.length?time(points[0].at):'available history');
+    $('riskPeriod').textContent='Fixed $250 strategy period · since '+startLabel+' · earlier strategy history excluded';
+    var maxDd=num(a.maxDrawdown)?Math.max(0,Number(a.maxDrawdown)):sampled.amount;
+    var peak=num(a.peakEquity)?Number(a.peakEquity):null,equity=num(a.equity)?Number(a.equity):null;
+    var currentDd=peak!==null&&equity!==null?Math.max(0,peak-equity):null;
+    var currentPct=currentDd!==null&&peak>0?currentDd/peak*100:null;
+    $('maxDrawdown').textContent=num(maxDd)?money(maxDd):'—';
+    $('maxDrawdown').className='metric '+(Number(maxDd)>0?'negative':'positive');
+    $('maxDrawdownMeta').textContent=start>0?((Number(maxDd)/start*100).toFixed(1)+'% of '+money(start)+' starting capital'):'High-water decline since fixed-$250 period start';
+    $('maxDrawdownTiming').textContent=sampled.amount>0&&sampled.peakAt!==null&&sampled.troughAt!==null?'30s sampled drop '+money(sampled.amount)+' · peak '+time(sampled.peakAt)+' → trough '+time(sampled.troughAt):'Waiting for a post-reset peak-to-trough move';
+    $('currentDrawdown').textContent=currentDd===null?'—':money(currentDd);
+    $('currentDrawdown').className='metric '+(currentDd>0?'negative':'positive');
+    $('currentDrawdownMeta').textContent=currentPct===null?'Peak/equity data unavailable':currentPct.toFixed(2)+'% below peak '+money(peak);
+    var allTrades=Array.isArray(s.trades)?s.trades:[];
+    var trades=allTrades.filter(function(t){var at=Number(t&& (t.timestamp||t.at||t.createdAt));return num(at)&&(!periodStart||at>=periodStart)});
+    var reversals=trades.filter(function(t){return t&&t.action==='REVERSE_OPEN'&&num(t.notional)});
+    var largest=reversals.reduce(function(best,t){return!best||Number(t.notional)>Number(best.notional)?t:best},null);
+    if(largest){
+      var roundLabel=String(largest.roundId||'').replace(/^btc-round-/i,'Round ');
+      $('maxReversalNotional').textContent=money(largest.notional);
+      $('maxReversalMeta').textContent=qty(largest.units)+' units · '+qty(largest.quantity)+' BTC · '+roundLabel;
+    }else{
+      $('maxReversalNotional').textContent='—';
+      $('maxReversalMeta').textContent='No post-reset reversal leg recorded yet';
+    }
+    var rounds=(Array.isArray(s.completedRounds)?s.completedRounds:[]).filter(function(r){return r&&num(r.startedAt)&&(!periodStart||Number(r.startedAt)>=periodStart)});
+    if(s.round&&num(s.round.startedAt)&&(!periodStart||Number(s.round.startedAt)>=periodStart))rounds.push(s.round);
+    var deepest=rounds.reduce(function(best,r){return!best||Number(r.reversalCount||0)>Number(best.reversalCount||0)?r:best},null);
+    if(deepest&&Number(deepest.reversalCount)>0){
+      var depthUnits=trades.filter(function(t){return t.roundId===deepest.id&&t.action==='REVERSE_OPEN'}).reduce(function(max,t){return Math.max(max,Number(t.units)||0)},0);
+      $('maxReversalDepth').textContent=String(Number(deepest.reversalCount))+' steps';
+      $('maxReversalDepthMeta').textContent=String(deepest.id||'Round').replace(/^btc-round-/i,'Round ')+(depthUnits?' · '+qty(depthUnits)+' units reached':' · fixed $250 steps');
+    }else{
+      $('maxReversalDepth').textContent='0 steps';
+      $('maxReversalDepthMeta').textContent='No post-reset adverse reversal recorded yet';
+    }
+  }
+
+  function renderCurve(rows,startingCapital,now,periodStart){
+    var points=equityPointsForPeriod(rows,periodStart);
+    $('curveMeta').textContent=points.length+' fixed-$250 samples · latest '+time(now);
+    if(!points.length){set('curveWrap','<div class="chart-empty">No fixed-$250 equity samples available yet.</div>');return}
+    var w=840,h=250,l=70,r=14,t=16,b=28,pw=w-l-r,ph=h-t-b;
+    var values=points.map(function(p){return Number(p.equity)}),lo=Math.min.apply(null,values.concat([Number(startingCapital)])),hi=Math.max.apply(null,values.concat([Number(startingCapital)]));
+    if(hi-lo<1){hi=lo+1}
+    var pad=(hi-lo)*.12;lo-=pad;hi+=pad;
+    function x(i){return l+(points.length<2?pw/2:(i/(points.length-1))*pw)}
+    function y(v){return t+((hi-v)/(hi-lo))*ph}
+    var d=points.map(function(p,i){return(i?'L':'M')+x(i).toFixed(1)+' '+y(Number(p.equity)).toFixed(1)}).join(' ');
+    var dd=sampledDrawdown(points),ddPeakIndex=points.findIndex(function(p){return Number(p.at)===dd.peakAt}),ddTroughIndex=points.findIndex(function(p){return Number(p.at)===dd.troughAt});
+    var stroke=values[values.length-1]>=Number(startingCapital)?'#55d69c':'#ff7280';
+    var baseY=y(Number(startingCapital));
+    var marker='';
+    if(dd.amount>0&&ddPeakIndex>=0&&ddTroughIndex>ddPeakIndex){
+      var peakX=x(ddPeakIndex),peakY=y(dd.peakEquity),troughX=x(ddTroughIndex),troughY=y(dd.troughEquity);
+      var labelX=troughX>(w-r-125)?troughX-8:troughX+8,labelAnchor=troughX>(w-r-125)?'end':'start';
+      var labelY=Math.max(t+11,Math.min(t+ph-3,(peakY+troughY)/2));
+      marker='<line class="chart-dd-line" x1="'+troughX.toFixed(1)+'" y1="'+peakY.toFixed(1)+'" x2="'+troughX.toFixed(1)+'" y2="'+troughY.toFixed(1)+'"/><circle class="chart-dd-dot" cx="'+peakX.toFixed(1)+'" cy="'+peakY.toFixed(1)+'" r="4"/><circle class="chart-dd-dot" cx="'+troughX.toFixed(1)+'" cy="'+troughY.toFixed(1)+'" r="4"/><text class="chart-dd-label" x="'+labelX.toFixed(1)+'" y="'+labelY.toFixed(1)+'" text-anchor="'+labelAnchor+'">Sampled DD '+esc(money(dd.amount))+'</text>';
+    }
+    var html='<svg viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none" aria-hidden="true">'+
+      '<line class="chart-grid" x1="'+l+'" y1="'+t+'" x2="'+(w-r)+'" y2="'+t+'"/>'+
+      '<line class="chart-grid" x1="'+l+'" y1="'+(t+ph/2)+'" x2="'+(w-r)+'" y2="'+(t+ph/2)+'"/>'+
+      '<line class="chart-grid" x1="'+l+'" y1="'+(t+ph)+'" x2="'+(w-r)+'" y2="'+(t+ph)+'"/>'+
+      '<line class="chart-start" x1="'+l+'" y1="'+baseY.toFixed(1)+'" x2="'+(w-r)+'" y2="'+baseY.toFixed(1)+'"/>'+
+      '<path class="chart-line" style="stroke:'+stroke+'" d="'+d+'"/>'+marker+
+      '<text class="chart-axis" x="3" y="'+(t+4)+'">'+esc(money(hi))+'</text>'+
+      '<text class="chart-axis" x="3" y="'+(baseY-4).toFixed(1)+'">Start '+esc(money(startingCapital))+'</text>'+
+      '<text class="chart-axis" x="3" y="'+(t+ph)+'">'+esc(money(lo))+'</text>'+
+      '<text class="chart-axis" x="'+l+'" y="'+(h-5)+'">'+esc(time(points[0].at))+'</text>'+
+      '<text class="chart-axis" x="'+(w-r)+'" y="'+(h-5)+'" text-anchor="end">'+esc(time(points[points.length-1].at))+'</text></svg>';
+    set('curveWrap',html);
+    $('curveMeta').textContent=points.length+' fixed-$250 samples · sampled drop '+money(dd.amount)+' · latest '+time(now);
+  }
+
+  function renderPositions(rows){
+    rows=Array.isArray(rows)?rows:[];
+    if(!rows.length){set('positions','<div class="empty">No open BTC positions.</div>');return}
+    set('positions',rows.map(function(p){
+      var d=p.direction==='SHORT'?'SHORT':'LONG';
+      return'<article class="position '+d+'"><div class="pos-top"><div><div class="symbol">BTC-USD · '+esc(d)+'</div><div class="reason">'+esc(p.units)+' unit'+(Number(p.units)===1?'':'s')+' · opened '+esc(time(p.entryAt))+'</div></div><span class="chip '+d+'">'+esc(d)+'</span></div>'+
+        '<div class="detail"><div><span>Average entry · mark</span><b>'+price(p.entryPrice)+' · '+price(p.mark)+'</b></div>'+
+        '<div><span>Quantity · notional</span><b>'+qty(p.quantity)+' · '+money(p.notional)+'</b></div>'+
+        '<div><span>Margin at 50×</span><b>'+money(p.initialMargin)+'</b></div>'+
+        '<div><span>Unrealized · net if closed</span><b class="'+cls(p.netPnlIfClosedNow)+'">'+signed(p.unrealizedPnl)+' · '+signed(p.netPnlIfClosedNow)+'</b></div>'+
+        '<div><span>Entry/exit fees · funding</span><b>'+money(Number(p.entryFee||0)+Number(p.exitFees||0))+' · '+signed(p.fundingPnl)+'</b></div>'+
+        '<div><span>Last add · decision</span><b>'+esc(time(p.lastAddAt))+' · '+esc(p.lastDecision||'—')+'</b></div></div></article>';
+    }).join(''));
+  }
+
+  function renderTrades(rows){
+    rows=Array.isArray(rows)?rows.slice(0,30):[];
+    if(!rows.length){set('trades','<div class="empty">No fills recorded</div>');return}
+    set('trades','<table class="table"><thead><tr><th>Time</th><th>Action</th><th>Side</th><th>Units</th><th>Fill price</th><th>Qty</th><th>Notional</th><th>Net / fee</th></tr></thead><tbody>'+
+      rows.map(function(t){var action=esc(t.action)+(t.exitReason?'<div class="small">'+esc(t.exitReason.replaceAll('_',' '))+'</div>':'');return'<tr><td data-label="Time">'+esc(time(t.timestamp))+'</td><td data-label="Action">'+action+'</td><td data-label="Side">'+esc(t.direction||'—')+'</td><td data-label="Units" class="num">'+esc(t.units==null?'—':t.units)+'</td><td data-label="Fill price" class="num">'+price(t.price)+'</td><td data-label="Quantity" class="num">'+qty(t.quantity)+'</td><td data-label="Notional" class="num">'+money(t.notional)+'</td><td data-label="Net / fee" class="num '+cls(t.netPnl)+'">'+signed(t.netPnl)+' / '+money(t.fee)+'</td></tr>'}).join('')+'</tbody></table>');
+  }
+
+  function render(s){
+    var a=s.account||{},st=s.strategy||{},r=s.round||null,m=s.market||{},status=s.status||'unknown';
+    $('badge').className='badge '+(status==='running'?'':status.indexOf('warning')>=0||status==='waiting'?'wait':'bad');
+    $('badgeText').textContent=(s.mode==='PAPER ONLY'?'PAPER ONLY · ':'')+status.toUpperCase();
+    $('status').textContent=(s.statusMessage||'No status message')+' · Simulation only; no live orders.';
+    $('equity').textContent=money(a.equity);$('equity').className='metric '+cls(Number(a.equity)-Number(a.startingCapital));
+    $('equityMeta').textContent='Start '+money(a.startingCapital)+' · floating '+signed(a.floatingPnl)+' · est. exit fees '+money(a.estimatedExitFees);
+    $('closedEquity').textContent=money(a.closedNetEquity);$('closedEquity').className='metric '+cls(a.closedNetPnl);
+    $('sizingMeta').textContent=money(a.baseMarginTotal)+' initial margin · '+money(a.baseUnitNotional)+' one-side unit notional · 1% of closed equity';
+    $('free').textContent=money(a.freeMargin);$('free').className='metric '+cls(a.freeMargin);
+    $('marginMeta').textContent='Used '+money(a.initialMargin)+' · '+(num(a.marginUtilization)?(Number(a.marginUtilization)*100).toFixed(1)+'% utilized':'—');
+    $('realized').textContent=signed(a.realizedPnl);$('realized').className='metric '+cls(a.realizedPnl);
+    $('feesMeta').textContent='Fees '+money(a.fees)+' · funding '+signed(a.fundingPnl);
+    $('mark').textContent=price(m.mark);$('markMeta').textContent='Polymarket BTC perp mark · '+esc(time(m.markAt));
+    var fixedPeriodStart=strategyPeriodStart(s);
+    renderCurve(s.equityCurve,a.startingCapital,s.now,fixedPeriodStart);
+    renderRiskStats(s,fixedPeriodStart);
+    if(r){
+      var roundLabel=String(r.id||'').replace('btc-round-','Round ');
+      var activeText=r.activeDirection?(r.activeDirection+' · '+(r.activeUnits||1)+' units'):'Waiting for the first move';
+      $('roundMeta').textContent=esc(roundLabel)+' · '+esc(r.status||r.phase);
+      $('roundTitle').textContent=r.activeDirection?esc(activeText):'Waiting for a $250 BTC move';
+      $('phase').textContent=r.singleSideCleanupPending?'CLOSING OTHER SIDE':r.tradingPaused?'WAITING FOR DATA':r.activeDirection||'WAITING';$('phase').className='chip '+(r.singleSideCleanupPending?'WAIT':r.tradingPaused?'WAIT':r.activeDirection||'WAIT');
+      $('roundReason').textContent=r.singleSideCleanupPending
+        ? 'Closing the old '+esc(r.singleSideCleanupDirection||'opposite')+' side at paper book prices; the active '+esc(r.activeDirection||'')+' side and history are preserved.'
+        : 'Fixed $250 BTC moves. No 15-minute volatility data is used. When a double opens, the old side closes first. Costs and margin checks remain in place.';
+      $('anchorGap').textContent=price(r.anchorPrice);
+      $('initialTriggers').textContent=price(r.upperTrigger)+' / '+price(r.lowerTrigger);
+      $('activeSide').textContent=(r.activeDirection||r.pendingDirection||'NONE')+' · '+(r.activeUnits==null?(r.pendingDirection?'entry pending':'waiting'):r.activeUnits);
+      $('targetReverse').textContent=price(r.targetPrice)+' / '+price(r.reversalPrice);
+      $('activeGap').textContent=money(st.fixedGapUsd||250)+' FIXED';
+      $('activeGapMeta').textContent='Same $250 step · no volatility feed';
+      $('roundPnl').textContent=(r.liveNetPnl==null?'— / —':signed(r.liveNetPnl)+' / '+money(r.requiredNetProfit))+' net · fees '+money(r.fees);
+      var cost=r.costCheck?' Cost estimate (advisory): gross '+money(r.costCheck.grossTargetPnl)+' vs 2× costs '+(num(r.costCheck.estimatedCosts)?money(Number(r.costCheck.estimatedCosts)*2):'not available')+'.':'';
+      var profitCheck=r.takeProfitProfitCheck;
+      var stuck=r.stuckExit||{};
+      var profitGate=profitCheck&&!stuck.startedAt?' Round net gate: projected '+money(profitCheck.projectedRoundNetPnl)+' / required '+money(profitCheck.requiredNetProfit)+' ('+esc(profitCheck.targetPercent)+'% of '+money(profitCheck.currentNotional)+') · '+(profitCheck.passed?'PASS':'WAIT')+'.':'';
+      $('stuckStatus').textContent=stuck.maxSizeReachedAt?esc(stuck.status||'—'):'Not reached';
+      $('stuckMeta').textContent=stuck.maxSizeReachedAt?'blocked '+time(stuck.maxSizeReachedAt)+' · '+esc(stuck.maxSizeReachedReason||'size limit')+' · whole-round target +'+money(stuck.netTargetUsd||200):'Two-hour timer starts only after the next add is blocked';
+      $('stuckNet').textContent=signed(stuck.harvestedNetPnl||0)+' · '+(Number(stuck.harvestedCount)||0)+' leg(s)';
+      $('roundDecision').textContent=(r.lastDecision||'')+cost+profitGate+(stuck.startedAt?' Stuck exit active since '+time(stuck.startedAt)+'; projected whole-round net '+(num(stuck.projectedRoundNetPnl)?money(stuck.projectedRoundNetPnl):'not available')+' of '+money(stuck.netTargetUsd||200)+'.':'')+(r.blockedReason?' · Blocked: '+r.blockedReason:'');
+    }else{
+      $('roundMeta').textContent='No active round';$('roundTitle').textContent='Waiting for the next single-side round';
+      $('phase').textContent='WAITING';$('phase').className='chip WAIT';$('roundReason').textContent='The next round starts after all positions close; the first $250 move selects LONG or SHORT.';
+      ['anchorGap','initialTriggers','activeSide','targetReverse','activeGap','activeGapMeta','roundPnl','roundDecision','stuckStatus','stuckMeta','stuckNet'].forEach(function(id){$(id).textContent='—'});
+    }
+    renderPositions(s.positions);
+    var openCount=Number(a.openPositionCount)||0;
+    var activePosition=(s.positions||[])[0];
+    $('positionMeta').textContent=openCount?openCount+' '+(activePosition?activePosition.direction:'')+' leg(s) · '+money(a.initialMargin)+' margin · 50× cross':'No open side · 50× cross margin';
+    $('tradeMeta').textContent=(s.trades||[]).length+' fills in active history';
+    renderTrades(s.trades);
+    var rules=[
+      ['Fixed gap','Every entry, target, and reversal step uses exactly $250 of BTC price movement. No 15-minute candle range changes it.'],
+      ['One side at a time','The first $250 move chooses LONG or SHORT. Initial margin stays 1% of closed net equity.'],
+      ['Double and switch','After a $250 adverse move, close the old side, then open the opposite side at 2× the active units. Book depth, cross margin, and risk-tier checks still apply.'],
+      ['Profit and recovery','The target remains 0.25% of current gross BTC notional after fees and costs. If the next double is blocked for two hours, harvest profitable legs when another remains, then close and restart when whole-round net reaches +$200.'],
+      ['Paper execution','Polymarket mark triggers simulated book sweeps, taker fees, slippage, and funding. The 2× cost estimate is advisory. No live orders.'],
+      ['Compounding and risk','The 1% base uses closed equity only. Paper-only 50× cross margin; no liquidation simulation or guaranteed capital protection.']
+    ];
+    set('rules',rules.map(function(x){return'<div class="rule"><b>'+esc(x[0])+'</b>'+esc(x[1])+'</div>'}).join(''));
+    var reset=s.historyReset||{};
+    set('resetInfo','Request '+esc(reset.requestId||'—')+' · archived '+esc(reset.archived?'yes':'no')+' · prior trades '+esc(reset.previousTradeCount==null?'—':reset.previousTradeCount)+' · prior open positions '+esc(reset.previousOpenPositionCount==null?'—':reset.previousOpenPositionCount)+' · '+esc(reset.archiveName||'no archive file'));
+    set('events',(s.events||[]).slice(0,20).map(function(e){return'<div class="event"><b>'+esc(e.type)+' · '+esc(time(e.timestamp))+'</b><span>'+esc(e.message)+'</span></div>'}).join('')||'<div class="empty">No events yet</div>');
+    $('updated').textContent='Updated '+time(s.updatedAt)+' · data '+time(s.now)+' · '+esc(st.executionSource||'Polymarket Perps');
+  }
+
+  var inflight=false;
+  async function poll(){
+    if(inflight)return;inflight=true;
+    try{var response=await fetch('/api/state',{cache:'no-store'});if(!response.ok)throw new Error('HTTP '+response.status);render(await response.json())}
+    catch(e){$('badge').className='badge bad';$('badgeText').textContent='OFFLINE';$('status').textContent='Dashboard could not load the paper state: '+e.message}
+    finally{inflight=false}
+  }
+  poll();setInterval(poll,5000);
+})();
+</script>
+</body>
+</html>

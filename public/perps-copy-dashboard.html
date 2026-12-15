@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050607">
+<title>Trend Desk · Paper Perps</title>
+<style>
+:root{color-scheme:dark;--bg:#050607;--panel:#101214;--panel2:#171a1d;--line:#282d31;--text:#f4f6f7;--muted:#9ba5aa;--green:#55d69c;--red:#ff7280;--amber:#ffd166;--blue:#80bfff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,Segoe UI,sans-serif;padding:max(12px,env(safe-area-inset-top)) 12px max(26px,env(safe-area-inset-bottom))}
+main{max-width:1180px;margin:0 auto}header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 2px 16px;border-bottom:1px solid var(--line)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,5vw,30px);letter-spacing:-.6px}.sub{font-size:12px;color:var(--muted);margin-top:4px}
+.badge{display:inline-flex;align-items:center;gap:7px;border:1px solid #287d5c;background:#10221b;color:var(--green);font:800 10px var(--mono);letter-spacing:.06em;padding:7px 9px;border-radius:999px;white-space:nowrap}.dot{width:7px;height:7px;background:currentColor;border-radius:50%}.badge.wait{color:var(--amber);border-color:#705b2e;background:#282113}.badge.bad{color:var(--red);border-color:#713641;background:#2b1519}
+.status{margin-top:12px;padding:11px 13px;background:#0d1012;border:1px solid var(--line);border-radius:11px;color:var(--muted);font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:11px}.card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px}
+.label,.eyebrow{color:var(--muted);font:800 9px var(--mono);letter-spacing:.08em;text-transform:uppercase}.metric{font:750 clamp(20px,5.8vw,29px)/1.15 var(--mono);margin-top:7px;letter-spacing:-1px;font-variant-numeric:tabular-nums}.meta{color:var(--muted);font-size:10px;margin-top:5px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
+.section{margin-top:13px}.section-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0 1px 8px}.section-head h2{font-size:15px;letter-spacing:-.2px}.small{font-size:10px;color:var(--muted)}
+.two{display:grid;grid-template-columns:1fr;gap:10px}.frame{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px}.frame-top{display:flex;justify-content:space-between;align-items:center;gap:8px}.frame h3{font-size:13px}.chip{font:800 9px var(--mono);padding:4px 7px;border-radius:999px;background:#1c242a;color:var(--muted);white-space:nowrap}.chip.UP,.chip.LONG{background:#113025;color:var(--green)}.chip.DOWN,.chip.SHORT{background:#30191c;color:var(--red)}.chip.WAIT{background:#302814;color:var(--amber)}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}.stat{background:var(--panel2);border-radius:8px;padding:8px;min-width:0}.stat span{display:block;color:var(--muted);font:8px var(--mono);letter-spacing:.05em;text-transform:uppercase}.stat b{display:block;font:650 11px var(--mono);margin-top:4px;overflow-wrap:anywhere}
+.signal-list,.positions{display:grid;grid-template-columns:1fr;gap:8px}.signal,.position{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:11px;min-width:0}.signal{border-left:3px solid var(--blue)}.signal.LONG,.position.LONG{border-left:3px solid var(--green)}.signal.SHORT,.position.SHORT{border-left:3px solid var(--red)}.signal-top,.pos-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.symbol{font:750 13px var(--mono)}.reason{color:var(--muted);font-size:10px;margin-top:4px}.detail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}.detail div{background:var(--panel2);padding:7px;border-radius:7px;min-width:0}.detail span{display:block;color:var(--muted);font:8px var(--mono);text-transform:uppercase;letter-spacing:.04em}.detail b{display:block;font:650 10px var(--mono);margin-top:3px;overflow-wrap:anywhere}
+.setup-list{display:grid;grid-template-columns:1fr;gap:8px}.setup-card{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:11px;padding:11px;min-width:0}.setup-card.LONG{border-left-color:var(--green)}.setup-card.SHORT{border-left-color:var(--red)}.setup-note{color:var(--muted);font-size:9px;margin-top:8px}
+.empty{padding:16px;text-align:center;border:1px dashed var(--line);border-radius:9px;color:var(--muted);font-size:11px}
+.table-wrap{overflow-x:auto}.table{width:100%;border-collapse:collapse;font-size:10px;min-width:620px}.table th,.table td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}.table th{font:800 8px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}.table td.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.rules{display:grid;grid-template-columns:1fr;gap:7px;margin-top:9px}.rule{background:var(--panel2);padding:9px;border-radius:8px;font-size:10px;color:var(--muted)}.rule b{display:block;color:var(--text);font:800 9px var(--mono);margin-bottom:4px}
+details{margin-top:10px}summary{cursor:pointer;color:var(--muted);font:800 9px var(--mono);text-transform:uppercase;letter-spacing:.06em;padding:5px 0}.event{background:var(--panel2);padding:8px;border-radius:7px;margin-top:6px}.event b{font:800 8px var(--mono);color:var(--blue)}.event span{display:block;font-size:10px;color:var(--muted);margin-top:3px}
+footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 4px}
+@media(min-width:680px){body{padding-left:20px;padding-right:20px}.grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:11px}.two{grid-template-columns:1fr 1fr}.signal-list,.positions,.setup-list{grid-template-columns:repeat(2,minmax(0,1fr))}.rules{grid-template-columns:repeat(2,minmax(0,1fr))}.detail{grid-template-columns:repeat(3,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>Trend Desk</h1><p class="sub">15m trend structure · 15m rejection · 15m swing-target exits</p></div>
+    <span id="badge" class="badge wait"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
+  </header>
+  <div id="status" class="status">Loading paper account…</div>
+
+  <section class="grid" aria-label="Paper account">
+    <article class="card"><div class="label">Estimated net equity</div><div id="equity" class="metric">—</div><div id="equityMeta" class="meta">Starting at $5,000</div></article>
+    <article class="card"><div class="label">Free margin</div><div id="free" class="metric">—</div><div id="marginMeta" class="meta">Shared 5× cross margin</div></article>
+    <article class="card"><div class="label">Realized gross P&amp;L</div><div id="realized" class="metric">—</div><div id="feesMeta" class="meta">Fees and funding shown below</div></article>
+    <article class="card"><div class="label">Open positions</div><div id="openCount" class="metric">—</div><div id="capacity" class="meta">Max 10 long · 10 short</div></article>
+    <article class="card"><div class="label">Closed net sizing equity</div><div id="closedEquity" class="metric">—</div><div id="sizingMeta" class="meta">1.00× · next unit $625 notional / $125 margin</div></article>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Signal engine</h2><span id="signalMeta" class="small">Waiting for closed candles</span></div>
+    <div class="two">
+      <article class="frame">
+        <div class="frame-top"><h3>15-minute trend structure</h3><span class="chip">HH / HL · LH / LL</span></div>
+        <div class="reason">Initial longs require higher swing highs and higher swing lows. Initial shorts require lower swing highs and lower swing lows.</div>
+        <div class="stats"><div class="stat"><span>Symbols ready</span><b id="readyCount">—</b></div><div class="stat"><span>Reference source</span><b>Hyperliquid</b></div></div>
+      </article>
+      <article class="frame">
+        <div class="frame-top"><h3>15-minute rejection &amp; range</h3><span class="chip">2-bar swing · ATR14</span></div>
+        <div class="reason">Enter after a completed candle wicks through a confirmed swing edge and closes back inside. Target the opposite swing; reverse only after its rejection.</div>
+        <div class="stats"><div class="stat"><span>Eligible long entries</span><b id="longSignals">—</b></div><div class="stat"><span>Eligible short entries</span><b id="shortSignals">—</b></div></div>
+      </article>
+    </div>
+    <div id="signals" class="signal-list" style="margin-top:9px"><div class="empty">Waiting for enough closed 15-minute candles.</div></div>
+    <details><summary>Watchlist · why symbols are waiting</summary><div id="waitingSignals" class="signal-list" style="margin-top:8px"></div></details>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Trade setup</h2><span id="setupMeta" class="small">Strategy-generated plan · paper only</span></div>
+    <div class="status">Rule-based explanation of the 15m trend-and-rejection strategy—not a calibrated win probability or a separate order. Stop/target appear only after a confirmed rejection; cost estimates exclude funding and slippage, and actual entry uses a fresh book sweep.</div>
+    <div id="tradeSetups" class="setup-list" style="margin-top:9px"><div class="empty">Waiting for the next strategy scan.</div></div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Open positions</h2><span id="riskMeta" class="small">Shared stop-risk budget</span></div>
+    <div id="positions" class="positions"><div class="empty">No trend entries yet. The bot waits for aligned closed-candle signals.</div></div>
+  </section>
+
+  <section class="section card">
+    <div class="section-head"><h2>Recent trades</h2><span id="tradeMeta" class="small"></span></div>
+    <div id="trades" class="table-wrap"><div class="empty">No fills recorded</div></div>
+  </section>
+
+  <section class="section card">
+    <h2 style="font-size:14px">Rules in plain English</h2>
+    <div id="rules" class="rules"></div>
+    <details><summary>Reset archive and event log</summary><div id="resetInfo" class="rule"></div><div id="events"></div></details>
+  </section>
+  <footer id="updated">Waiting for server</footer>
+</main>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var esc=function(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
+  var num=function(v){return v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))};
+  var money=function(v){return num(v)?'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—'};
+  var signed=function(v){if(!num(v))return'—';var n=Number(v);return(n>0?'+':'')+money(n)};
+  var price=function(v){if(!num(v))return'—';return'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:Number(v)<10?6:3})};
+  var pct=function(v){if(!num(v))return'—';var n=Number(v);return(n>0?'+':'')+n.toFixed(2)+'%'};
+  var qty=function(v){return num(v)?Number(v).toLocaleString('en-US',{maximumFractionDigits:6}):'—'};
+  var cls=function(v){return!num(v)?'neutral':Number(v)>0?'positive':Number(v)<0?'negative':''};
+  var time=function(v){if(!num(v))return'—';try{return new Date(Number(v)).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch(e){return'—'}};
+  var set=function(id,html){if($(id))$(id).innerHTML=html};
+
+  function renderSignals(t){
+    var rows=[].concat(t.longSignals||[],t.shortSignals||[]).slice(0,20);
+    if(!rows.length){set('signals','<div class="empty">No confirmed swing rejection right now. The bot waits for the specified trend-and-rejection setup.</div>');return}
+    set('signals',rows.map(function(s){
+      var f=s.entryCandle||{},q=s.fifteenMinute||{};
+      return'<article class="signal '+esc(s.direction)+'"><div class="signal-top"><div><div class="symbol">'+esc(s.symbol)+' · '+esc(s.direction)+'</div><div class="reason">'+esc(s.reason)+'</div></div><span class="chip '+esc(s.direction)+'">READY</span></div>'+
+      '<div class="detail"><div><span>15m swing structure</span><b>'+esc(s.trend||q.trend||'—')+' · '+(q.swingHighs||[]).map(price).join(' / ')+' highs · '+(q.swingLows||[]).map(price).join(' / ')+' lows</b></div><div><span>15m range edge / close</span><b>'+price(s.rejectionBoundaryPrice)+' / '+price(f.close)+'</b></div><div><span>Rejection wick / target</span><b>'+price(s.rejectionWickPrice)+' / '+price(s.targetPrice)+'</b></div><div><span>15m ATR14 · stop buffer</span><b>'+price(f.atr)+' · '+price(Number(f.atr||0)*0.1)+'</b></div><div><span>Hyperliquid ref</span><b>'+price(s.referenceMark)+'</b></div><div><span>Polymarket mark</span><b>'+price(s.polymarketMark)+'</b></div><div><span>Signal candle closed</span><b>'+esc(time(s.signalAt))+'</b></div></div></article>';
+    }).join(''));
+  }
+
+  function renderTradeSetups(rows){
+    rows=Array.isArray(rows)?rows.slice(0,12):[];
+    $('setupMeta').textContent=rows.length+' shown · existing strategy rules · paper only';
+    if(!rows.length){set('tradeSetups','<div class="empty">No complete setup in the current scan. The bot is waiting for its 15m trend and 15m rejection rules.</div>');return}
+    set('tradeSetups',rows.map(function(s){
+      var status=s.status||'WAITING',direction=s.direction||'NO BIAS';
+      var chip=status==='READY'?'READY':status==='POSITION_OPEN'?'POSITION OPEN':status.replaceAll('_',' ');
+      if(status==='POSITION_OPEN')return'<article class="setup-card '+esc(s.direction||'')+'"><div class="signal-top"><div><div class="symbol">'+esc(s.symbol)+' · '+esc(direction)+'</div><div class="reason">'+esc(s.confidenceLabel||'Already holding this side')+'</div></div><span class="chip WAIT">'+esc(chip)+'</span></div><div class="reason">No duplicate entry suggested. The active position’s stop and target are shown in Open Positions.</div></article>';
+      var rr=num(s.riskRewardMultiple)?Number(s.riskRewardMultiple).toFixed(2)+'R':'—';
+      var stop=s.stopPrice==null?'Set after rejection':price(s.stopPrice);
+      var setupChecks=Array.isArray(s.checks)?'<div class="setup-note">'+s.checks.map(esc).join(' · ')+'</div>':'';
+      var details='<div class="detail"><div><span>Side / trend</span><b>'+esc(direction)+' · '+esc(s.trend||'—')+'</b></div>'+
+        '<div><span>Entry reference</span><b>'+price(s.entryReference)+'</b></div>'+
+        '<div><span>Stop / target</span><b>'+stop+' / '+price(s.targetPrice)+'</b></div>'+
+        '<div><span>Estimated net risk / reward</span><b class="'+cls(s.estimatedRewardUsd)+'">'+money(s.estimatedRiskUsd)+' / '+signed(s.estimatedRewardUsd)+'</b></div>'+
+        '<div><span>Estimated R:R after fees</span><b>'+rr+'</b></div>'+
+        '<div><span>Estimated notional / margin</span><b>'+money(s.estimatedNotional)+' / '+money(s.estimatedMargin)+'</b></div></div>';
+      return'<article class="setup-card '+esc(s.direction||'')+'"><div class="signal-top"><div><div class="symbol">'+esc(s.symbol)+' · '+esc(direction)+'</div><div class="reason">'+esc(s.confidenceLabel||'Waiting')+'</div></div><span class="chip '+(status==='READY'?esc(s.direction||''):'WAIT')+'">'+esc(chip)+'</span></div>'+
+        details+'<div class="reason">'+esc(s.reason||'Waiting for a complete setup.')+'</div>'+setupChecks+
+        (status==='READY'?'<div class="setup-note">'+esc(s.entryNote||'')+' '+esc(s.costNote||'')+'</div>':'')+'</article>';
+    }).join(''));
+  }
+
+  function renderWaiting(rows){
+    rows=Array.isArray(rows)?rows.slice(0,16):[];
+    if(!rows.length){set('waitingSignals','<div class="empty">No waiting symbols.</div>');return}
+    set('waitingSignals',rows.map(function(s){
+      var q=s.fifteenMinute||{},status=s.status||'WAIT';
+      var side=s.direction||s.trend||'WAIT';
+      return'<article class="signal"><div class="signal-top"><div><div class="symbol">'+esc(s.symbol)+' · '+esc(side)+'</div><div class="reason">'+esc(s.reason||'Waiting for closed-candle data.')+'</div></div><span class="chip WAIT">'+esc(status.replaceAll('_',' '))+'</span></div>'+
+      '<div class="detail"><div><span>15m structure / status</span><b>'+esc(s.trend||q.trend||'—')+' / '+esc(status.replaceAll('_',' '))+'</b></div><div><span>15m swing high / low</span><b>'+price(q.swingHigh&&q.swingHigh.price)+' / '+price(q.swingLow&&q.swingLow.price)+'</b></div><div><span>Reference / Polymarket</span><b>'+price(s.referenceMark)+' / '+price(s.polymarketMark)+'</b></div></div></article>';
+    }).join(''));
+  }
+
+  function renderPositions(rows){
+    rows=Array.isArray(rows)?rows:[];
+    if(!rows.length){set('positions','<div class="empty">No open positions. The engine waits for 15m structure and a confirmed 15m rejection.</div>');return}
+    set('positions',rows.map(function(p){
+      var dir=p.direction==='SHORT'?'SHORT':'LONG';
+      var atr=p.entryAtr!=null?p.entryAtr:p.atr5m;
+      var timeframe=p.entryTimeframe||(p.atr5m!=null?'5m legacy':'15m');
+      return'<article class="position '+dir+'"><div class="pos-top"><div><div class="symbol">'+esc(p.symbol)+'</div><div class="reason">'+esc(dir)+' · opened '+esc(time(p.entryAt))+'</div></div><span class="chip '+dir+'">'+esc(dir)+'</span></div>'+
+      '<div class="detail"><div><span>Entry / mark</span><b>'+price(p.entryPrice)+' / '+price(p.mark)+'</b></div><div><span>Net if closed now</span><b class="'+cls(p.netPnlIfClosedNow)+'">'+signed(p.netPnlIfClosedNow)+'</b></div><div><span>Stop / target</span><b>'+price(p.stopPrice)+' / '+price(p.targetPrice)+'</b></div><div><span>Rejection wick</span><b>'+price(p.rejectionWickPrice)+' · boundary '+price(p.rejectionBoundaryPrice)+'</b></div><div><span>Initial risk / current risk</span><b>'+money(p.initialRiskUsd)+' / '+money(p.stopRiskUsd)+'</b></div><div><span>15m bias / '+esc(timeframe)+' ATR · qty</span><b>'+esc(p.trendAtEntry||'—')+' · '+price(atr)+' · '+qty(p.quantity)+'</b></div><div><span>Notional · 5× margin</span><b>'+money(p.notional)+' · '+money(p.initialMargin)+'</b></div><div><span>Fees · funding</span><b>'+money(p.entryFee+Number(p.exitFees||0))+' · '+signed(p.fundingPnl)+'</b></div></div>'+
+      '<div class="reason">'+(p.exitTriggered?'<span class="negative">'+esc(p.exitTriggered.replaceAll('_',' '))+' active · </span>':'')+esc(p.lastDecision||'Swing stop and opposite-swing target are active.')+'</div></article>';
+    }).join(''));
+  }
+
+  function renderTrades(rows){
+    rows=Array.isArray(rows)?rows.slice(0,30):[];
+    if(!rows.length){set('trades','<div class="empty">No fills recorded</div>');return}
+    set('trades','<table class="table"><thead><tr><th>Time</th><th>Market</th><th>Action</th><th>Side / exit</th><th>Price</th><th>Qty</th><th>Net / fee</th></tr></thead><tbody>'+
+      rows.map(function(t){var value=t.action==='CLOSED'?t.netPnl:(t.netPnl!=null?t.netPnl:(t.fee!=null?-Number(t.fee):null));return'<tr><td>'+esc(time(t.timestamp))+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.action)+'</td><td>'+esc(t.direction||t.exitReason||'—')+'</td><td class="num">'+price(t.price||t.exitPrice)+'</td><td class="num">'+qty(t.quantity)+'</td><td class="num '+cls(value)+'">'+signed(value)+'</td></tr>'}).join('')+'</tbody></table>');
+  }
+
+  function render(s){
+    var a=s.account||{},st=s.strategy||{},t=s.trend||{},positions=s.positions||[];
+    var status=s.status||'unknown',badge=$('badge');
+    badge.className='badge '+(status==='running'?'':status.indexOf('warning')>=0?'wait':'bad');
+    $('badgeText').textContent=(s.mode==='PAPER ONLY'?'PAPER ONLY · ':'')+status.toUpperCase();
+    $('status').textContent=(s.statusMessage||'No status message')+' · Paper simulation only; no live orders.';
+    $('equity').textContent=money(a.equity);$('equity').className='metric '+cls(Number(a.equity)-Number(a.startingCapital));
+    $('equityMeta').textContent='Start '+money(a.startingCapital)+' · floating '+signed(a.floatingPnl)+' · est. exit fees '+money(a.estimatedExitFees);
+    $('free').textContent=money(a.freeMargin);$('free').className='metric '+cls(a.freeMargin);
+    $('marginMeta').textContent='Used '+money(a.initialMargin)+' · utilization '+(num(a.marginUtilization)?(Number(a.marginUtilization)*100).toFixed(1)+'%':'—');
+    $('realized').textContent=signed(a.realizedPnl);$('realized').className='metric '+cls(a.realizedPnl);
+    $('feesMeta').textContent='Fees '+money(a.fees)+' · funding '+signed(a.fundingPnl);
+    $('closedEquity').textContent=money(a.closedNetEquity);$('closedEquity').className='metric '+cls(a.closedNetPnl);
+    $('sizingMeta').textContent=(num(a.sizeMultiplier)?Number(a.sizeMultiplier).toFixed(4)+'×':'—')+' · next unit '+money(a.notionalPerUnit)+' notional / '+money(a.marginPerUnit)+' margin';
+    $('openCount').textContent=String(positions.length)+' / '+esc(st.maxPositions||20);
+    $('capacity').textContent=String(a.openLongCount||0)+' / '+esc(st.maxLongs||10)+' long · '+String(a.openShortCount||0)+' / '+esc(st.maxShorts||10)+' short · '+String(a.availableUnits==null?'—':a.availableUnits)+' slots free';
+    $('signalMeta').textContent=(t.eligibleCount||0)+' eligible · '+(t.readyCount||0)+' ready · scan '+Math.round((st.scanIntervalMs||5000)/1000)+'s';
+    $('readyCount').textContent=(t.readyCount||0)+' / '+(t.eligibleCount||0);
+    $('longSignals').textContent=String(t.longSignalCount||0);
+    $('shortSignals').textContent=String(t.shortSignalCount||0);
+    $('riskMeta').textContent='Open stop risk '+money(a.openStopRiskUsd)+' / '+money(a.maxOpenStopRiskUsd)+' · '+money(a.availableStopRiskUsd)+' remaining';
+    renderSignals(t);renderTradeSetups(s.tradeSetups);renderWaiting(t.waiting);renderPositions(positions);renderTrades(s.trades);
+    $('tradeMeta').textContent=(s.trades||[]).length+' recent fills / outcomes';
+    set('rules','<div class="rule"><b>15M TREND</b>Confirmed higher swing highs and higher swing lows set the initial long bias; lower highs and lower lows set the short bias. Two completed candles confirm each pivot.</div><div class="rule"><b>15M ENTRY</b>Use the latest confirmed 15m swing high/low as range edges. Enter only after a completed 15m candle wicks through an edge and closes back inside; no breakout chase.</div><div class="rule"><b>STOP</b>Long stop is 0.1 × 15m ATR below the rejection wick low. Short stop is 0.1 × 15m ATR above the rejection wick high. A stop-out requires a fresh rejection before re-entry, while the 15m bias still holds.</div><div class="rule"><b>TARGET &amp; REVERSAL</b>Lock the opposite confirmed 15m swing as target at entry. Close at its first touch, then wait for a fresh 15m rejection there before opening the opposite side, even if 15m bias has not flipped.</div><div class="rule"><b>COMPOUNDING</b>After a position fully closes, next unit = $625 × (closed net equity ÷ $5,000). Includes all fees and funding; ignores open P&amp;L. No size cap or floor.</div><div class="rule"><b>RISK &amp; CROSS MARGIN</b>5× shared cross margin; $125 initial margin / $625 notional at the $5,000 base. Maximum 10 longs and 10 shorts. Base risk limits of $25 per position / $250 open scale with closed equity.</div><div class="rule"><b>DATA &amp; FILLS</b>Hyperliquid supplies candles/reference prices; Polymarket marks and fresh book sweeps model fills, fees, and funding. Paper only; no real orders.</div>');
+    var r=s.historyReset||{};
+    set('resetInfo','<div class="rule"><b>Paper ledger reset</b>Request '+esc(r.requestId||'—')+' · '+(r.archived?'previous ledger archived':'no prior ledger archived')+' · previous trades '+esc(r.previousTradeCount==null?'—':r.previousTradeCount)+' · previous open positions '+esc(r.previousOpenPositionCount==null?'—':r.previousOpenPositionCount)+' · prior cash '+money(r.previousCash)+' · '+esc(r.archiveName||'no archive file')+'</div>');
+    var events=Array.isArray(s.events)?s.events.slice(0,16):[];
+    set('events',events.length?events.map(function(e){return'<div class="event"><b>'+esc(time(e.timestamp))+' · '+esc(e.type)+'</b><span>'+esc(e.message)+'</span></div>'}).join(''):'<div class="empty">No recent events</div>');
+    $('updated').textContent='Updated '+new Date(s.now||Date.now()).toLocaleString()+' · '+esc((s.persistence||{}).lastSavedAt?'saved '+time(s.persistence.lastSavedAt):'save status unavailable');
+  }
+
+  async function load(){
+    try{var r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error('State endpoint returned HTTP '+r.status);render(await r.json())}
+    catch(e){$('badge').className='badge bad';$('badgeText').textContent='OFFLINE';$('status').textContent='Cannot refresh paper state: '+e.message}
+  }
+  load();setInterval(load,2000);
+})();
+</script>
+</body>
+</html>

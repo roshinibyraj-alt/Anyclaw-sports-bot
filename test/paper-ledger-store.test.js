@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const PaperLedgerStore = require('../src/paper-ledger-store');
+const PaperLedgerStore = require('../paper-ledger-store');
 
 test('paper ledger store saves atomically and reads its snapshot back', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-ledger-'));

@@ -1,113 +1,57 @@
 'use strict';
 
-const fs = require('node:fs');
 const http = require('node:http');
+const fs = require('node:fs');
 const path = require('node:path');
-const BtcFlat200Bot = require('./src/btc-flat-200-bot');
-const PaperLedgerStore = require('./src/paper-ledger-store');
-const { preparePaperLedger } = require('./src/ledger-migration');
 
-const PORT = Number(process.env.PORT || 8080);
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
-const LEDGER_PATH = path.resolve(process.env.PAPER_LEDGER_PATH
-  || path.join(DATA_DIR, 'btc-flat-200-ledger-v1.json'));
-const LEGACY_LEDGER_PATH = path.resolve(process.env.PAPER_LEGACY_LEDGER_PATH
-  || path.join(DATA_DIR, 'btc-one-minute-pattern-ledger-v1.json'));
-const ARCHIVE_DIR = path.join(DATA_DIR, 'archive');
-const DASHBOARD_PATH = path.join(__dirname, 'public', 'btc-flat-200-dashboard.html');
+const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'btc-limit-martingale-dashboard.html'));
 
-function sendJson(res, status, body) {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff',
+function sendJson(response, status, body) {
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
   });
-  res.end(JSON.stringify(body));
+  response.end(JSON.stringify(body));
 }
 
-function createServer(bot, dashboard) {
-  return http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    if (req.method === 'GET' && ['/api/health', '/api/healthz'].includes(url.pathname)) {
-      const snapshot = bot.snapshot();
-      const healthy = snapshot.status !== 'ERROR' && snapshot.status !== 'blocked_or_error';
-      return sendJson(res, healthy ? 200 : 503, {
+function startServer(bot, port, { listen = true } = {}) {
+  const server = http.createServer((request, response) => {
+    const pathname = new URL(request.url, 'http://localhost').pathname;
+    if (pathname === '/api/healthz') {
+      const state = bot.snapshot();
+      const healthy = ['running', 'running_with_warnings'].includes(state.status);
+      sendJson(response, healthy ? 200 : 503, {
         ok: healthy,
-        mode: 'PAPER',
-        strategyId: snapshot.strategy.id,
-        status: snapshot.status,
-        marketStatus: snapshot.markets?.['5m']?.status || 'waiting',
-        liveOrderSubmission: false,
-        updatedAt: snapshot.now,
+        mode: state.mode,
+        status: state.status,
+        now: state.now,
       });
+      return;
     }
-    if (req.method === 'GET' && ['/api/state', '/api/snapshot'].includes(url.pathname)) {
-      return sendJson(res, 200, bot.snapshot());
+    if (pathname === '/api/state') {
+      sendJson(response, 200, bot.snapshot());
+      return;
     }
-    if (req.method === 'GET' && ['/', '/index.html'].includes(url.pathname)) {
-      res.writeHead(200, {
-        'content-type': 'text/html; charset=utf-8',
-        'cache-control': 'no-store',
-        'x-content-type-options': 'nosniff',
+    if (pathname === '/' || pathname === '/index.html') {
+      response.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
       });
-      return res.end(dashboard);
+      response.end(INDEX_HTML);
+      return;
     }
-    if (url.pathname.startsWith('/api/')) {
-      return sendJson(res, 405, { error: 'Only read-only paper status endpoints are available.' });
-    }
-    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-    res.end('Not found.');
+    response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    response.end('not found');
   });
-}
-
-async function main() {
-  if (process.env.LIVE_TRADING === 'true') {
-    throw new Error('This strategy is paper-only; live trading is not supported.');
+  if (listen) {
+    server.listen(port, '0.0.0.0', () => {
+      console.log(`[dashboard] listening on :${port}`);
+    });
   }
-  if (!fs.existsSync(DASHBOARD_PATH)) throw new Error('The paper dashboard file is missing.');
-
-  const store = new PaperLedgerStore(LEDGER_PATH);
-  const bot = new BtcFlat200Bot({ ledgerStore: store });
-  const migration = await preparePaperLedger({
-    bot,
-    store,
-    strategyId: BtcFlat200Bot.STRATEGY.id,
-    requestId: BtcFlat200Bot.RESET_REQUEST_ID,
-    legacyLedgerPath: LEGACY_LEDGER_PATH,
-    archiveDirectory: ARCHIVE_DIR,
-  });
-  const dashboard = fs.readFileSync(DASHBOARD_PATH);
-  const server = createServer(bot, dashboard);
-
-  bot.start();
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(PORT, '0.0.0.0', resolve);
-  });
-
-  console.log(`Anyclaw BTC 5-minute flat-200 paper bot listening on port ${PORT}.`);
-  console.log(`Strategy ${BtcFlat200Bot.STRATEGY.id}; ledger ${migration.status}; live orders disabled.`);
-  if (migration.archivePath) console.log(`Previous ledger archived at ${migration.archivePath}.`);
-
-  let stopping = false;
-  const shutdown = async signal => {
-    if (stopping) return;
-    stopping = true;
-    console.log(`${signal} received; saving the BTC paper ledger.`);
-    bot.stop();
-    try {
-      await bot.flushLedger();
-    } catch (error) {
-      console.error('Paper ledger save failed:', error?.message || error);
-    }
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 5000).unref?.();
-  };
-  process.once('SIGTERM', () => shutdown('SIGTERM'));
-  process.once('SIGINT', () => shutdown('SIGINT'));
+  return server;
 }
 
-main().catch(error => {
-  console.error('Fatal paper bot startup error:', error?.message || error);
-  process.exitCode = 1;
-});
+module.exports = startServer;

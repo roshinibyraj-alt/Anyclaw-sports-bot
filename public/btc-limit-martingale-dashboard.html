@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#091523">
+<title>BTC 5m Limit Bot · Paper</title>
+<style>
+:root{color-scheme:dark;--bg:#091523;--surface:#101f2e;--surface-raised:#14283a;--surface-deep:#0b1825;--line:#294254;--text:#edf5f3;--muted:#9bb2b9;--green:#8be0b6;--red:#ff8790;--amber:#f2c878;--cyan:#70d8d0;--lilac:#b7b9df;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(820px 420px at 95% -15%,#21404b 0%,transparent 63%),linear-gradient(180deg,#0b1927 0%,var(--bg) 48%);color:var(--text);font:650 14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:max(12px,env(safe-area-inset-top)) 12px max(24px,env(safe-area-inset-bottom))}
+main{max-width:1020px;margin:0 auto}header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:5px 2px 13px;border-bottom:1px solid var(--line)}h1,h2,h3,p{margin:0}h1{font-size:clamp(23px,6vw,34px);font-weight:900;letter-spacing:-1.2px;line-height:1.05}.sub{color:var(--muted);font-size:11px;font-weight:750;margin-top:6px}
+.badge{display:inline-flex;align-items:center;gap:7px;border:1px solid #347965;background:#17372f;color:var(--green);font:900 9px var(--mono);letter-spacing:.04em;padding:7px 9px;border-radius:999px;white-space:nowrap}.badge.warn{color:var(--amber);border-color:#76633d;background:#342c1b}.badge.bad{color:var(--red);border-color:#804650;background:#351c25}.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.status{margin-top:10px;border-left:3px solid var(--cyan);border-radius:0 10px 10px 0;padding:10px 12px;background:#142735;color:#c8d9d9;font-size:11px;font-weight:750}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:9px}.card{min-width:0;background:linear-gradient(150deg,#14283a,#101e2c);border:1px solid var(--line);border-radius:13px;padding:11px}.metric-card:nth-child(1){border-top:2px solid var(--cyan)}.metric-card:nth-child(2){border-top:2px solid var(--lilac)}.metric-card:nth-child(3){border-top:2px solid var(--green)}.metric-card:nth-child(4){border-top:2px solid var(--amber)}.metric-card:nth-child(5){border-top:2px solid var(--red)}
+.label{color:var(--muted);font:850 8px var(--mono);text-transform:uppercase;letter-spacing:.08em}.metric{font:900 clamp(18px,5vw,26px)/1.1 var(--mono);margin-top:7px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;letter-spacing:-.7px}.meta{color:var(--muted);font-size:9px;font-weight:700;margin-top:5px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
+.section{margin-top:14px}.head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 1px 7px}.head h2{font-size:15px;font-weight:900;letter-spacing:-.25px}.small{font:700 9px var(--mono);color:var(--muted);text-align:right}
+.window{border:1px solid #43606d;background:linear-gradient(145deg,#173444,#112332);border-radius:15px;padding:12px;box-shadow:0 10px 30px #04101b55}.window-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.window-title{font-size:14px;font-weight:900;line-height:1.25}.chip{font:900 8px var(--mono);letter-spacing:.04em;background:#2b4050;border-radius:999px;padding:6px 8px;white-space:nowrap}.chip.live{color:var(--green);background:#173d33}.chip.wait{color:var(--amber);background:#41361f}.reason{font-size:10px;color:var(--muted);font-weight:700;margin-top:7px;line-height:1.5}
+.quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}.quote{background:#0c1b27;border:1px solid #294754;border-radius:10px;padding:9px}.quote-name{font:850 8px var(--mono);letter-spacing:.06em;color:var(--muted)}.quote-price{font:900 clamp(21px,6vw,29px)/1.15 var(--mono);margin-top:5px;letter-spacing:-.8px}.quote-meta{font-size:8px;color:var(--muted);margin-top:4px;line-height:1.4}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}.fact{background:#0d1c28;border:1px solid #253e4b;border-radius:9px;padding:8px;min-width:0}.fact span{display:block;font:800 8px var(--mono);text-transform:uppercase;letter-spacing:.025em;color:var(--muted)}.fact b{display:block;font:850 11px var(--mono);margin-top:4px;overflow-wrap:anywhere}
+.rows{display:grid;gap:7px}.row{background:linear-gradient(145deg,#142838,#101e2b);border:1px solid var(--line);border-left:3px solid var(--cyan);border-radius:11px;padding:10px}.row-top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.row-title{font:850 11px var(--mono)}.row-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}.row-grid div{background:#0a1722;border-radius:7px;padding:7px;min-width:0}.row-grid span{display:block;color:var(--muted);font:800 7px var(--mono);text-transform:uppercase;letter-spacing:.03em}.row-grid b{display:block;font:850 10px var(--mono);margin-top:3px;overflow-wrap:anywhere}
+.chart{height:170px;margin-top:8px;position:relative}.chart svg{width:100%;height:100%;overflow:visible}.gridline{stroke:#294254;stroke-width:1}.line{fill:none;stroke:var(--cyan);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.axis{fill:var(--muted);font:9px var(--mono)}.empty{padding:15px;text-align:center;border:1px dashed #395260;border-radius:10px;color:var(--muted);font-size:10px;font-weight:700;background:#0d1b27}
+.rules{display:grid;gap:6px}.rule{background:#0d1c28;border:1px solid var(--line);padding:9px;border-radius:9px;color:var(--muted);font-size:9px;font-weight:700;line-height:1.5}.rule b{display:block;color:var(--text);font:850 9px var(--mono);margin-bottom:3px}
+details{margin-top:8px}summary{color:var(--cyan);cursor:pointer;font:850 9px var(--mono);padding:7px 0}.event{border-top:1px solid var(--line);padding:7px 0;font-size:9px;color:var(--muted)}.event b{color:var(--cyan);font:800 8px var(--mono)}
+footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15px 0 3px}
+@media(min-width:700px){body{padding-left:22px;padding-right:22px}.cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.facts{grid-template-columns:repeat(4,minmax(0,1fr))}.rows.two{grid-template-columns:repeat(2,minmax(0,1fr))}.window{padding:16px}.section{margin-top:17px}}
+@media(max-width:350px){body{padding-left:8px;padding-right:8px}.card,.window{padding:9px}.metric{font-size:17px}.fact{padding:7px}.badge{padding:6px 7px}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>BTC 5-minute bot</h1><p class="sub">Resting $0.70 entry · $0.99 take-profit · paper only</p></div>
+    <span id="badge" class="badge warn"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
+  </header>
+  <div id="status" class="status">Loading paper account…</div>
+
+  <section class="section" aria-label="Current BTC window">
+    <div class="head"><h2>Live window</h2><span id="timeLeft" class="small">—</span></div>
+    <article class="window">
+      <div class="window-top"><div class="window-title" id="windowTitle">Waiting for market</div><span id="entryStatus" class="chip wait">WAITING</span></div>
+      <div id="entryReason" class="reason">The bot checks best asks after the first minute.</div>
+      <div class="quotes">
+        <div class="quote"><div class="quote-name">UP · BEST ASK</div><div id="upAsk" class="quote-price">—</div><div id="upMeta" class="quote-meta">Book unavailable</div></div>
+        <div class="quote"><div class="quote-name">DOWN · BEST ASK</div><div id="downAsk" class="quote-price">—</div><div id="downMeta" class="quote-meta">Book unavailable</div></div>
+      </div>
+      <div class="facts">
+        <div class="fact"><span>Selected side</span><b id="selectedSide">—</b></div>
+        <div class="fact"><span>Resting order</span><b id="orderState">—</b></div>
+        <div class="fact"><span>Order size</span><b id="orderSize">—</b></div>
+        <div class="fact"><span>Fill confirmation</span><b>Best ask ≤ $0.69</b></div>
+      </div>
+    </article>
+  </section>
+
+  <section class="cards" aria-label="Paper account">
+    <article class="card metric-card"><div class="label">Closed capital</div><div id="closedCapital" class="metric">—</div><div id="closedMeta" class="meta">Starting capital $1,000.00</div></article>
+    <article class="card metric-card"><div class="label">Available cash</div><div id="cash" class="metric">—</div><div id="cashMeta" class="meta">After filled entry costs</div></article>
+    <article class="card metric-card"><div class="label">Realized P&amp;L</div><div id="realized" class="metric">—</div><div id="record" class="meta">0 closed trades</div></article>
+    <article class="card metric-card"><div class="label">Round net P&amp;L</div><div id="roundPnl" class="metric">—</div><div id="roundMeta" class="meta">—</div></article>
+    <article class="card metric-card"><div class="label">Longest loss streak</div><div id="lossStreak" class="metric">—</div><div id="lossStreakMeta" class="meta">Current: — completed losses</div></article>
+  </section>
+
+  <section class="section">
+    <div class="head"><h2>Open position</h2><span id="positionCount" class="small">0</span></div>
+    <div id="positions" class="rows"><div class="empty">No open positions</div></div>
+  </section>
+
+  <section class="section">
+    <div class="head"><h2>Current sizing round</h2><span id="roundLabel" class="small">—</span></div>
+    <article class="card">
+      <div class="facts" style="margin-top:0">
+        <div class="fact"><span>Base stake</span><b id="baseStake">—</b></div>
+        <div class="fact"><span>Size multiplier</span><b id="multiplier">—</b></div>
+        <div class="fact"><span>Next stake</span><b id="nextStake">—</b></div>
+        <div class="fact"><span>Consecutive wins</span><b id="misses">—</b></div>
+      </div>
+      <div id="roundReason" class="reason">Each completed win raises the next stake by 3×, up to two increases (9× base). A win at 9× or any loss resets sizing to base; break-even leaves it unchanged.</div>
+    </article>
+  </section>
+
+  <section class="section card">
+    <div class="head"><h2>Closed equity</h2><span id="curveMeta" class="small">Realized results only</span></div>
+    <div id="curve" class="chart"><div class="empty">Collecting equity points</div></div>
+  </section>
+
+  <section class="section">
+    <div class="head"><h2>Recent trades</h2><span id="tradeCount" class="small">0</span></div>
+    <div id="trades" class="rows"><div class="empty">No completed trades yet</div></div>
+  </section>
+
+  <section class="section card">
+    <div class="head"><h2>Strategy rules</h2></div>
+    <div class="rules">
+      <div class="rule"><b>Entry</b>After 1:00, keep monitoring both best asks until one side reaches $0.70 or the window ends. Place one resting buy limit at $0.70 on that side.</div>
+      <div class="rule"><b>Fill and take-profit</b>Confirm entry only when visible ask reaches $0.69 or lower. Rest a $0.99 sell; credit $1.00 per share when the visible bid reaches $0.99 with depth.</div>
+      <div class="rule"><b>Compounding and sizing</b>Base stake is 1% of closed capital, converted to shares. Each completed win raises the next stake by 3×, up to 9× base. A win at 9× or a completed loss resets to base; a break-even result leaves sizing unchanged. Profit-round accounting remains separate.</div>
+      <div class="rule"><b>Window end</b>Cancel unfilled entry orders. Positions without TP wait for official market resolution. Orders are simulated only; no live trading or maker rebates are used.</div>
+    </div>
+    <details><summary>Ledger reset and recent events</summary><div id="resetInfo" class="rule"></div><div id="events"></div></details>
+  </section>
+  <footer id="updated">Waiting for server</footer>
+</main>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var esc=function(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
+  var num=function(v){return v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))};
+  var money=function(v){return num(v)?'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—'};
+  var signed=function(v){if(!num(v))return'—';var n=Number(v);return(n>0?'+':n<0?'-':'')+money(Math.abs(n))};
+  var price=function(v){return num(v)?'$'+Number(v).toFixed(2):'—'};
+  var qty=function(v){return num(v)?Number(v).toLocaleString('en-US',{maximumFractionDigits:2}):'—'};
+  var cls=function(v){return!num(v)?'neutral':Number(v)>0?'positive':Number(v)<0?'negative':''};
+  var time=function(v){if(!num(v))return'—';try{return new Date(Number(v)).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}catch(e){return'—'}};
+  var set=function(id,value){if($(id))$(id).textContent=value==null?'—':String(value)};
+  function renderPositions(rows){
+    if(!rows.length){$('positions').innerHTML='<div class="empty">No open positions</div>';return}
+    $('positions').innerHTML=rows.slice(0,6).map(function(p){
+      return '<article class="row"><div class="row-top"><div class="row-title">'+esc(p.side)+' · '+esc(p.status)+'</div><span class="chip '+(p.status==='OPEN'?'live':'wait')+'">'+esc(p.takeProfitHit?'TP HIT':'TP $0.99')+'</span></div>'+
+        '<div class="row-grid"><div><span>Shares left</span><b>'+esc(qty(p.remainingShares))+'</b></div><div><span>Average entry</span><b>'+esc(price(p.averageEntryPrice))+'</b></div><div><span>Entry cost</span><b>'+esc(money(p.totalEntryCost))+'</b></div><div><span>Window</span><b>'+esc(time(p.windowStart))+'</b></div></div></article>';
+    }).join('');
+  }
+  function renderTrades(rows){
+    if(!rows.length){$('trades').innerHTML='<div class="empty">No completed trades yet</div>';return}
+    $('trades').innerHTML=rows.slice(0,8).map(function(t){
+      return '<article class="row"><div class="row-top"><div class="row-title">'+esc(t.side)+' · '+esc(t.outcome)+'</div><b class="'+esc(cls(t.realizedPnl))+'">'+esc(signed(t.realizedPnl))+'</b></div>'+
+        '<div class="row-grid"><div><span>Shares</span><b>'+esc(qty(t.entryShares))+'</b></div><div><span>Avg entry</span><b>'+esc(price(t.averageEntryPrice))+'</b></div><div><span>TP shares</span><b>'+esc(qty(t.takeProfitShares))+'</b></div><div><span>Closed</span><b>'+esc(time(t.closedAt))+'</b></div></div></article>';
+    }).join('');
+  }
+  function renderCurve(points){
+    var rows=(Array.isArray(points)?points:[]).filter(function(p){return num(p.at)&&num(p.equity)});
+    if(!rows.length){$('curve').innerHTML='<div class="empty">Collecting equity points</div>';return}
+    var w=680,h=160,pad=16,values=rows.map(function(p){return Number(p.equity)}),min=Math.min.apply(null,values),max=Math.max.apply(null,values);
+    if(max-min<.01){max+=1;min-=1}
+    var coords=rows.map(function(p,i){return {x:pad+i*(w-2*pad)/Math.max(1,rows.length-1),y:h-pad-(Number(p.equity)-min)*(h-2*pad)/(max-min)}});
+    var path=coords.map(function(p,i){return(i?'L':'M')+p.x.toFixed(1)+' '+p.y.toFixed(1)}).join(' ');
+    $('curve').innerHTML='<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="Closed capital curve"><line class="gridline" x1="'+pad+'" x2="'+(w-pad)+'" y1="'+(h/2)+'" y2="'+(h/2)+'"/><path class="line" d="'+path+'"/><text class="axis" x="'+pad+'" y="12">'+esc(money(max))+'</text><text class="axis" x="'+pad+'" y="'+(h-2)+'">'+esc(money(min))+'</text></svg>';
+    set('curveMeta',rows.length+' points · latest '+money(values[values.length-1]));
+  }
+  function render(s){
+    var a=s.account||{},r=s.round||{},w=s.currentWindow||{},q=w.quotes||{},order=w.order||{};
+    set('badgeText',String(s.status||'unknown').replaceAll('_',' ').toUpperCase());
+    $('badge').className='badge '+(s.status==='running'?'':'warn');
+    set('status',s.statusMessage||'');
+    set('closedCapital',money(a.closedCapital));set('closedMeta','Starting capital '+money(a.startingCapital));
+    set('cash',money(a.cash));set('cashMeta',(a.openPositions||0)+' open positions · '+(a.unmarkedPositions||0)+' unmarked');
+    set('realized',signed(a.realizedPnl));$('realized').className='metric '+cls(a.realizedPnl);
+    set('record',(a.totalTrades||0)+' closed trades · '+(a.wins||0)+' wins / '+(a.losses||0)+' losses');
+    var streak=s.lossStreak||{};
+    set('lossStreak',Number(streak.highest)||0);
+    set('lossStreakMeta','Current: '+(Number(streak.current)||0)+' completed losses');
+    set('roundPnl',signed(r.netPnl));$('roundPnl').className='metric '+cls(r.netPnl);
+    set('roundMeta','Round '+(r.id||'—')+' · '+(r.status||'—'));
+    set('windowTitle',w.marketTitle||'Waiting for market');
+    set('timeLeft',num(w.secondsRemaining)?Math.floor(Number(w.secondsRemaining)/60)+':'+String(Number(w.secondsRemaining)%60).padStart(2,'0')+' left':'—');
+    set('entryStatus',w.entryDecisionStatus||w.status||'WAITING');
+    $('entryStatus').className='chip '+(w.order?.status==='FILLED'||w.order?.status==='PARTIALLY_FILLED'?'live':'wait');
+    set('entryReason',w.reason||'Waiting for the 1-minute check.');
+    ['UP','DOWN'].forEach(function(side){
+      var quote=q[side]||{};
+      set(side==='UP'?'upAsk':'downAsk',price(quote.bestAsk));
+      set(side==='UP'?'upMeta':'downMeta',quote.status==='STALE_OR_MISSING'?'Stale or missing book':qty(quote.askSize)+' at best ask · '+(quote.ageMs==null?'—':Math.round(quote.ageMs/1000)+'s old'));
+    });
+    set('selectedSide',w.selectedSide||'—');
+    set('orderState',order.status||'No order');
+    set('orderSize',order.id?qty(order.filledShares)+' / '+qty(order.requestedShares)+' shares':'—');
+    set('roundLabel','Round '+(r.id||'—')+' · '+(r.status||'—'));
+    set('baseStake',money(r.baseStake));
+    set('multiplier','×'+(r.sizeMultiplier||1));
+    set('nextStake',money(r.nextStake));
+    set('misses',(r.consecutiveWins||0)+' / '+(r.maxWinIncreases||3));
+    set('roundReason',(r.takeProfitHits||0)+' TP hits · '+(r.noTpWindows||0)+' filled windows without TP · cumulative round P&L '+signed(r.netPnl));
+    set('positionCount',(s.positions||[]).length+' active');
+    set('tradeCount',(a.totalTrades||0)+' saved');
+    renderPositions(s.positions||[]);renderTrades(s.trades||[]);renderCurve(s.equityCurve||[]);
+    var reset=s.historyReset||{};
+    set('resetInfo',reset.archived
+      ?'Fresh $1,000 ledger. Archived '+(reset.previousTradeCount||0)+' earlier trades and '+(reset.previousOpenPositionCount||0)+' old positions to '+(reset.archiveName||'archive')+'.'
+      :'Fresh $1,000 ledger. No earlier ledger was found to archive.');
+    $('events').innerHTML=(s.events||[]).slice(0,12).map(function(e){return'<div class="event"><b>'+esc(e.type)+' · '+esc(time(e.at))+'</b><br>'+esc(e.message||e.reason||e.side||'')+'</div>'}).join('')||'<div class="empty">No events yet</div>';
+    set('updated','Updated '+new Date(Number(s.now)||Date.now()).toLocaleTimeString()+' · PAPER ONLY');
+  }
+  var loading=false;
+  async function poll(){if(loading)return;loading=true;try{var response=await fetch('/api/state',{cache:'no-store'});if(!response.ok)throw new Error('State endpoint returned '+response.status);render(await response.json())}catch(error){set('status','Dashboard connection error: '+error.message);$('badge').className='badge bad';set('badgeText','OFFLINE')}finally{loading=false}}
+  poll();setInterval(poll,2000);
+})();
+</script>
+</body>
+</html>

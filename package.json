@@ -1,14 +1,15 @@
 {
-  "name": "anyclaw-btc5m-side-lock-rungs-paper",
+  "name": "polymarket-btc-limit-martingale-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute first-trigger side-lock price-rung strategy",
-  "main": "server.js",
+  "description": "Paper-only BTC 5-minute binary limit-entry and recovery sizing strategy.",
+  "main": "index.js",
   "scripts": {
-    "start": "node server.js",
-    "test": "node --test test/btc-flat-200-bot.test.js test/paper-ledger-store.test.js test/ledger-migration.test.js"
+    "start": "node index.js",
+    "test": "node --test"
   },
-    "engines": {
+  "engines": {
     "node": ">=22"
-  }
+  },
+  "dependencies": {}
 }

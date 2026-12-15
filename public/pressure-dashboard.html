@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#081320">
+  <title>BTC Decision Model · Paper</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #07111d;
+      --panel: #101e30;
+      --panel-2: #15263b;
+      --line: #253a52;
+      --text: #f1f6ff;
+      --muted: #9db0c8;
+      --green: #33d69f;
+      --green-soft: #153b35;
+      --red: #ff6c83;
+      --red-soft: #442536;
+      --blue: #77b7ff;
+      --blue-soft: #1c3451;
+      --gold: #ffd36d;
+      --shadow: 0 16px 35px #0005;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--text);
+      background:
+        radial-gradient(900px 420px at 0% -10%, #173a61 0, transparent 65%),
+        radial-gradient(700px 360px at 100% 0%, #193b3c 0, transparent 65%),
+        var(--bg);
+    }
+    .shell { width: min(1100px, 100%); margin: 0 auto; padding: 18px 16px 54px; }
+    .topline, .row, .section-head, .side-head, .kv, .feed-row, .history-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .topline { margin: 2px 0 16px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-mark {
+      display: grid; place-items: center; width: 42px; height: 42px; border-radius: 14px;
+      color: #081320; font-weight: 950; background: linear-gradient(135deg, #69e7bc, #7cc3ff);
+      box-shadow: 0 7px 22px #43d7b033;
+    }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: 19px; letter-spacing: -.035em; }
+    .subtitle { color: var(--muted); font-size: 12px; margin-top: 4px; }
+    .status {
+      display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line);
+      border-radius: 999px; padding: 8px 11px; color: var(--muted); font-size: 11px;
+      font-weight: 800; letter-spacing: .04em; white-space: nowrap;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #8190a2; }
+    .status.good .dot { background: var(--green); box-shadow: 0 0 12px #33d69f99; }
+    .status.wait .dot { background: var(--gold); }
+    .status.bad .dot { background: var(--red); }
+    .hero {
+      position: relative; overflow: hidden; padding: 20px; border: 1px solid #3a6275;
+      border-radius: 22px; background: linear-gradient(125deg, #153747, #12263d 62%, #172a40);
+      box-shadow: var(--shadow);
+    }
+    .hero::after {
+      content: ""; position: absolute; width: 220px; height: 220px; right: -75px; top: -95px;
+      border-radius: 50%; background: #43dcac12; pointer-events: none;
+    }
+    .hero-top { position: relative; z-index: 1; display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+    .eyebrow { color: #9fead1; text-transform: uppercase; font-size: 10px; font-weight: 900; letter-spacing: .12em; }
+    .hero h2 { margin-top: 6px; font-size: clamp(21px, 5vw, 29px); letter-spacing: -.045em; }
+    .clock {
+      min-width: 86px; padding: 10px 12px; border-radius: 15px; text-align: center;
+      background: #06132166; border: 1px solid #ffffff1a;
+    }
+    .clock strong { display: block; font-size: 23px; font-variant-numeric: tabular-nums; }
+    .clock span { color: var(--muted); font-size: 9px; text-transform: uppercase; letter-spacing: .09em; }
+    .market-meta { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .chip { padding: 7px 9px; border-radius: 10px; color: #cad8e9; background: #07152280; font-size: 11px; }
+    .grid { display: grid; gap: 13px; }
+    .metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 14px 0; }
+    .metric, .panel, .side-card {
+      border: 1px solid var(--line); border-radius: 18px; background: #0f1d2d;
+      box-shadow: var(--shadow);
+    }
+    .metric { padding: 13px 14px; min-width: 0; }
+    .metric span, .label { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; font-weight: 800; }
+    .metric strong { display: block; margin-top: 6px; font-size: 19px; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+    .positive { color: var(--green) !important; }
+    .negative { color: var(--red) !important; }
+    .neutral { color: var(--gold) !important; }
+    .panel { padding: 17px; margin-top: 14px; }
+    .section-head { align-items: flex-start; margin-bottom: 14px; }
+    .section-head h2 { font-size: 15px; letter-spacing: -.02em; }
+    .section-head p { color: var(--muted); font-size: 11px; line-height: 1.5; margin-top: 4px; }
+    .feed-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .feed-card { padding: 13px; border: 1px solid var(--line); border-radius: 14px; background: #091725; }
+    .feed-card strong { display: block; margin-top: 7px; font-size: 19px; font-variant-numeric: tabular-nums; }
+    .feed-card small { color: var(--muted); display: block; margin-top: 5px; line-height: 1.45; }
+    .feed-card .feed-tag { color: var(--blue); font-weight: 850; font-size: 10px; }
+    .feed-card .feed-bias { font-size: 19px; font-weight: 950; }
+    .feed-card .feed-bias.up { color: var(--green); }
+    .feed-card .feed-bias.down { color: var(--red); }
+    .prob-grid, .position-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .prob-card, .side-card { padding: 16px; }
+    .prob-card { border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(150deg, #14263b, #0b1725); }
+    .side-card.up { border-color: #1a6e58; background: linear-gradient(150deg, #133b38, #0e1d2a); }
+    .side-card.down { border-color: #773d56; background: linear-gradient(150deg, #3d2035, #111d2c); }
+    .side-head { margin-bottom: 12px; }
+    .side-name { font-size: 13px; font-weight: 950; letter-spacing: .06em; }
+    .side-head .book { color: var(--muted); text-align: right; font-size: 10px; line-height: 1.5; }
+    .big-number { font-size: 31px; font-weight: 950; letter-spacing: -.055em; line-height: 1; font-variant-numeric: tabular-nums; }
+    .side-card.up .big-number { color: #66e6b8; }
+    .side-card.down .big-number { color: #ff92a4; }
+    .prob-caption { color: var(--muted); font-size: 11px; margin-top: 7px; }
+    .bar { height: 7px; border-radius: 9px; overflow: hidden; background: #26384a; margin-top: 12px; }
+    .bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #49d5a5, #74bbff); }
+    .side-card.down .bar i { background: linear-gradient(90deg, #ff778a, #ffa96a); }
+    .book-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 14px; }
+    .book-cell { padding: 8px; border-radius: 10px; background: #07152288; }
+    .book-cell span { display: block; color: var(--muted); font-size: 9px; text-transform: uppercase; letter-spacing: .07em; }
+    .book-cell strong { display: block; margin-top: 4px; font-size: 14px; font-variant-numeric: tabular-nums; }
+    .position-summary { margin-top: 13px; padding-top: 12px; border-top: 1px solid #ffffff18; }
+    .position-summary .shares { font-size: 19px; font-weight: 950; }
+    .position-summary .small-line { color: var(--muted); font-size: 11px; margin-top: 5px; }
+    .question-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .question {
+      min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: #0a1725;
+    }
+    .question.yes { border-color: #28765e; background: linear-gradient(135deg, #12382f, #0b1927); }
+    .question.no { border-color: #35465b; }
+    .question.warn { border-color: #856c37; background: linear-gradient(135deg, #392f1d, #101b28); }
+    .question-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .question strong { font-size: 11px; line-height: 1.4; }
+    .answer { padding: 4px 7px; border-radius: 8px; color: #b7c7d8; background: #27384b; font-size: 9px; font-weight: 950; }
+    .question.yes .answer { color: #86f0ca; background: #1d5847; }
+    .question.warn .answer { color: #ffe092; background: #594722; }
+    .question p { color: #bfcede; font-size: 11px; line-height: 1.5; margin-top: 7px; overflow-wrap: anywhere; }
+    .data-strip { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+    .data-pill { color: var(--muted); border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; font-size: 10px; }
+    .history-list { display: grid; gap: 8px; }
+    .history-item { border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; background: #0a1725; }
+    .history-head strong { font-size: 11px; }
+    .history-head time { color: var(--muted); font-size: 10px; }
+    .history-item p { color: #b4c4d6; margin-top: 6px; font-size: 11px; line-height: 1.45; }
+    .trade-list { display: grid; gap: 9px; }
+    .trade-card { padding: 13px; border: 1px solid var(--line); border-left: 4px solid #68798d; border-radius: 13px; background: #0a1725; }
+    .trade-card.win { border-left-color: var(--green); background: linear-gradient(100deg, #12372e, #0a1725 70%); }
+    .trade-card.loss { border-left-color: var(--red); background: linear-gradient(100deg, #3c202b, #0a1725 70%); }
+    .trade-title { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .trade-title strong { font-size: 13px; }
+    .trade-title time { color: var(--muted); font-size: 10px; }
+    .trade-badge { border-radius: 999px; padding: 5px 8px; font-size: 9px; font-weight: 950; letter-spacing: .06em; }
+    .trade-badge.win { color: #9bf3d0; background: #1b5745; }
+    .trade-badge.loss { color: #ffb4bf; background: #602d3c; }
+    .trade-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin-top: 11px; }
+    .trade-cell { min-width: 0; padding: 8px; border-radius: 9px; background: #06132188; }
+    .trade-cell span { display: block; color: var(--muted); font-size: 9px; text-transform: uppercase; letter-spacing: .05em; }
+    .trade-cell strong { display: block; margin-top: 4px; font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .trade-note { margin-top: 9px; color: var(--muted); font-size: 10px; line-height: 1.4; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; min-width: 560px; font-size: 11px; }
+    th { color: var(--muted); font-size: 9px; text-align: left; text-transform: uppercase; letter-spacing: .07em; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid #223247; white-space: nowrap; }
+    td { color: #e0e9f4; }
+    .empty { padding: 18px; color: var(--muted); text-align: center; border: 1px dashed var(--line); border-radius: 12px; font-size: 12px; }
+    .details { color: var(--muted); font-size: 11px; line-height: 1.65; }
+    .details ul { margin: 10px 0 0; padding-left: 18px; }
+    .details li { margin: 5px 0; }
+    .footer { padding: 18px 4px 0; color: #71839a; font-size: 10px; text-align: center; line-height: 1.5; }
+    .spark { display: block; width: 100%; height: 54px; margin-top: 8px; }
+    .muted { color: var(--muted); }
+    .small { font-size: 10px; }
+    @media (max-width: 680px) {
+      .shell { padding: 12px 11px 38px; }
+      .topline { align-items: flex-start; }
+      .status { padding: 7px 9px; font-size: 9px; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .metric { padding: 11px; }
+      .metric strong { font-size: 17px; }
+      .hero { padding: 16px; border-radius: 18px; }
+      .panel { padding: 13px; border-radius: 16px; }
+      .question-grid { grid-template-columns: 1fr; }
+      .prob-grid, .position-grid { gap: 8px; }
+      .prob-card, .side-card { padding: 12px; }
+      .trade-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .big-number { font-size: 27px; }
+      .book-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+      .book-cell { padding: 7px 6px; }
+      .book-cell strong { font-size: 12px; }
+    }
+    @media (max-width: 390px) {
+      .prob-grid, .position-grid { grid-template-columns: 1fr; }
+      .hero-top { align-items: center; }
+      h1 { font-size: 17px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="topline">
+      <div class="brand">
+        <div class="brand-mark">B</div>
+        <div>
+          <h1>BTC Decision Model</h1>
+          <p class="subtitle">5-minute paper trading · independent UP / DOWN</p>
+        </div>
+      </div>
+      <div id="status" class="status wait"><i class="dot"></i><span>CONNECTING</span></div>
+    </header>
+
+    <section class="hero" aria-label="Current BTC market">
+      <div class="hero-top">
+        <div>
+          <div class="eyebrow">Current BTC 5-minute window</div>
+          <h2 id="marketTitle">Finding the active market…</h2>
+        </div>
+        <div class="clock"><strong id="countdown">--:--</strong><span>remaining</span></div>
+      </div>
+      <div class="market-meta">
+        <span class="chip" id="windowState">Market discovery</span>
+        <span class="chip" id="marketSlug">Waiting for market</span>
+      </div>
+    </section>
+
+    <section class="grid metrics" aria-label="Paper account summary">
+      <div class="metric"><span>Paper equity</span><strong id="equity">$—</strong></div>
+      <div class="metric"><span>Cash available</span><strong id="cash">$—</strong></div>
+      <div class="metric"><span>Realized P&amp;L</span><strong id="realized">$—</strong></div>
+      <div class="metric"><span>Floating P&amp;L</span><strong id="floating">$—</strong></div>
+    </section>
+
+    <section class="panel" aria-label="Live data feeds">
+      <div class="section-head">
+        <div><h2>Closed-candle context</h2><p>Previous completed BTC candles choose direction. CLOB prices are used for order pricing and position value only.</p></div>
+        <span id="nextReview" class="chip">Next review —</span>
+      </div>
+      <div class="feed-grid">
+        <div class="feed-card">
+          <span class="feed-tag">LIVE BTC SPOT · DISPLAY ONLY</span>
+          <strong id="btcPrice">$—</strong>
+          <small id="btcContext">Not used in the directional score</small>
+        </div>
+        <div class="feed-card">
+          <span class="feed-tag">5-MINUTE LOOKBACK · 6 CLOSED</span>
+          <strong class="feed-bias" id="candle5mBias">WAITING</strong>
+          <small id="candle5mDetail">Loading candle history</small>
+        </div>
+        <div class="feed-card">
+          <span class="feed-tag">15-MINUTE LOOKBACK · 4 CLOSED</span>
+          <strong class="feed-bias" id="candle15mBias">WAITING</strong>
+          <small id="candle15mDetail">Loading candle history</small>
+        </div>
+        <div class="feed-card">
+          <span class="feed-tag">1-HOUR LOOKBACK · 2 CLOSED</span>
+          <strong class="feed-bias" id="candle1hBias">WAITING</strong>
+          <small id="candle1hDetail">Loading candle history</small>
+        </div>
+      </div>
+      <div class="data-strip">
+        <span class="data-pill" id="binanceStatus">Binance candles: —</span>
+        <span class="data-pill" id="clobStatus">Polymarket CLOB: —</span>
+        <span class="data-pill" id="candlesStatus">Candle history: —</span>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Model probabilities">
+      <div class="section-head">
+        <div><h2>Model estimate</h2><p>Directional estimate, not a calibrated guarantee.</p></div>
+        <span id="modelReadiness" class="chip">Waiting for review</span>
+      </div>
+      <div class="grid prob-grid">
+        <div class="prob-card">
+          <div class="side-head"><span class="side-name">UP</span><span class="book" id="upModelBook">Best bid — · ask —</span></div>
+          <div class="big-number" id="upProbability">—%</div>
+          <div class="prob-caption" id="upEdge">Net edge —</div>
+          <div class="bar"><i id="upBar" style="width:50%"></i></div>
+        </div>
+        <div class="prob-card">
+          <div class="side-head"><span class="side-name">DOWN</span><span class="book" id="downModelBook">Best bid — · ask —</span></div>
+          <div class="big-number" id="downProbability">—%</div>
+          <div class="prob-caption" id="downEdge">Net edge —</div>
+          <div class="bar"><i id="downBar" style="width:50%"></i></div>
+        </div>
+      </div>
+      <div id="scoreComponents" class="data-strip"></div>
+    </section>
+
+    <section class="panel" aria-label="Current positions">
+      <div class="section-head">
+        <div><h2>Current positions</h2><p>Each side is managed separately. Unsold shares go to resolution at window end.</p></div>
+        <span id="positionCount" class="chip">0 open</span>
+      </div>
+      <div class="grid position-grid">
+        <article class="side-card up">
+          <div class="side-head"><span class="side-name">UP POSITION</span><span class="book" id="upPositionStatus">EMPTY</span></div>
+          <div class="shares" id="upShares">0 shares</div>
+          <div class="book-grid">
+            <div class="book-cell"><span>Avg all-in</span><strong id="upAvg">—</strong></div>
+            <div class="book-cell"><span>Cost</span><strong id="upCost">—</strong></div>
+            <div class="book-cell"><span>Floating</span><strong id="upPnl">—</strong></div>
+          </div>
+          <div class="position-summary"><div class="small-line" id="upPositionDetail">No active UP shares</div></div>
+        </article>
+        <article class="side-card down">
+          <div class="side-head"><span class="side-name">DOWN POSITION</span><span class="book" id="downPositionStatus">EMPTY</span></div>
+          <div class="shares" id="downShares">0 shares</div>
+          <div class="book-grid">
+            <div class="book-cell"><span>Avg all-in</span><strong id="downAvg">—</strong></div>
+            <div class="book-cell"><span>Cost</span><strong id="downCost">—</strong></div>
+            <div class="book-cell"><span>Floating</span><strong id="downPnl">—</strong></div>
+          </div>
+          <div class="position-summary"><div class="small-line" id="downPositionDetail">No active DOWN shares</div></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Closed trade history">
+      <div class="section-head">
+        <div><h2>Closed trade history</h2><p>Entry, exit, fees, and final net result for each completed position.</p></div>
+      </div>
+      <div id="tradeHistory" class="trade-list"><div class="empty">Completed trades will show entry and exit prices here.</div></div>
+    </section>
+
+    <section class="panel" aria-label="Model questions and answers">
+      <div class="section-head">
+        <div><h2>Why the model acted</h2><p id="reviewTime">The model records eight explicit answers per review.</p></div>
+        <span id="reviewAction" class="chip">No decision yet</span>
+      </div>
+      <div id="questionGrid" class="question-grid">
+        <div class="empty">Waiting for the first live model review.</div>
+      </div>
+      <div id="dataReasons" class="data-strip"></div>
+    </section>
+
+    <section class="panel" aria-label="Recent model reviews">
+      <div class="section-head">
+        <div><h2>Recent 15-second reviews</h2><p>Each review stores the model’s estimate, reasons, and any paper orders.</p></div>
+      </div>
+      <div id="reviewHistory" class="history-list"><div class="empty">No reviews yet.</div></div>
+    </section>
+
+    <section class="panel" aria-label="Recent paper orders">
+      <div class="section-head">
+        <div><h2>Recent paper orders</h2><p>Visible-book sweeps with modeled taker fees.</p></div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Time</th><th>Action</th><th>Side</th><th>Shares</th><th>Fill price</th><th>Fees</th><th>Status</th></tr></thead>
+          <tbody id="orderRows"><tr><td colspan="7" class="muted">No paper orders yet.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Recent activity">
+      <div class="section-head">
+        <div><h2>Recent activity</h2><p>Model actions and official outcomes.</p></div>
+      </div>
+      <div id="eventRows" class="history-list"><div class="empty">No activity yet.</div></div>
+    </section>
+
+    <section class="panel" aria-labelledby="strategyHeading">
+      <div class="section-head"><div><h2 id="strategyHeading">How this paper strategy works</h2><p>These rules are visible so each decision can be audited.</p></div></div>
+      <div id="strategyDetails" class="details">
+        <ul>
+          <li>BTC 5-minute windows only. Review the model every 15 seconds.</li>
+          <li>Estimate direction from the last 6 closed 5m candles (65% weight), 4 closed 15m candles (25%), and 2 closed 1h candles (10%).</li>
+          <li>Only candle OHLC is used for direction. No Polymarket order-flow pressure, buy/sell volume, or live BTC tick is part of the directional score.</li>
+          <li>Polymarket CLOB UP/DOWN prices and visible book levels are used for order pricing, simulated execution, fees, and position valuation—not to decide direction.</li>
+          <li>Use a 50-share visible-ask sweep only when the estimate is at least 58%, full-size depth is available, and estimated net edge after taker fees is at least $0.05/share.</li>
+          <li>UP and DOWN positions are independent. The model may add 50 shares on each qualifying review.</li>
+          <li>Never sell at an estimated net loss. A losing side stays open while an opposite side can enter; sell only when the model favors an exit and the visible-bid sweep is profitable after fees. No fixed TP or SL.</li>
+          <li>Any unsold position goes to official resolution of the market. Live order execution is disabled.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer class="footer">PAPER ONLY. Probabilities are experimental and uncalibrated; simulated fills depend on visible depth and modeled fees.</footer>
+  </main>
+
+  <script>
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[character]);
+    const usd = (value, digits = 2) => {
+      if (value == null || value === '') return '—';
+      const amount = Number(value);
+      if (!Number.isFinite(amount)) return '—';
+      const formatted = Math.abs(amount).toLocaleString(undefined, {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      });
+      return `${amount < 0 ? '-' : ''}$${formatted}`;
+    };
+    const shares = (value) => Number.isFinite(Number(value))
+      ? `${Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })} shares` : '—';
+    const pct = (value) => value != null && value !== '' && Number.isFinite(Number(value))
+      ? `${(Number(value) * 100).toFixed(1)}%` : '—';
+    const clsPnl = (value) => Number(value) > 0 ? 'positive' : Number(value) < 0 ? 'negative' : 'neutral';
+    const fmtTime = (value) => Number.isFinite(Number(value))
+      ? new Date(Number(value)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
+    const label = (value) => String(value || '').replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+
+    function updateCountdown(market, now) {
+      if (!market || !Number.isFinite(Number(market.end))) { $('countdown').textContent = '--:--'; return; }
+      const seconds = Math.max(0, Math.ceil((Number(market.end) - Number(now)) / 1000));
+      $('countdown').textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+    }
+
+    function setStatus(state) {
+      const status = $('status');
+      const ready = state.status === 'RUNNING'
+        && state.modelEngine?.historyStatus === 'READY'
+        && state.websocket?.status === 'CONNECTED';
+      const bad = state.status === 'ERROR' || state.status === 'STOPPED';
+      status.className = `status ${ready ? 'good' : bad ? 'bad' : 'wait'}`;
+      status.querySelector('span').textContent = ready ? 'LIVE DATA · PAPER' : bad ? state.status : 'WAITING FOR FEEDS';
+    }
+
+    function renderPosition(side, stats) {
+      const prefix = side.toLowerCase();
+      const sharesValue = Number(stats?.shares || 0);
+      $(prefix + 'Shares').textContent = shares(sharesValue);
+      $(prefix + 'Avg').textContent = usd(stats?.allInAverageCost, 4);
+      $(prefix + 'Cost').textContent = usd(stats?.totalCost + (stats?.entryFees || 0));
+      $(prefix + 'Pnl').textContent = usd(stats?.unrealizedPnl);
+      $(prefix + 'Pnl').className = clsPnl(stats?.unrealizedPnl);
+      $(prefix + 'PositionStatus').textContent = sharesValue > 0 ? `${stats.openPositionCount} OPEN` : 'EMPTY';
+      $(prefix + 'PositionDetail').textContent = sharesValue > 0
+        ? `${stats.openPositionCount} entry${stats.openPositionCount === 1 ? '' : 'ies'} · ${usd(stats.totalCost)} gross cost · ${usd(stats.entryFees)} entry fees`
+        : `No active ${side} shares`;
+    }
+
+    function renderQuestions(review) {
+      const grid = $('questionGrid');
+      if (!review?.questions) {
+        grid.innerHTML = '<div class="empty">Waiting for the first live model review.</div>';
+        return;
+      }
+      const order = ['buyUP', 'avoidUP', 'holdUP', 'sellUP', 'buyDOWN', 'avoidDOWN', 'holdDOWN', 'sellDOWN'];
+      grid.innerHTML = order.map((key) => {
+        const item = review.questions[key];
+        if (!item) return '';
+        const yes = item.answer === 'YES';
+        const prompt = esc(item.prompt);
+        const reason = esc(item.reason);
+        const answer = esc(item.answer);
+        const warn = key.startsWith('sell') && yes;
+        return `<article class="question ${warn ? 'warn' : yes ? 'yes' : 'no'}">
+          <div class="question-top"><strong>${prompt}</strong><span class="answer">${answer}</span></div>
+          <p>${reason}</p>
+        </article>`;
+      }).join('');
+      $('reviewTime').textContent = `Reviewed ${fmtTime(review.at)} · ${Math.ceil(review.secondsRemaining)} seconds remained`;
+      $('reviewAction').textContent = review.actions?.length
+        ? review.actions.map((action) => `${action.type} ${action.side} ${shares(action.shares)}`).join(' · ')
+        : 'NO ORDER';
+      $('modelReadiness').textContent = review.data?.ready
+        ? 'INPUTS READY'
+        : `WAITING · ${review.data?.reasons?.length || 1} CHECKS`;
+      $('dataReasons').innerHTML = (review.data?.reasons || []).map((reason) =>
+        `<span class="data-pill">${esc(reason)}</span>`).join('');
+    }
+
+    function renderReviews(reviews) {
+      const target = $('reviewHistory');
+      const list = (reviews || []).slice(0, 8);
+      if (!list.length) { target.innerHTML = '<div class="empty">No reviews yet.</div>'; return; }
+      target.innerHTML = list.map((review) => {
+        const actions = review.actions?.length
+          ? review.actions.map((action) => `${action.type} ${action.side} ${Number(action.shares).toFixed(2)} shares`).join(' · ')
+          : 'No order';
+        return `<article class="history-item">
+          <div class="history-head"><strong>UP ${pct(review.probabilityUp)} · DOWN ${pct(review.probabilityDown)}</strong><time>${fmtTime(review.at)}</time></div>
+          <p>${esc(actions)} · ${review.data?.ready ? 'inputs ready' : 'waiting for data'}</p>
+        </article>`;
+      }).join('');
+    }
+
+    function renderOrders(orders) {
+      const rows = (orders || []).slice(0, 30);
+      $('orderRows').innerHTML = rows.length ? rows.map((order) =>
+        `<tr>
+          <td>${fmtTime(order.placedAt)}</td>
+          <td>${esc(label(order.action))}</td>
+          <td>${esc(order.side)}</td>
+          <td>${Number(order.filledShares || 0).toFixed(2)} / ${Number(order.requestedShares || 0).toFixed(2)}</td>
+          <td>${usd(order.fillPrice, 4)}</td>
+          <td>${usd(order.fees)}</td>
+          <td>${esc(label(order.status))}</td>
+        </tr>`).join('') : '<tr><td colspan="7" class="muted">No paper orders yet.</td></tr>';
+    }
+
+    function renderTradeHistory(trades) {
+      const target = $('tradeHistory');
+      const rows = (trades || []).slice(0, 30);
+      if (!rows.length) {
+        target.innerHTML = '<div class="empty">Completed trades will show entry and exit prices here.</div>';
+        return;
+      }
+      target.innerHTML = rows.map((trade) => {
+        const winning = Number(trade.realizedPnl) >= 0;
+        const outcome = winning ? 'WIN' : 'LOSS';
+        const totalFees = Number(trade.entryFees || 0) + Number(trade.exitFees || 0);
+        const stateLabel = trade.status === 'MODEL_SOLD' ? 'MODEL EXIT' : 'RESOLVED';
+        return `<article class="trade-card ${winning ? 'win' : 'loss'}">
+          <div class="trade-title">
+            <strong>${esc(trade.side)} · ${shares(trade.shares)}</strong>
+            <span class="trade-badge ${winning ? 'win' : 'loss'}">${outcome}</span>
+          </div>
+          <div class="trade-grid">
+            <div class="trade-cell"><span>Entry price</span><strong>${usd(trade.entryPrice, 4)}</strong></div>
+            <div class="trade-cell"><span>Exit price</span><strong>${usd(trade.exitPrice, 4)}</strong></div>
+            <div class="trade-cell"><span>Net P&amp;L</span><strong class="${clsPnl(trade.realizedPnl)}">${usd(trade.realizedPnl)}</strong></div>
+            <div class="trade-cell"><span>Total fees</span><strong>${usd(totalFees)}</strong></div>
+          </div>
+          <p class="trade-note">${stateLabel} · Opened ${fmtTime(trade.entryAt)} · Closed ${fmtTime(trade.exitAt)} · ${esc(label(trade.exitReason))}</p>
+        </article>`;
+      }).join('');
+    }
+
+    function renderEvents(events) {
+      const rows = (events || []).slice(0, 8);
+      $('eventRows').innerHTML = rows.length ? rows.map((event) =>
+        `<article class="history-item">
+          <div class="history-head"><strong class="${event.outcome === 'good' ? 'positive' : event.outcome === 'bad' ? 'negative' : ''}">${esc(label(event.type))}</strong><time>${fmtTime(event.time)}</time></div>
+          <p>${esc(event.message)}</p>
+        </article>`).join('') : '<div class="empty">No activity yet.</div>';
+    }
+
+    function renderCandleContext(timeframe, summary) {
+      const prefix = timeframe === '1h' ? '1h' : timeframe;
+      const bias = summary?.bias || 'WAITING';
+      const score = summary?.score;
+      const weightedReturn = summary?.weightedReturn;
+      $(`candle${prefix}Bias`).textContent = bias;
+      $(`candle${prefix}Bias`).className = `feed-bias ${bias.toLowerCase()}`;
+      $(`candle${prefix}Detail`).textContent = score == null
+        ? `Waiting for ${summary?.required ?? 'required'} closed candles`
+        : `${summary.count}/${summary.required} candles · weighted move ${weightedReturn >= 0 ? '+' : ''}${(weightedReturn * 100).toFixed(3)}% · score ${(score * 100).toFixed(0)}`;
+    }
+
+    function render(state) {
+      if (!state || !state.account) return;
+      setStatus(state);
+      const market = state.markets?.find((item) => item.asset === 'BTC' && item.timeframe === '5m');
+      $('marketTitle').textContent = market?.title || 'BTC 5-minute market loading';
+      $('marketSlug').textContent = market?.slug || 'Waiting for current market';
+      $('windowState').textContent = market ? label(market.marketStatus) : state.statusReason || 'Market discovery';
+      updateCountdown(market, state.now);
+
+      $('equity').textContent = usd(state.account.equity);
+      $('cash').textContent = usd(state.account.availableCash);
+      $('realized').textContent = usd(state.account.realizedPnl);
+      $('realized').className = clsPnl(state.account.realizedPnl);
+      $('floating').textContent = usd(state.account.unrealizedPnl);
+      $('floating').className = clsPnl(state.account.unrealizedPnl);
+
+      const engine = state.modelEngine || {};
+      $('btcPrice').textContent = usd(engine.price, 2);
+      $('btcContext').textContent = 'Display only · live spot is not part of the model score';
+      renderCandleContext('5m', engine.candleContexts?.['5m']);
+      renderCandleContext('15m', engine.candleContexts?.['15m']);
+      renderCandleContext('1h', engine.candleContexts?.['1h']);
+      $('binanceStatus').textContent = `Binance candle history: ${engine.historyStatus || '—'}`;
+      $('clobStatus').textContent = `Polymarket CLOB: ${state.websocket?.status || '—'}`;
+      $('candlesStatus').textContent = `Lookback ready: 5m ${engine.candleCounts?.['5m'] || 0}/6 · 15m ${engine.candleCounts?.['15m'] || 0}/4 · 1h ${engine.candleCounts?.['1h'] || 0}/2`;
+      const next = Number(engine.nextReviewAt);
+      $('nextReview').textContent = Number.isFinite(next)
+        ? next > state.now ? `Next review in ${Math.ceil((next - state.now) / 1000)}s` : 'Review due'
+        : 'Next review —';
+
+      const review = engine.latestReview;
+      if (review) {
+        $('upProbability').textContent = pct(review.probabilityUp);
+        $('downProbability').textContent = pct(review.probabilityDown);
+        $('upBar').style.width = `${Math.max(2, Math.min(98, Number(review.probabilityUp ?? 0.5) * 100))}%`;
+        $('downBar').style.width = `${Math.max(2, Math.min(98, Number(review.probabilityDown ?? 0.5) * 100))}%`;
+        for (const side of ['UP', 'DOWN']) {
+          const candidate = review.sides?.[side];
+          const prefix = side.toLowerCase();
+          const marketSide = market?.sideStates?.[side];
+          $(`${prefix}ModelBook`).textContent = `Best bid ${usd(marketSide?.bestBid, 3)} · ask ${usd(marketSide?.bestAsk, 3)}`;
+          $(`${prefix}Edge`).textContent = `Net edge ${candidate?.netEdgePerShare == null ? '—' : usd(candidate.netEdgePerShare, 3)} / share · ${candidate?.fullSizeVisible ? '50-share depth ready' : 'depth incomplete'}`;
+        }
+        $('scoreComponents').innerHTML = (review.estimate?.components || []).map((item) =>
+          `<span class="data-pill">${esc(item.timeframe)} · ${(Number(item.weight) * 100).toFixed(0)}% weight · ${item.score == null ? 'waiting' : `${(Number(item.score) * 100).toFixed(0)} score`}</span>`).join('');
+      } else {
+        $('upProbability').textContent = '—%';
+        $('downProbability').textContent = '—%';
+        $('upEdge').textContent = 'No model review yet';
+        $('downEdge').textContent = 'No model review yet';
+      }
+
+      renderPosition('UP', engine.sides?.UP || {});
+      renderPosition('DOWN', engine.sides?.DOWN || {});
+      $('positionCount').textContent = `${state.account.openPositions || 0} open · ${state.account.pendingResolution || 0} resolving`;
+      renderQuestions(review);
+      renderReviews(engine.recentReviews);
+      renderTradeHistory(engine.tradeHistory);
+      renderOrders(state.orders);
+      renderEvents(state.events);
+    }
+
+    async function refresh() {
+      try {
+        const response = await fetch(`/api/state?ts=${Date.now()}`, { cache: 'no-store' });
+        if (!response.ok) throw new Error(`State request returned ${response.status}`);
+        render(await response.json());
+      } catch (error) {
+        $('status').className = 'status bad';
+        $('status').querySelector('span').textContent = 'DASHBOARD RECONNECTING';
+      }
+    }
+    refresh();
+    setInterval(refresh, 1000);
+  </script>
+</body>
+</html>

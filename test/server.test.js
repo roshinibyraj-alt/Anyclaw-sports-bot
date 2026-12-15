@@ -7,7 +7,7 @@ const startServer = require('../server');
 test('state endpoint returns the current paper strategy without caching', async (t) => {
   const expected = {
     mode: 'PAPER ONLY',
-    strategy: { id: 'polymarket-btc-5m-limit-70-tp-99-antimartingale-v1' },
+    strategy: { id: 'polymarket-btc-5m-limit-70-tp-99-flat-200-v1' },
     status: 'running',
   };
   const server = startServer({ snapshot: () => expected }, 0);
@@ -55,11 +55,15 @@ test('dashboard shows the new limit-entry rules, current state, and equity chart
   assert.match(html, /BTC 5-minute bot/);
   assert.match(html, /Closed equity/);
   assert.match(html, /renderCurve/);
-  assert.match(html, /Resting \$0\.70 entry/);
+  assert.match(html, /resting \$0\.70 entry/i);
   assert.match(html, /visible ask reaches \$0\.69 or lower/i);
   assert.match(html, /monitoring both best asks until one side reaches \$0\.70 or the window ends/i);
-  assert.match(html, /1% of closed capital/);
-  assert.match(html, /Each completed win raises the next stake by 3×/);
+  assert.match(html, /Flat 200 shares/);
+  assert.match(html, /exactly 200 shares/);
+  assert.match(html, /\$140 entry cost/);
+  assert.match(html, /cash is below \$140/);
+  assert.match(html, /Wins and losses never change the size/);
+  assert.doesNotMatch(html, /anti-martingale|3×|9×/i);
   assert.match(html, /Longest loss streak/);
   assert.match(html, /lossStreakMeta/);
   assert.match(html, /take-profit/);

@@ -1,8 +1,8 @@
 {
-  "name": "polymarket-btc-limit-martingale-paper",
+  "name": "anyclaw-polymarket-btc-flat-200-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute binary limit-entry and recovery sizing strategy.",
+  "description": "Paper-only Polymarket BTC 5-minute strategy with fixed 200-share entries.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

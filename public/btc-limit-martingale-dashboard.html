@@ -29,7 +29,7 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
 <body>
 <main>
   <header>
-    <div><h1>BTC 5-minute bot</h1><p class="sub">Resting $0.70 entry · $0.99 take-profit · paper only</p></div>
+    <div><h1>BTC 5-minute bot</h1><p class="sub">Flat 200 shares · resting $0.70 entry · $0.99 take-profit · paper only</p></div>
     <span id="badge" class="badge warn"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
   </header>
   <div id="status" class="status">Loading paper account…</div>
@@ -66,15 +66,15 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
   </section>
 
   <section class="section">
-    <div class="head"><h2>Current sizing round</h2><span id="roundLabel" class="small">—</span></div>
+    <div class="head"><h2>Fixed sizing</h2><span id="roundLabel" class="small">—</span></div>
     <article class="card">
       <div class="facts" style="margin-top:0">
-        <div class="fact"><span>Base stake</span><b id="baseStake">—</b></div>
-        <div class="fact"><span>Size multiplier</span><b id="multiplier">—</b></div>
-        <div class="fact"><span>Next stake</span><b id="nextStake">—</b></div>
-        <div class="fact"><span>Consecutive wins</span><b id="misses">—</b></div>
+        <div class="fact"><span>Shares per entry</span><b id="sharesPerEntry">200</b></div>
+        <div class="fact"><span>Entry cost</span><b id="entryCost">$140.00</b></div>
+        <div class="fact"><span>Entry limit</span><b id="entryLimit">$0.70</b></div>
+        <div class="fact"><span>TP payout</span><b id="tpPayout">$1.00/share</b></div>
       </div>
-      <div id="roundReason" class="reason">Each completed win raises the next stake by 3×, up to two increases (9× base). A win at 9× or any loss resets sizing to base; break-even leaves it unchanged.</div>
+      <div id="roundReason" class="reason">Every trade requests 200 shares. Wins, losses, and profit rounds do not change the share count.</div>
     </article>
   </section>
 
@@ -93,7 +93,7 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
     <div class="rules">
       <div class="rule"><b>Entry</b>After 1:00, keep monitoring both best asks until one side reaches $0.70 or the window ends. Place one resting buy limit at $0.70 on that side.</div>
       <div class="rule"><b>Fill and take-profit</b>Confirm entry only when visible ask reaches $0.69 or lower. Rest a $0.99 sell; credit $1.00 per share when the visible bid reaches $0.99 with depth.</div>
-      <div class="rule"><b>Compounding and sizing</b>Base stake is 1% of closed capital, converted to shares. Each completed win raises the next stake by 3×, up to 9× base. A win at 9× or a completed loss resets to base; a break-even result leaves sizing unchanged. Profit-round accounting remains separate.</div>
+      <div class="rule"><b>Fixed sizing</b>Every qualifying order requests exactly 200 shares at the $0.70 limit, for a $140 entry cost. Wins and losses never change the size; if available cash is below $140, the bot skips the order.</div>
       <div class="rule"><b>Window end</b>Cancel unfilled entry orders. Positions without TP wait for official market resolution. Orders are simulated only; no live trading or maker rebates are used.</div>
     </div>
     <details><summary>Ledger reset and recent events</summary><div id="resetInfo" class="rule"></div><div id="events"></div></details>
@@ -164,11 +164,12 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
     set('orderState',order.status||'No order');
     set('orderSize',order.id?qty(order.filledShares)+' / '+qty(order.requestedShares)+' shares':'—');
     set('roundLabel','Round '+(r.id||'—')+' · '+(r.status||'—'));
-    set('baseStake',money(r.baseStake));
-    set('multiplier','×'+(r.sizeMultiplier||1));
-    set('nextStake',money(r.nextStake));
-    set('misses',(r.consecutiveWins||0)+' / '+(r.maxWinIncreases||3));
-    set('roundReason',(r.takeProfitHits||0)+' TP hits · '+(r.noTpWindows||0)+' filled windows without TP · cumulative round P&L '+signed(r.netPnl));
+    var sharesPerEntry=Number(s.strategy?.fixedShares||r.sharesPerEntry||200)||200;
+    set('sharesPerEntry',qty(sharesPerEntry));
+    set('entryCost',money(sharesPerEntry*Number(s.strategy?.entryLimit||.70)));
+    set('entryLimit',price(s.strategy?.entryLimit||.70));
+    set('tpPayout',money(s.strategy?.takeProfitPayout||1)+'/share');
+    set('roundReason',(r.takeProfitHits||0)+' TP hits · '+(r.noTpWindows||0)+' filled windows without TP · cumulative round P&L '+signed(r.netPnl)+'; sizing stays flat at 200 shares');
     set('positionCount',(s.positions||[]).length+' active');
     set('tradeCount',(a.totalTrades||0)+' saved');
     renderPositions(s.positions||[]);renderTrades(s.trades||[]);renderCurve(s.equityCurve||[]);

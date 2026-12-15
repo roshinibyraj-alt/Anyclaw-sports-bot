@@ -110,17 +110,15 @@ function addOpenPosition(bot, window, {
   return position;
 }
 
-test('fresh strategy starts paper-only at $1,000 with a 1% stake', () => {
+test('fresh strategy starts paper-only at $1,000 with fixed 200-share entries', () => {
   const { bot } = createBot();
   const state = bot.snapshot();
   assert.equal(state.strategy.id, STRATEGY.id);
   assert.equal(state.mode, 'PAPER ONLY');
   assert.equal(state.account.startingCapital, 1000);
   assert.equal(state.account.cash, 1000);
-  assert.equal(state.round.baseStake, 10);
-  assert.equal(state.round.sizeMultiplier, 1);
-  assert.equal(state.round.consecutiveWins, 0);
-  assert.equal(state.round.nextStake, 10);
+  assert.equal(state.strategy.fixedShares, 200);
+  assert.equal(state.round.sharesPerEntry, 200);
 });
 
 test('market discovery backs off repeated Gamma 429s and honors Retry-After', async () => {
@@ -178,8 +176,8 @@ test('entry check waits until one minute and places one $0.70 limit on the only 
   assert.equal(window.entryDecisionStatus, 'RESTING_ORDER_PLACED');
   const order = bot.getOrder(window.orderId);
   assert.equal(order.limitPrice, 0.70);
-  assert.equal(order.requestedShares, 14.28);
-  assert.equal(order.targetStake, 10);
+  assert.equal(order.requestedShares, 200);
+  assert.equal(order.targetStake, 140);
 });
 
 test('price gate keeps monitoring after 60 seconds and enters when a side qualifies later', () => {
@@ -209,8 +207,6 @@ test('migrating the old one-check ledger resumes monitoring without resetting hi
   let savedAgain = null;
   const saved = initialState(60_000);
   saved.strategyId = 'polymarket-btc-5m-limit-70-tp-99-martingale-v1';
-  saved.round.sizeMultiplier = 9;
-  saved.round.consecutiveWins = 2;
   saved.currentWindowStart = 0;
   saved.windows.push({
     start: 0,
@@ -228,20 +224,18 @@ test('migrating the old one-check ledger resumes monitoring without resetting hi
   };
   await bot.initialize();
   assert.equal(bot.state.strategyId, STRATEGY.id);
-  assert.equal(bot.state.round.sizeMultiplier, 1);
-  assert.equal(bot.state.round.consecutiveWins, 0);
+  assert.equal(bot.state.round.sharesPerEntry, 200);
   assert.equal(bot.currentWindow.entryDecisionAt, null);
   assert.equal(bot.currentWindow.entryDecisionStatus, 'MONITORING_FOR_QUALIFYING_SIDE');
   assert.equal(bot.state.trades.length, 1);
   assert.equal(savedAgain.trades[0].id, 'preserved-history');
 });
 
-test('migrating the active martingale ledger preserves history and starts anti-martingale at base', async () => {
+test('migrating a prior sizing ledger preserves history without changing fixed shares', async () => {
   const saved = initialState(60_000);
   saved.strategyId = 'polymarket-btc-5m-limit-70-tp-99-martingale-v3';
   saved.account.cash = 1080;
   saved.account.realizedPnl = 80;
-  saved.round.sizeMultiplier = 9;
   saved.trades = [{ id: 'kept-trade', realizedPnl: 4, closedAt: 50_000 }];
   const { bot } = createBot(70_000);
   bot.store = { load: () => saved, save: async () => {} };
@@ -251,8 +245,7 @@ test('migrating the active martingale ledger preserves history and starts anti-m
   assert.equal(bot.state.strategyId, STRATEGY.id);
   assert.equal(bot.state.account.cash, 1080);
   assert.equal(bot.state.account.realizedPnl, 80);
-  assert.equal(bot.state.round.sizeMultiplier, 1);
-  assert.equal(bot.state.round.consecutiveWins, 0);
+  assert.equal(bot.state.round.sharesPerEntry, 200);
   assert.deepEqual(bot.state.trades.map((trade) => trade.id), ['kept-trade']);
 });
 
@@ -290,32 +283,32 @@ test('entry monitors when neither side qualifies and skips if both unexpectedly 
   assert.equal(bot.state.orders.length, 0);
 });
 
-test('entry fills only on visible asks at or below $0.69 and records executable ask prices', () => {
+test('flat order requests 200 shares and fills only visible depth at or below $0.69', () => {
   const { bot } = createBot();
   const window = addWindow(bot);
   setQuote(bot, 'UP', { ask: 0.71 });
   setQuote(bot, 'DOWN', { ask: 0.30 });
   bot.checkEntry(window, 60_000);
-  setQuote(bot, 'UP', { ask: 0.69, bid: 0.68, askSize: 100 });
+  setQuote(bot, 'UP', { ask: 0.69, bid: 0.68, askSize: 200 });
   bot.fillRestingEntry(window, 61_000);
   const position = bot.state.positions[0];
   assert.ok(position);
   assert.equal(position.side, 'UP');
-  assert.equal(position.shares, 14.28);
+  assert.equal(position.shares, 200);
   assert.ok(Math.abs(position.averageEntryPrice - 0.70) < 1e-9);
-  assert.ok(Math.abs(bot.state.account.cash - (1000 - 14.28 * 0.70)) < 1e-8);
+  assert.ok(Math.abs(bot.state.account.cash - (1000 - 200 * 0.70)) < 1e-8);
   assert.equal(bot.state.orders[0].status, 'FILLED');
 });
 
-test('entry size is reduced to remaining demo cash', () => {
+test('entry is skipped rather than reducing the fixed size below 200 shares', () => {
   const { bot } = createBot();
   bot.state.account.cash = 2;
-  bot.state.round.baseStake = 100;
   const window = addWindow(bot);
   setQuote(bot, 'UP', { ask: 0.75 });
   setQuote(bot, 'DOWN', { ask: 0.20 });
   bot.checkEntry(window, 60_000);
-  assert.equal(bot.getOrder(window.orderId).requestedShares, 2.85);
+  assert.equal(window.entryDecisionStatus, 'INSUFFICIENT_CASH');
+  assert.equal(bot.state.orders.length, 0);
 });
 
 test('TP requires visible bid depth at $0.99 and credits $1 per share without fees', () => {
@@ -331,8 +324,7 @@ test('TP requires visible bid depth at $0.99 and credits $1 per share without fe
   assert.equal(bot.state.account.cash, 1003);
   assert.equal(bot.state.account.totalFees, 0);
   assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
-  assert.equal(bot.state.round.sizeMultiplier, 3);
-  assert.equal(bot.state.round.consecutiveWins, 1);
+  assert.equal(bot.state.round.sharesPerEntry, 200);
 });
 
 test('partial TP uses a stable average cost basis and counts one TP per position', () => {
@@ -343,7 +335,7 @@ test('partial TP uses a stable average cost basis and counts one TP per position
   bot.state.round.netPnl = -10;
   setQuote(bot, 'UP', { ask: 0.995, bid: 0.99, bidSize: 3 });
   bot.fillTakeProfits(window, 61_000);
-  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.sharesPerEntry, 200);
   assert.equal(position.remainingShares, 7);
   assert.ok(Math.abs(position.remainingCostBasis - 4.9) < 1e-8);
   assert.equal(bot.state.round.takeProfitHits, 1);
@@ -352,17 +344,17 @@ test('partial TP uses a stable average cost basis and counts one TP per position
   assert.equal(position.status, 'TAKE_PROFIT');
   assert.equal(bot.state.round.takeProfitHits, 1);
   assert.ok(Math.abs(position.realizedPnl - 3) < 1e-8);
-  assert.equal(bot.state.round.sizeMultiplier, 3);
+  assert.equal(bot.state.round.sharesPerEntry, 200);
 });
 
-test('a window without TP waits for settlement before changing anti-martingale sizing', async () => {
+test('a window without TP waits for resolution while sizing stays flat', async () => {
   const { bot, setNow } = createBot();
   const first = addWindow(bot, 0);
   const firstPosition = addOpenPosition(bot, first, { id: 'position-first' });
   setNow(300_000);
   await bot.finishExpiredWindows(300_000);
   assert.equal(bot.state.round.consecutiveNoTpWindows, 1);
-  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.sharesPerEntry, 200);
   assert.equal(bot.state.round.noTpWindows, 1);
 
   const unfilled = addWindow(bot, 300_000);
@@ -375,7 +367,7 @@ test('a window without TP waits for settlement before changing anti-martingale s
   setNow(600_000);
   await bot.finishExpiredWindows(600_000);
   assert.equal(bot.state.round.consecutiveNoTpWindows, 1);
-  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.sharesPerEntry, 200);
   assert.equal(bot.state.round.noTpWindows, 1);
 
   const second = addWindow(bot, 600_000);
@@ -383,79 +375,42 @@ test('a window without TP waits for settlement before changing anti-martingale s
   setNow(900_000);
   await bot.finishExpiredWindows(900_000);
   assert.equal(bot.state.round.consecutiveNoTpWindows, 2);
-  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.sharesPerEntry, 200);
   assert.equal(bot.state.round.noTpWindows, 2);
 
   bot.finalizePositionResolution(firstPosition, 'DOWN', 900_001);
   assert.equal(firstPosition.status, 'RESOLVED_LOSS');
-  assert.equal(bot.state.round.sizeMultiplier, 1);
-  assert.equal(bot.state.round.consecutiveWins, 0);
+  assert.equal(bot.state.round.sharesPerEntry, 200);
 });
 
-test('wins advance sizing through 9x, then a win at 9x resets to base', () => {
+test('wins and losses never change the fixed share size', () => {
   const { bot } = createBot();
-  for (const [index, expectedMultiplier] of [3, 9, 1].entries()) {
+  for (const [index, realizedPnl] of [3, -7, 2].entries()) {
     const window = addWindow(bot, index * STRATEGY.windowMs);
     const position = addOpenPosition(bot, window, { id: `win-${index}`, shares: 10, cost: 7 });
-    position.realizedPnl = 3;
-    bot.finishPosition(position, 'TAKE_PROFIT', (index + 1) * STRATEGY.windowMs);
-    assert.equal(bot.state.round.consecutiveWins, index < 2 ? index + 1 : 0);
-    assert.equal(bot.state.round.sizeMultiplier, expectedMultiplier);
+    position.realizedPnl = realizedPnl;
+    bot.finishPosition(position, 'CLOSED', (index + 1) * STRATEGY.windowMs);
+    assert.equal(bot.state.round.sharesPerEntry, 200);
   }
 
-  const lossWindow = addWindow(bot, 3 * STRATEGY.windowMs);
-  const loss = addOpenPosition(bot, lossWindow, { id: 'reset-after-loss' });
-  loss.realizedPnl = -7;
-  bot.finishPosition(loss, 'RESOLVED_LOSS', 4 * STRATEGY.windowMs);
-  assert.equal(bot.state.round.sizeMultiplier, 1);
-  assert.equal(bot.state.round.consecutiveWins, 0);
+  const nextStart = 3 * STRATEGY.windowMs;
+  const window = addWindow(bot, nextStart);
+  window.marketId = 'market-next';
+  setQuote(bot, 'UP', { ask: 0.72 }, nextStart + 60_000);
+  setQuote(bot, 'DOWN', { ask: 0.20 }, nextStart + 60_000);
+  bot.checkEntry(window, nextStart + 60_000);
+  assert.equal(bot.getOrder(window.orderId).requestedShares, 200);
+  assert.equal(bot.state.round.sharesPerEntry, 200);
 });
 
-test('a profitable final resolution advances the win progression', () => {
-  const { bot } = createBot();
-  bot.state.round.sizeMultiplier = 3;
-  bot.state.round.consecutiveWins = 1;
-  bot.state.round.netPnl = -100;
-  const window = addWindow(bot);
-  const position = addOpenPosition(bot, window, { shares: 10, cost: 7 });
-  position.status = 'PENDING_RESOLUTION';
-  bot.finalizePositionResolution(position, 'UP', 70_000);
-  assert.equal(position.status, 'RESOLVED_WIN');
-  assert.equal(bot.state.round.sizeMultiplier, 9);
-  assert.equal(bot.state.round.consecutiveWins, 2);
-  assert.equal(bot.state.round.id, 1);
-  assert.equal(bot.state.round.netPnl, -97);
-});
-
-test('profitable round compounds the base stake without resetting anti-martingale wins', () => {
+test('a profitable P&L round does not compound or alter fixed share size', () => {
   const { bot } = createBot();
   bot.state.account.realizedPnl = 25;
   bot.state.round.netPnl = 25;
-  bot.state.round.sizeMultiplier = 9;
-  bot.state.round.consecutiveWins = 2;
   assert.equal(bot.maybeCompleteRound(70_000), true);
   assert.equal(bot.state.round.id, 2);
-  assert.equal(bot.state.round.sizeMultiplier, 9);
-  assert.equal(bot.state.round.consecutiveWins, 2);
-  assert.equal(bot.state.round.baseStake, 10.25);
+  assert.equal(bot.state.round.sharesPerEntry, 200);
   assert.equal(bot.state.completedRounds[0].netPnl, 25);
-});
-
-test('the final allowed 9x winning step resets only after that position completes', () => {
-  const { bot } = createBot();
-  bot.state.round.sizeMultiplier = 9;
-  bot.state.round.consecutiveWins = 2;
-
-  const window = addWindow(bot);
-  const position = addOpenPosition(bot, window, { shares: 10, cost: 7 });
-  position.realizedPnl = 3;
-  assert.equal(bot.state.round.sizeMultiplier, 9);
-  assert.equal(bot.state.round.consecutiveWins, 2);
-
-  bot.finishPosition(position, 'TAKE_PROFIT', 70_000);
-
-  assert.equal(bot.state.round.sizeMultiplier, 1);
-  assert.equal(bot.state.round.consecutiveWins, 0);
 });
 
 test('reset archives the old ledger and starts a separate empty $1,000 paper ledger', async () => {
@@ -489,7 +444,7 @@ test('reset archives the old ledger and starts a separate empty $1,000 paper led
     assert.equal(state.historyReset.previousTradeCount, 2);
     assert.equal(state.historyReset.previousOpenPositionCount, 1);
     assert.equal(state.historyReset.previousCash, 812.5);
-    assert.match(state.historyReset.requestId, /limit-70-martingale-reset/);
+    assert.match(state.historyReset.requestId, /flat-200-reset/);
     assert.equal(await fs.readFile(previousPath, 'utf8'), previous);
     assert.equal(await fs.readFile(path.join(directory, state.historyReset.archiveName), 'utf8'), previous);
     const ledgerPath = path.join(directory, PAPER_LEDGER_FILENAME);

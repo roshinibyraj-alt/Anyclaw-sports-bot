@@ -55,6 +55,11 @@ class CalibratedBot {
     this.status = 'STARTING'; this.running = false; this.busy = false; this.saveChain = Promise.resolve();
     this.events = []; this.lastError = null; this.lastSavedAt = null; this.persistenceError = null; this.dirty = false;
     this.marketDiscoveryRetryMs = 15000;
+    this.bookRefreshMs = 5000;
+    this.equitySampleMs = 15000;
+    this.resolutionPollMs = 10000;
+    this.marketStream = null;
+    this.streamMarketId = null;
     this.accounts = Object.fromEntries(STRATEGY.timeframes.map(tf => [tf, {
       initialCapital: 1500, cash: 1500, positions: [], history: [], equityCurve: [],
     }]));
@@ -93,19 +98,38 @@ class CalibratedBot {
     void this.tick();
     this.timer = setInterval(() => void this.tick(), 2000);
   }
-  stop() { this.running = false; clearInterval(this.timer); }
+  stop() {
+    this.running = false;
+    clearInterval(this.timer);
+    this.closeMarketStream();
+  }
   async refresh(tf, now) {
     const record = this.records[tf], duration = parseInt(tf)*60000;
     const start = Math.floor(now/duration)*duration;
     if (record.targetStart !== start) {
+      this.closeMarketStream();
       record.targetStart = start; record.market = null; record.quotes = {};
-      record.pending = null; record.nextLookup = 0; record.status = 'Discovering current market';
+      record.pending = null; record.nextLookup = 0; record.nextBookRefresh = 0;
+      record.stream = null; record.status = 'Discovering current market';
     }
     if (!record.market && now >= record.nextLookup) {
       record.nextLookup = now + this.marketDiscoveryRetryMs;
-      record.market = await this.data.getBtcMarket(start, duration);
-      if (record.market && (record.market.start !== start || record.market.end !== start+duration)) {
-        record.market = null; throw new Error('Market discovery returned wrong window');
+      try {
+        record.market = await this.data.getBtcMarket(start, duration);
+        if (record.market && (record.market.start !== start || record.market.end !== start+duration)) {
+          record.market = null;
+          throw new Error('Market discovery returned wrong window');
+        }
+        if (record.market) {
+          record.status = 'MARKET_READY';
+          await this.attachMarketStream(tf, record, record.market, now);
+        } else {
+          record.status = 'Waiting for Polymarket to publish this window.';
+        }
+      } catch (error) {
+        record.market = null;
+        record.status = error?.message || 'Could not load the current BTC market.';
+        record.stream = { status: 'WAITING_FOR_MARKET', error: record.status };
       }
     }
     if (!record.market) return;
@@ -113,20 +137,138 @@ class CalibratedBot {
     if (market.raw?.closed || market.raw?.acceptingOrders === false) {
       record.status = 'Market not accepting orders'; record.pending = null; return;
     }
-    await Promise.all(SIDES.map(async side => {
+    if (now >= (record.nextBookRefresh || 0)) {
+      record.nextBookRefresh = now + this.bookRefreshMs;
+      await Promise.all(SIDES.map(async side => {
       try {
         const book = await this.data.getBook(market.tokens[side]);
         // A response arriving after rollover must never attach to the next window.
         if (this.now() >= market.end || this.now() < market.start) return;
         record.quotes[side] = quote(book, market, side, this.now());
-      } catch (e) { delete record.quotes[side]; record.status = e.message; }
-    }));
+      } catch (e) {
+        record.stream = { ...(record.stream || {}), error: e.message || 'Order book refresh failed.' };
+      }
+      }));
+    }
     const a = this.accounts[tf];
     for (const position of a.positions) {
       if (position.marketId !== market.id) continue;
       position.mark = this.mark(position, record.quotes[position.side], now);
     }
     this.consider(tf, this.now());
+  }
+  async attachMarketStream(tf, record, market, now) {
+    this.closeMarketStream();
+    record.quotes = {};
+    const books = await Promise.allSettled(SIDES.map(side => this.data.getBook(market.tokens[side])));
+    for (let index = 0; index < SIDES.length; index += 1) {
+      const side = SIDES[index], result = books[index];
+      if (result.status === 'fulfilled') {
+        try { record.quotes[side] = quote(result.value, market, side, now); }
+        catch (error) { record.stream = { status: 'BOOK_ERROR', error: error.message }; }
+      } else {
+        record.stream = { status: 'BOOK_ERROR', error: result.reason?.message || 'Initial book request failed.' };
+      }
+    }
+    record.nextBookRefresh = now + this.bookRefreshMs;
+    this.streamMarketId = String(market.id || market.conditionId || market.slug);
+    if (typeof this.data.connectMarketStream !== 'function') {
+      record.stream = { status: 'REST_ONLY', error: 'Market WebSocket is unavailable.' };
+      return;
+    }
+    this.marketStream = this.data.connectMarketStream(SIDES.map(side => market.tokens[side]), {
+      heartbeatMs: 10000,
+      reconnectMinMs: 1000,
+      reconnectMaxMs: 15000,
+      onStatus: status => {
+        if (this.records[tf]?.market?.start === market.start) {
+          record.stream = {
+            ...(record.stream || {}),
+            ...status,
+            connectedAt: status.status === 'CONNECTED' ? this.now() : record.stream?.connectedAt,
+          };
+        }
+      },
+      onMessage: message => {
+        if (this.records[tf]?.market?.start === market.start) this.handleMarketMessage(tf, record, market, message);
+      },
+    });
+  }
+  closeMarketStream() {
+    this.marketStream?.close?.();
+    this.marketStream = null;
+    this.streamMarketId = null;
+  }
+  sideForToken(market, tokenId) {
+    return Object.entries(market.tokens || {})
+      .find(([, id]) => String(id) === String(tokenId))?.[0] || null;
+  }
+  handleMarketMessage(tf, record, market, event) {
+    if (Array.isArray(event)) {
+      for (const item of event) this.handleMarketMessage(tf, record, market, item);
+      return;
+    }
+    if (!event || typeof event !== 'object') return;
+    const type = event.event_type || event.eventType;
+    if (!type || type === 'PONG') return;
+    const now = this.now();
+    record.stream = { ...(record.stream || {}), lastMessageAt: now, error: null };
+    if (type === 'book') {
+      const side = this.sideForToken(market, event.asset_id || event.assetId);
+      if (!side) return;
+      try {
+        record.quotes[side] = quote({
+          ...event,
+          asset_id: event.asset_id || event.assetId,
+          timestamp: Number(event.timestamp) || now,
+        }, market, side, now);
+      } catch (error) {
+        record.stream.error = error.message;
+      }
+      return;
+    }
+    if (type === 'price_change') {
+      const changes = Array.isArray(event.price_changes) ? event.price_changes
+        : Array.isArray(event.priceChanges) ? event.priceChanges : [];
+      for (const change of changes) this.applyMarketPriceChange(record, market, change, now);
+      return;
+    }
+    if (type === 'best_bid_ask') {
+      const side = this.sideForToken(market, event.asset_id || event.assetId);
+      const q = side && record.quotes[side];
+      if (!q) return;
+      const bid = Number(event.best_bid ?? event.bestBid);
+      const ask = Number(event.best_ask ?? event.bestAsk);
+      if (Number.isFinite(bid) && bid > 0 && bid < 1) q.bestBid = bid;
+      if (Number.isFinite(ask) && ask > 0 && ask < 1) q.bestAsk = ask;
+      q.updatedAt = now;
+      q.exchangeAt = now;
+    }
+  }
+  applyMarketPriceChange(record, market, change, now) {
+    const side = this.sideForToken(market, change?.asset_id || change?.assetId);
+    const q = side && record.quotes[side];
+    if (!q) return;
+    const price = Number(change.price), size = Number(change.size);
+    if (!(price > 0 && price < 1) || !Number.isFinite(size)) return;
+    const direction = String(change.side || '').toUpperCase();
+    const asks = ['SELL', 'ASK', 'ASKS'].includes(direction);
+    const bids = ['BUY', 'BID', 'BIDS'].includes(direction);
+    const levels = asks ? q.asks : bids ? q.bids : null;
+    if (!levels) return;
+    const existing = levels.find(level => Math.abs(Number(level.price) - price) < 1e-8);
+    if (size <= 0) {
+      if (existing) levels.splice(levels.indexOf(existing), 1);
+    } else if (existing) {
+      existing.size = size;
+    } else {
+      levels.push({ price, size });
+    }
+    levels.sort((a, b) => asks ? a.price - b.price : b.price - a.price);
+    q.bestAsk = q.asks[0]?.price ?? null;
+    q.bestBid = q.bids[0]?.price ?? null;
+    q.updatedAt = now;
+    q.exchangeAt = now;
   }
   mark(position, q, now) {
     if (!q || now-q.updatedAt > 5000 || q.tokenId !== position.tokenId) return null;
@@ -224,7 +366,7 @@ class CalibratedBot {
     }
   }
   async settle(now) {
-    if (now-this.lastSettlement < 10000) return;
+    if (now-this.lastSettlement < this.resolutionPollMs) return;
     this.lastSettlement = now;
     for (const a of Object.values(this.accounts)) {
       for (const p of [...a.positions]) {
@@ -282,7 +424,7 @@ class CalibratedBot {
       }));
       await this.settle(this.now());
       const now = this.now();
-      if (now-this.lastSample >= 15000) {
+      if (now-this.lastSample >= this.equitySampleMs) {
         for (const tf of STRATEGY.timeframes) {
           const a = this.accounts[tf], s = this.account(tf, now);
           a.equityCurve.push({ at: now, equity: s.equity, settledBalance: s.settledBalance });

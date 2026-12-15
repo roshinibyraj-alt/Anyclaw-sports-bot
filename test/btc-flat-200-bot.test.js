@@ -121,7 +121,8 @@ test('retries market discovery after two seconds like the source bot', async () 
     }),
   };
   const bot = new BtcFlat200Bot({ now: () => now, marketData });
-  await assert.rejects(bot.refresh('5m', now), /HTTP 429/);
+  await bot.refresh('5m', now);
+  assert.match(bot.records['5m'].status, /HTTP 429/);
   assert.equal(bot.records['5m'].nextLookup, now + 2000);
   await bot.refresh('5m', now + 1999);
   assert.equal(attempts, 1);
@@ -129,6 +130,64 @@ test('retries market discovery after two seconds like the source bot', async () 
   await bot.refresh('5m', now);
   assert.equal(attempts, 2);
   assert.equal(bot.records['5m'].market.id, market.id);
+});
+
+test('attaches the source CLOB stream and refreshes REST books every five seconds', async () => {
+  let now = START + 1000;
+  let bookCalls = 0;
+  let handlers;
+  let closed = false;
+  const marketData = {
+    getBtcMarket: async () => market,
+    getBook: async tokenId => {
+      bookCalls += 1;
+      return {
+        asset_id: tokenId,
+        timestamp: now,
+        bids: [{ price: 0.48, size: 1000 }],
+        asks: [{ price: 0.50, size: 1000 }],
+      };
+    },
+    connectMarketStream: (tokens, callbacks) => {
+      assert.deepEqual(tokens, ['up-token', 'down-token']);
+      handlers = callbacks;
+      return { close: () => { closed = true; } };
+    },
+  };
+  const bot = new BtcFlat200Bot({ now: () => now, marketData });
+  await bot.refresh('5m', now);
+  assert.equal(bookCalls, 2);
+  assert.ok(handlers);
+  handlers.onStatus({ status: 'CONNECTED' });
+  assert.equal(bot.records['5m'].stream.status, 'CONNECTED');
+
+  now = START + 3000;
+  await bot.refresh('5m', now);
+  assert.equal(bookCalls, 2);
+
+  now = START + 6000;
+  await bot.refresh('5m', now);
+  assert.equal(bookCalls, 4);
+
+  now = START + 60_000;
+  handlers.onMessage({
+    event_type: 'book',
+    asset_id: 'up-token',
+    timestamp: now,
+    bids: [{ price: 0.70, size: 500 }],
+    asks: [{ price: 0.72, size: 500 }],
+  });
+  handlers.onMessage({
+    event_type: 'book',
+    asset_id: 'down-token',
+    timestamp: now,
+    bids: [{ price: 0.39, size: 500 }],
+    asks: [{ price: 0.40, size: 500 }],
+  });
+  bot.consider('5m', now);
+  assert.equal(bot.windowOrders[String(START)].side, 'UP');
+  bot.stop();
+  assert.equal(closed, true);
 });
 
 test('remaining shares settle at official resolution without modeled fees', async () => {

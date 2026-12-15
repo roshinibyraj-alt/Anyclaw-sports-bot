@@ -8,7 +8,7 @@
     "start": "node server.js",
     "test": "node --test test/btc-flat-200-bot.test.js test/paper-ledger-store.test.js test/ledger-migration.test.js"
   },
-  "engines": {
-    "node": ">=20"
+    "engines": {
+    "node": ">=22"
   }
 }

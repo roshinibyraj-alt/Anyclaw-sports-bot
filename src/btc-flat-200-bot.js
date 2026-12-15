@@ -9,6 +9,8 @@ const STRATEGY = Object.freeze({
   mode: 'PAPER',
   timeframes: ['5m'],
   windowMs: 300_000,
+  pollingMs: 1000,
+  quoteMaxAgeMs: 10_000,
   entryCheckAfterMs: 60_000,
   qualifyingAsk: 0.70,
   entryLimit: 0.70,
@@ -18,18 +20,22 @@ const STRATEGY = Object.freeze({
   takeProfitPayout: 1,
   startingCapital: 1000,
   fees: 0,
+  marketDiscoveryRetryMs: 2000,
+  bookRefreshMs: 5000,
+  resolutionPollMs: 5000,
+  equitySampleMs: 30_000,
 });
 
 const RESET_REQUEST_ID = 'anyclaw-polymarket-btc5m-flat-200-reset-20261215-v1';
 const EPSILON = 1e-8;
 
-function emptyAccount() {
+function emptyAccount(now = Date.now()) {
   return {
     initialCapital: STRATEGY.startingCapital,
     cash: STRATEGY.startingCapital,
     positions: [],
     history: [],
-    equityCurve: [],
+    equityCurve: [{ at: now, equity: STRATEGY.startingCapital, settledBalance: STRATEGY.startingCapital }],
   };
 }
 
@@ -40,8 +46,11 @@ function shareRound(value) {
 class BtcFlat200Bot extends CalibratedBot {
   constructor(options = {}) {
     super(options);
-    this.marketDiscoveryRetryMs = 2000;
-    this.accounts = { '5m': emptyAccount() };
+    this.marketDiscoveryRetryMs = STRATEGY.marketDiscoveryRetryMs;
+    this.bookRefreshMs = STRATEGY.bookRefreshMs;
+    this.equitySampleMs = STRATEGY.equitySampleMs;
+    this.resolutionPollMs = STRATEGY.resolutionPollMs;
+    this.accounts = { '5m': emptyAccount(this.now()) };
     this.windowOrders = {};
     this.depthStates = {};
     this.historyResetRequestId = RESET_REQUEST_ID;
@@ -50,8 +59,8 @@ class BtcFlat200Bot extends CalibratedBot {
 
   fresh(quote, market, side, now) {
     return quote?.tokenId === market.tokens[side]
-      && quote.updatedAt <= now && now - quote.updatedAt <= 3000
-      && quote.exchangeAt <= now && now - quote.exchangeAt <= 3000;
+      && quote.updatedAt <= now && now - quote.updatedAt <= STRATEGY.quoteMaxAgeMs
+      && quote.exchangeAt <= now && now - quote.exchangeAt <= STRATEGY.quoteMaxAgeMs;
   }
 
   depthFor(market, side, bookSide, quote) {
@@ -355,7 +364,7 @@ class BtcFlat200Bot extends CalibratedBot {
 
   resetPaperHistory(savedLedger, archiveFile, requestId = RESET_REQUEST_ID) {
     const previous = savedLedger?.accounts?.['5m'];
-    this.accounts = { '5m': emptyAccount() };
+    this.accounts = { '5m': emptyAccount(this.now()) };
     this.events = [];
     this.windowOrders = {};
     this.depthStates = {};
@@ -423,7 +432,7 @@ class BtcFlat200Bot extends CalibratedBot {
   start() {
     this.running = true;
     void this.tick();
-    this.timer = setInterval(() => void this.tick(), 1000);
+    this.timer = setInterval(() => void this.tick(), STRATEGY.pollingMs);
     this.timer.unref?.();
   }
 
@@ -458,6 +467,7 @@ class BtcFlat200Bot extends CalibratedBot {
         secondsRemaining: Math.max(0, Math.ceil((market.end - now) / 1000)),
         order,
         quotes: record.quotes,
+        marketFeed: record.stream || null,
         status: record.status,
         decision: record.decision || null,
       } : null,

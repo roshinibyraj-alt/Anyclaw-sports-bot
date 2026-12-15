@@ -1,8 +1,8 @@
 {
-  "name": "anyclaw-polymarket-btc-flat-200-paper",
+  "name": "anyclaw-polymarket-btc-round-recovery-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only Polymarket BTC 5-minute strategy with fixed 200-share entries.",
+  "description": "Paper-only Polymarket BTC 5-minute strategy with round recovery sizing.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

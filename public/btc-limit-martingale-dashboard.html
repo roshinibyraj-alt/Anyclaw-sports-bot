@@ -29,7 +29,7 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
 <body>
 <main>
   <header>
-    <div><h1>BTC 5-minute bot</h1><p class="sub">Flat 200 shares · resting $0.70 entry · $0.99 take-profit · paper only</p></div>
+    <div><h1>BTC 5-minute bot</h1><p class="sub">$5,000 demo · 200 / 400 / 800 shares · resting $0.70 entry · paper only</p></div>
     <span id="badge" class="badge warn"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
   </header>
   <div id="status" class="status">Loading paper account…</div>
@@ -53,7 +53,7 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
   </section>
 
   <section class="cards" aria-label="Paper account">
-    <article class="card metric-card"><div class="label">Closed capital</div><div id="closedCapital" class="metric">—</div><div id="closedMeta" class="meta">Starting capital $1,000.00</div></article>
+    <article class="card metric-card"><div class="label">Closed capital</div><div id="closedCapital" class="metric">—</div><div id="closedMeta" class="meta">Starting capital $5,000.00</div></article>
     <article class="card metric-card"><div class="label">Available cash</div><div id="cash" class="metric">—</div><div id="cashMeta" class="meta">After filled entry costs</div></article>
     <article class="card metric-card"><div class="label">Realized P&amp;L</div><div id="realized" class="metric">—</div><div id="record" class="meta">0 closed trades</div></article>
     <article class="card metric-card"><div class="label">Round net P&amp;L</div><div id="roundPnl" class="metric">—</div><div id="roundMeta" class="meta">—</div></article>
@@ -66,15 +66,20 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
   </section>
 
   <section class="section">
-    <div class="head"><h2>Fixed sizing</h2><span id="roundLabel" class="small">—</span></div>
+    <div class="head"><h2>Round sizing</h2><span id="roundLabel" class="small">—</span></div>
     <article class="card">
       <div class="facts" style="margin-top:0">
-        <div class="fact"><span>Shares per entry</span><b id="sharesPerEntry">200</b></div>
+        <div class="fact"><span>Current size</span><b id="sharesPerEntry">200 shares</b></div>
         <div class="fact"><span>Entry cost</span><b id="entryCost">$140.00</b></div>
         <div class="fact"><span>Entry limit</span><b id="entryLimit">$0.70</b></div>
+        <div class="fact"><span>Next loss step</span><b id="nextStep">−$300 → 400</b></div>
+      </div>
+      <div class="facts">
+        <div class="fact"><span>Round recovery target</span><b id="recoveryTarget">+$300</b></div>
+        <div class="fact"><span>Maximum size</span><b id="maxSize">800 shares</b></div>
         <div class="fact"><span>TP payout</span><b id="tpPayout">$1.00/share</b></div>
       </div>
-      <div id="roundReason" class="reason">Every trade requests 200 shares. Wins, losses, and profit rounds do not change the share count.</div>
+      <div id="roundReason" class="reason">Size steps up at −$300 and −$700, stays at that level, and resets to 200 after +$300 when positions close.</div>
     </article>
   </section>
 
@@ -93,7 +98,7 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
     <div class="rules">
       <div class="rule"><b>Entry</b>After 1:00, keep monitoring both best asks until one side reaches $0.70 or the window ends. Place one resting buy limit at $0.70 on that side.</div>
       <div class="rule"><b>Fill and take-profit</b>Confirm entry only when visible ask reaches $0.69 or lower. Rest a $0.99 sell; credit $1.00 per share when the visible bid reaches $0.99 with depth.</div>
-      <div class="rule"><b>Fixed sizing</b>Every qualifying order requests exactly 200 shares at the $0.70 limit, for a $140 entry cost. Wins and losses never change the size; if available cash is below $140, the bot skips the order.</div>
+      <div class="rule"><b>Round sizing</b>Each round starts at 200 shares. Realized round net P&amp;L of −$300 increases size to 400; at −$700 it increases to 800 maximum. Floating P&amp;L does not trigger a tier. Size stays at its reached level until realized round P&amp;L reaches +$300 and all positions close, then the next round restarts at 200. If available cash is below the entry cost, the bot skips rather than reducing the share count.</div>
       <div class="rule"><b>Window end</b>Cancel unfilled entry orders. Positions without TP wait for official market resolution. Orders are simulated only; no live trading or maker rebates are used.</div>
     </div>
     <details><summary>Ledger reset and recent events</summary><div id="resetInfo" class="rule"></div><div id="events"></div></details>
@@ -149,7 +154,8 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
     set('lossStreak',Number(streak.highest)||0);
     set('lossStreakMeta','Current: '+(Number(streak.current)||0)+' completed losses');
     set('roundPnl',signed(r.netPnl));$('roundPnl').className='metric '+cls(r.netPnl);
-    set('roundMeta','Round '+(r.id||'—')+' · '+(r.status||'—'));
+    var sharesPerEntry=Number(r.sharesPerEntry||s.strategy?.baseShares||200)||200;
+    set('roundMeta','Round '+(r.id||'—')+' · '+qty(sharesPerEntry)+' shares · '+(r.status||'—'));
     set('windowTitle',w.marketTitle||'Waiting for market');
     set('timeLeft',num(w.secondsRemaining)?Math.floor(Number(w.secondsRemaining)/60)+':'+String(Number(w.secondsRemaining)%60).padStart(2,'0')+' left':'—');
     set('entryStatus',w.entryDecisionStatus||w.status||'WAITING');
@@ -164,19 +170,25 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
     set('orderState',order.status||'No order');
     set('orderSize',order.id?qty(order.filledShares)+' / '+qty(order.requestedShares)+' shares':'—');
     set('roundLabel','Round '+(r.id||'—')+' · '+(r.status||'—'));
-    var sharesPerEntry=Number(s.strategy?.fixedShares||r.sharesPerEntry||200)||200;
-    set('sharesPerEntry',qty(sharesPerEntry));
+    set('sharesPerEntry',qty(sharesPerEntry)+' shares');
     set('entryCost',money(sharesPerEntry*Number(s.strategy?.entryLimit||.70)));
     set('entryLimit',price(s.strategy?.entryLimit||.70));
     set('tpPayout',money(s.strategy?.takeProfitPayout||1)+'/share');
-    set('roundReason',(r.takeProfitHits||0)+' TP hits · '+(r.noTpWindows||0)+' filled windows without TP · cumulative round P&L '+signed(r.netPnl)+'; sizing stays flat at 200 shares');
+    var mediumShares=Number(s.strategy?.mediumShares||400),maxShares=Number(s.strategy?.maxShares||800);
+    var mediumDrawdown=Number(s.strategy?.mediumDrawdown||-300),deepDrawdown=Number(s.strategy?.deepDrawdown||-700);
+    set('nextStep',sharesPerEntry>=maxShares?'800 shares · cap':sharesPerEntry>=mediumShares
+      ?money(deepDrawdown)+' → '+qty(maxShares)
+      :money(mediumDrawdown)+' → '+qty(mediumShares));
+    set('recoveryTarget','+'+money(s.strategy?.roundRecoveryTarget||300));
+    set('maxSize',qty(maxShares)+' shares');
+    set('roundReason',(r.takeProfitHits||0)+' TP hits · '+(r.noTpWindows||0)+' filled windows without TP · realized round P&L '+signed(r.netPnl)+'; size stays at '+qty(sharesPerEntry)+' until recovery to +$300 and positions close.');
     set('positionCount',(s.positions||[]).length+' active');
     set('tradeCount',(a.totalTrades||0)+' saved');
     renderPositions(s.positions||[]);renderTrades(s.trades||[]);renderCurve(s.equityCurve||[]);
     var reset=s.historyReset||{};
     set('resetInfo',reset.archived
-      ?'Fresh $1,000 ledger. Archived '+(reset.previousTradeCount||0)+' earlier trades and '+(reset.previousOpenPositionCount||0)+' old positions to '+(reset.archiveName||'archive')+'.'
-      :'Fresh $1,000 ledger. No earlier ledger was found to archive.');
+      ?'Active $5,000 demo capital. Earlier trades and positions remain in this ledger.'
+      :'Active $5,000 demo capital. No earlier ledger was found to archive.');
     $('events').innerHTML=(s.events||[]).slice(0,12).map(function(e){return'<div class="event"><b>'+esc(e.type)+' · '+esc(time(e.at))+'</b><br>'+esc(e.message||e.reason||e.side||'')+'</div>'}).join('')||'<div class="empty">No events yet</div>';
     set('updated','Updated '+new Date(Number(s.now)||Date.now()).toLocaleTimeString()+' · PAPER ONLY');
   }

@@ -3,10 +3,10 @@
 const defaultMarketData = require('./wick-market-data');
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-btc-5m-limit-70-tp-99-flat-200-v1',
-  name: 'BTC 5-minute flat 200 shares · $0.70 limit / $0.99 take-profit',
+  id: 'polymarket-btc-5m-limit-70-tp-99-round-recovery-200-400-800-v1',
+  name: 'BTC 5-minute round recovery · 200 / 400 / 800 shares',
   mode: 'PAPER ONLY',
-  startingCapital: 1000,
+  startingCapital: 5000,
   windowMs: 5 * 60_000,
   entryCheckAfterMs: 60_000,
   eligibleBestAsk: 0.70,
@@ -14,7 +14,12 @@ const STRATEGY = Object.freeze({
   fillConfirmBestAsk: 0.69,
   takeProfitLimit: 0.99,
   takeProfitPayout: 1,
-  fixedShares: 200,
+  baseShares: 200,
+  mediumDrawdown: -300,
+  mediumShares: 400,
+  deepDrawdown: -700,
+  maxShares: 800,
+  roundRecoveryTarget: 300,
   pollingMs: 1000,
   bookRefreshMs: 5000,
   quoteMaxAgeMs: 10_000,
@@ -32,6 +37,7 @@ const PAPER_LEDGER_FILENAME = 'btc-5m-flat-200-paper-v1.json';
 const PREVIOUS_PAPER_LEDGER_FILENAME = 'btc-5m-limit-martingale-paper-v2.json';
 const HISTORY_RESET_REQUEST_ID = 'polymarket-btc-5m-limit-70-flat-200-reset-20261215-v1';
 const PREVIOUS_STRATEGY_IDS = [
+  'polymarket-btc-5m-limit-70-tp-99-flat-200-v1',
   'polymarket-btc-5m-limit-70-tp-99-antimartingale-v1',
   'polymarket-btc-5m-limit-70-tp-99-martingale-v3',
   'polymarket-btc-5m-limit-70-tp-99-martingale-v2',
@@ -96,7 +102,8 @@ function initialRound(id, now) {
     status: 'ACTIVE',
     startedAt: now,
     completedAt: null,
-    sharesPerEntry: STRATEGY.fixedShares,
+    sharesPerEntry: STRATEGY.baseShares,
+    highestSharesPerEntry: STRATEGY.baseShares,
     consecutiveNoTpWindows: 0,
     netPnl: 0,
     takeProfitHits: 0,
@@ -206,6 +213,25 @@ class BtcLimitMartingaleBot {
       if (PREVIOUS_STRATEGY_IDS.includes(this.state.strategyId)) {
         const priorStrategyId = this.state.strategyId;
         this.state.strategyId = STRATEGY.id;
+        this.migrateStartingCapital();
+        const round = this.state.round;
+        if (round) {
+          const roundPnl = Number(round.netPnl) || 0;
+          const priorShares = Number(round.sharesPerEntry) || STRATEGY.baseShares;
+          const sharesPerEntry = Math.max(
+            priorShares >= STRATEGY.maxShares ? STRATEGY.maxShares
+              : priorShares >= STRATEGY.mediumShares ? STRATEGY.mediumShares
+                : STRATEGY.baseShares,
+            roundPnl <= STRATEGY.deepDrawdown ? STRATEGY.maxShares
+              : roundPnl <= STRATEGY.mediumDrawdown ? STRATEGY.mediumShares
+                : STRATEGY.baseShares,
+          );
+          round.sharesPerEntry = sharesPerEntry;
+          round.highestSharesPerEntry = Math.max(
+            Number(round.highestSharesPerEntry) || STRATEGY.baseShares,
+            sharesPerEntry,
+          );
+        }
         const activeWindow = this.currentWindow;
         if (priorStrategyId === 'polymarket-btc-5m-limit-70-tp-99-martingale-v1'
           && activeWindow
@@ -228,6 +254,27 @@ class BtcLimitMartingaleBot {
     this.state.persistence.error = null;
     await this.persist();
     return this;
+  }
+
+  migrateStartingCapital() {
+    const account = this.state.account;
+    if (!account) return;
+    const previousCapital = Number(account.startingCapital);
+    if (!Number.isFinite(previousCapital) || previousCapital === STRATEGY.startingCapital) {
+      account.startingCapital = STRATEGY.startingCapital;
+      return;
+    }
+    const adjustment = STRATEGY.startingCapital - previousCapital;
+    account.startingCapital = STRATEGY.startingCapital;
+    account.cash = (Number(account.cash) || 0) + adjustment;
+    for (const point of this.state.equityCurve || []) {
+      if (Number.isFinite(Number(point.equity))) point.equity = Number(point.equity) + adjustment;
+    }
+    this.log('DEMO_CAPITAL_UPDATED', {
+      previousCapital,
+      startingCapital: STRATEGY.startingCapital,
+      cashAdjustment: adjustment,
+    });
   }
 
   get currentWindow() {
@@ -530,7 +577,7 @@ class BtcLimitMartingaleBot {
     }
     window.entryDecisionAt = now;
     const side = qualifies[0];
-    const shares = STRATEGY.fixedShares;
+    const shares = Number(this.state.round?.sharesPerEntry) || STRATEGY.baseShares;
     const targetStake = shares * STRATEGY.entryLimit;
     if (Number(this.state.account.cash) + EPSILON < targetStake) {
       window.entryDecisionStatus = 'INSUFFICIENT_CASH';
@@ -916,7 +963,30 @@ class BtcLimitMartingaleBot {
 
   maybeCompleteRound(now) {
     const round = this.state.round;
-    if (!round || round.status !== 'ACTIVE' || Number(round.netPnl) <= EPSILON) return false;
+    if (!round || round.status !== 'ACTIVE') return false;
+    const roundPnl = Number(round.netPnl) || 0;
+    const currentShares = Number(round.sharesPerEntry) || STRATEGY.baseShares;
+    let nextShares = currentShares;
+    if (roundPnl <= STRATEGY.deepDrawdown && currentShares < STRATEGY.maxShares) {
+      nextShares = STRATEGY.maxShares;
+    } else if (roundPnl <= STRATEGY.mediumDrawdown && currentShares < STRATEGY.mediumShares) {
+      nextShares = STRATEGY.mediumShares;
+    }
+    if (nextShares !== currentShares) {
+      round.sharesPerEntry = nextShares;
+      round.highestSharesPerEntry = Math.max(
+        Number(round.highestSharesPerEntry) || STRATEGY.baseShares,
+        nextShares,
+      );
+      this.log('ROUND_SIZE_INCREASED', {
+        roundId: round.id,
+        roundNetPnl: roundPnl,
+        previousShares: currentShares,
+        sharesPerEntry: nextShares,
+        maximumShares: STRATEGY.maxShares,
+      });
+    }
+    if (roundPnl < STRATEGY.roundRecoveryTarget) return false;
     const stillOpen = this.state.positions.some((position) =>
       Number(position.roundId) === Number(round.id)
       && ['OPEN', 'PENDING_RESOLUTION'].includes(position.status)
@@ -931,7 +1001,8 @@ class BtcLimitMartingaleBot {
       netPnl: round.netPnl,
       takeProfitHits: round.takeProfitHits,
       noTpWindows: round.noTpWindows,
-      sharesPerEntry: STRATEGY.fixedShares,
+      sharesPerEntry: round.sharesPerEntry,
+      highestSharesPerEntry: round.highestSharesPerEntry || round.sharesPerEntry,
     });
     this.state.completedRounds.length = Math.min(this.state.completedRounds.length, 1000);
     this.state.roundCounter += 1;
@@ -941,7 +1012,8 @@ class BtcLimitMartingaleBot {
       completedRoundId: round.id,
       netPnl: round.netPnl,
       closedCapital,
-      sharesPerEntry: STRATEGY.fixedShares,
+      highestSharesPerEntry: round.highestSharesPerEntry || round.sharesPerEntry,
+      nextRoundShares: STRATEGY.baseShares,
     });
     return true;
   }
@@ -1070,8 +1142,8 @@ class BtcLimitMartingaleBot {
       strategy: {
         ...STRATEGY,
         execution: 'PAPER ONLY; no wallet signing or live order placement.',
-        sizing: 'Every qualifying order requests exactly 200 shares. Wins, losses, and round results do not change the share count.',
-        progression: 'Profit rounds track cumulative P&L separately; they never change the fixed 200-share order size.',
+        sizing: 'Each round starts at 200 shares. At realized round P&L <= -$300, increase to 400; at <= -$700, increase to 800 maximum. Hold until the round reaches +$300 and all positions are closed, then reset to 200.',
+        progression: 'The round size is latched at each realized-loss threshold. Floating P&L does not trigger a tier. A recovered round closes at +$300 only after all its positions are closed; the next round starts at 200 shares.',
         settlement: 'Unfilled entry orders cancel at window end; open positions without TP wait for official market resolution.',
       },
       account: {
@@ -1096,7 +1168,7 @@ class BtcLimitMartingaleBot {
         fees: this.state.account.totalFees,
       },
       lossStreak: { ...this.state.lossStreak },
-      round: { ...this.state.round, sharesPerEntry: STRATEGY.fixedShares },
+      round: { ...this.state.round, sharesPerEntry: this.state.round.sharesPerEntry || STRATEGY.baseShares },
       currentWindow: currentWindow ? {
         ...currentWindow,
         elapsedMs: Math.max(0, now - currentWindow.start),

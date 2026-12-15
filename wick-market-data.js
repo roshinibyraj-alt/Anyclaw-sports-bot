@@ -7,7 +7,18 @@ const MARKET_WS='wss://ws-subscriptions-clob.polymarket.com/ws/market';
 
 async function getJson(url){
   const r=await fetch(url,{signal:AbortSignal.timeout(10000)});
-  if(!r.ok)throw new Error(`${new URL(url).host} HTTP ${r.status}`);
+  if(!r.ok){
+    const error=new Error(`${new URL(url).host} HTTP ${r.status}`);
+    error.status=r.status;
+    const retryAfter=r.headers.get('retry-after');
+    if(retryAfter){
+      const seconds=Number(retryAfter);
+      const date=Date.parse(retryAfter);
+      if(Number.isFinite(seconds)&&seconds>=0)error.retryAfterMs=seconds*1000;
+      else if(Number.isFinite(date))error.retryAfterMs=Math.max(0,date-Date.now());
+    }
+    throw error;
+  }
   return r.json();
 }
 function parseArray(x){if(Array.isArray(x))return x;if(typeof x==='string'){try{return JSON.parse(x)}catch(_){}}return []}

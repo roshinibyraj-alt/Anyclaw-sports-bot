@@ -180,6 +180,7 @@ class BtcLimitMartingaleBot {
     this.marketStream = null;
     this.streamMarketId = null;
     this.nextMarketDiscoveryAt = 0;
+    this.marketDiscoveryFailures = 0;
     this.nextBookRefreshAt = 0;
     this.resolutionAttempts = new Map();
     this.resolutionInFlight = new Set();
@@ -331,12 +332,21 @@ class BtcLimitMartingaleBot {
       window.marketTitle = market.title || market.question || market.slug || 'BTC Up/Down';
       window.status = 'MARKET_READY';
       this.nextMarketDiscoveryAt = 0;
+      this.marketDiscoveryFailures = 0;
       await this.attachMarket(market, now);
       this.log('MARKET_READY', { marketId: window.marketId, marketSlug: window.marketSlug });
     } catch (error) {
       window.status = 'WAITING_FOR_MARKET';
       window.marketError = error?.message || 'Could not load the BTC window market.';
       this.state.marketFeed.error = window.marketError;
+      if (Number(error?.status) === 429) {
+        this.marketDiscoveryFailures = Math.min(this.marketDiscoveryFailures + 1, 6);
+        const backoffMs = Math.min(60_000, 2_000 * (2 ** (this.marketDiscoveryFailures - 1)));
+        this.nextMarketDiscoveryAt = now + Math.max(backoffMs, Number(error?.retryAfterMs) || 0);
+      } else {
+        this.marketDiscoveryFailures = 0;
+        this.nextMarketDiscoveryAt = now + 2_000;
+      }
     }
   }
 

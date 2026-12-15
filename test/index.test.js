@@ -123,6 +123,35 @@ test('fresh strategy starts paper-only at $1,000 with a 1% stake', () => {
   assert.equal(state.round.nextStake, 10);
 });
 
+test('market discovery backs off repeated Gamma 429s and honors Retry-After', async () => {
+  let clock = 60_000;
+  let calls = 0;
+  const marketData = {
+    ...quietMarketData,
+    getBtcMarket: async () => {
+      calls += 1;
+      const error = new Error('gamma-api.polymarket.com HTTP 429');
+      error.status = 429;
+      if (calls === 1) error.retryAfterMs = 7_000;
+      throw error;
+    },
+  };
+  const bot = new BtcLimitMartingaleBot({
+    now: () => clock,
+    marketData,
+  });
+  const window = bot.getOrCreateWindow(0, clock);
+
+  await bot.discoverMarket(window, clock);
+  assert.equal(calls, 1);
+  assert.equal(bot.nextMarketDiscoveryAt, clock + 7_000);
+
+  clock += 7_000;
+  await bot.discoverMarket(window, clock);
+  assert.equal(calls, 2);
+  assert.equal(bot.nextMarketDiscoveryAt, clock + 4_000);
+});
+
 test('loss-streak dashboard record tracks completed trade outcomes', () => {
   const { bot } = createBot();
   const outcomes = [-1, -2, 4, -1, 0, -5, -6, -7];

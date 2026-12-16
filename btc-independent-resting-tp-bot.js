@@ -3,7 +3,7 @@
 const { BtcLimitMartingaleBot: MarketBot } = require('./btc-limit-martingale-bot');
 
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-independent-30-60-maker-v1',
+  id: 'anyclaw-btc5m-independent-30-60-maker-v2',
   name: 'Independent UP/DOWN $0.30 resting buys with $0.60 take-profit',
   mode: 'PAPER ONLY',
   startingCapital: 5000,
@@ -22,9 +22,10 @@ const STRATEGY = Object.freeze({
 
 const EPSILON = 1e-8;
 const MAX_ROWS = 5000;
-const HISTORY_RESET_REQUEST_ID = 'anyclaw-shadow-cycle-dual-reset-20261217-v2';
-const PAPER_LEDGER_FILENAME = 'btc-5m-independent-up-down-maker-tp-v1.json';
+const HISTORY_RESET_REQUEST_ID = 'anyclaw-fixed-limit-fill-reset-20261217-v3';
+const PAPER_LEDGER_FILENAME = 'btc-5m-independent-up-down-maker-tp-v2.json';
 const PREVIOUS_PAPER_LEDGER_FILENAMES = [
+  'btc-5m-independent-up-down-maker-tp-v1.json',
   'btc-shadow-cycle-dual-paper-v1.json',
   'btc-5m-flat-200-paper-v1.json',
   'btc-5m-limit-martingale-paper-v2.json',
@@ -297,15 +298,16 @@ class BtcIndependentRestingTpBot extends MarketBot {
       for (const level of eligible) {
         if (remaining <= EPSILON) break;
         const available = Number(level.availableSize ?? level.size);
-        const shares = Math.min(remaining, available, this.state.account.cash / Number(level.price));
+        const shares = Math.min(remaining, available, this.state.account.cash / Number(order.limitPrice));
         if (!(shares > EPSILON)) continue;
-        const fillCost = shares * Number(level.price);
+        const fillCost = shares * Number(order.limitPrice);
         fills.push({
-          price: Number(level.price),
+          price: Number(order.limitPrice),
+          limitPrice: Number(order.limitPrice),
           shares: round(shares),
           value: round(fillCost),
           at: now,
-          observedAsk: Number(level.price),
+          confirmationAsk: Number(level.price),
         });
         cost += fillCost;
         level.availableSize = Math.max(0, available - shares);
@@ -346,9 +348,9 @@ class BtcIndependentRestingTpBot extends MarketBot {
         orderId: order.id,
         positionId: position.id,
         shares: round(filled),
-        averageFillPrice: cost / filled,
+        averageFillPrice: Number(order.limitPrice),
         limitPrice: order.limitPrice,
-        observedBestAsk: quote.bestAsk,
+        confirmationAsk: quote.bestAsk,
         fees: 0,
         status: order.status,
       });
@@ -372,11 +374,12 @@ class BtcIndependentRestingTpBot extends MarketBot {
       const proceeds = shares * STRATEGY.takeProfitLimit;
       const realized = proceeds - costBasis;
       const fill = {
+        price: STRATEGY.takeProfitLimit,
         limitPrice: STRATEGY.takeProfitLimit,
         shares: round(shares),
         value: round(proceeds),
         at: now,
-        observedAsk: Number(quote.bestAsk),
+        confirmationAsk: Number(quote.bestAsk),
         fees: 0,
       };
       position.takeProfitHit = true;
@@ -413,8 +416,9 @@ class BtcIndependentRestingTpBot extends MarketBot {
         positionId: position.id,
         orderId: order.id,
         shares: round(shares),
+        fillPrice: STRATEGY.takeProfitLimit,
         limitPrice: STRATEGY.takeProfitLimit,
-        observedAsk: quote.bestAsk,
+        confirmationAsk: quote.bestAsk,
         realizedPnl: round(realized),
         fees: 0,
       });
@@ -639,8 +643,8 @@ class BtcIndependentRestingTpBot extends MarketBot {
       strategy: {
         ...STRATEGY,
         execution: 'Paper-only resting limit simulation; no wallet signing or real order placement.',
-        entryRule: 'Place independent 100-share UP and DOWN buy limits at $0.30 when the market opens. Confirm fill when the matching ask reaches $0.29 or below; fill at visible ask prices.',
-        takeProfitRule: 'After a buy fill, place a resting sell at $0.60. Confirm it when that side’s ask reaches $0.61 or above, credit $0.60 per share, then rearm that side.',
+        entryRule: 'Place independent 100-share UP and DOWN buy limits at $0.30 when the market opens. An ask at $0.29 or below confirms a fill, which is always recorded at exactly $0.30.',
+        takeProfitRule: 'After a buy fill, place a resting sell at $0.60. An ask at $0.61 or above confirms the sale, which is always recorded at exactly $0.60 per share, then rearm that side.',
         fees: 'No taker fees or maker rebates are included in this paper simulation.',
         settlement: 'Cancel unfilled orders at window end; any unsold shares remain open until official resolution.',
       },

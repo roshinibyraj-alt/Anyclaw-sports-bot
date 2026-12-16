@@ -511,7 +511,7 @@ test('fresh ledger archives the prior ledger and starts at $5,000 without trades
     assert.equal(state.historyReset.previousTradeCount, 2);
     assert.equal(state.historyReset.previousOpenPositionCount, 1);
     assert.equal(state.historyReset.previousCash, 812.5);
-    assert.match(state.historyReset.requestId, /shadow-cycle-dual-reset/);
+    assert.match(state.historyReset.requestId, /fixed-limit-fill-reset/);
     assert.equal(await fs.readFile(previousPath, 'utf8'), previous);
     assert.equal(await fs.readFile(path.join(directory, state.historyReset.archiveName), 'utf8'), previous);
     const ledgerPath = path.join(directory, PAPER_LEDGER_FILENAME);

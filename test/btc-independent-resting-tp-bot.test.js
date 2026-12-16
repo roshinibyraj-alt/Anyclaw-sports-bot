@@ -73,21 +73,26 @@ test('each window places independent UP and DOWN resting buys at $0.30', () => {
     && order.requestedShares === 100));
 });
 
-test('buy fills require asks at or below $0.29 and use visible ask prices', () => {
+test('buy fills require asks at or below $0.29 but always record the $0.30 limit', () => {
   const { bot } = makeBot();
   const window = addWindow(bot);
   bot.placeWindowEntryOrders(window, 60_000);
-  setQuote(bot, 'UP', { ask: 0.28, bid: 0.27, size: 100 });
+  setQuote(bot, 'UP', { ask: 0.06, bid: 0.05, size: 100 });
   setQuote(bot, 'DOWN', { ask: 0.30, bid: 0.29, size: 100 });
 
   bot.fillRestingEntries(window, 60_000);
 
   const upPosition = bot.state.positions.find((position) => position.side === 'UP');
   assert.equal(upPosition.shares, 100);
-  assert.equal(upPosition.averageEntryPrice, 0.28);
+  assert.equal(upPosition.averageEntryPrice, 0.30);
+  assert.equal(upPosition.entryFills[0].price, 0.30);
+  assert.equal(upPosition.entryFills[0].confirmationAsk, 0.06);
   assert.equal(upPosition.takeProfitLimit, 0.60);
-  assert.equal(bot.state.account.cash, 4972);
+  assert.equal(bot.state.account.cash, 4970);
   assert.equal(bot.state.positions.some((position) => position.side === 'DOWN'), false);
+  const buyOrder = bot.getOrder(upPosition.orderId);
+  assert.equal(buyOrder.fills[0].price, 0.30);
+  assert.equal(buyOrder.fills[0].confirmationAsk, 0.06);
   const tp = bot.getOrder(upPosition.takeProfitOrderId);
   assert.equal(tp.type, 'RESTING_LIMIT_SELL');
   assert.equal(tp.status, 'RESTING');
@@ -113,9 +118,11 @@ test('TP requires ask at or above $0.61, sells at $0.60, and rearms only that si
 
   assert.equal(position.status, 'TAKE_PROFIT');
   assert.equal(position.takeProfitProceeds, 60);
-  assert.equal(position.realizedPnl, 31);
-  assert.equal(bot.state.account.cash, 5031);
-  assert.equal(bot.state.account.realizedPnl, 31);
+  assert.equal(position.exitFills[0].price, 0.60);
+  assert.equal(position.exitFills[0].confirmationAsk, 0.61);
+  assert.equal(position.realizedPnl, 30);
+  assert.equal(bot.state.account.cash, 5030);
+  assert.equal(bot.state.account.realizedPnl, 30);
   assert.equal(bot.state.account.totalFees, 0);
   assert.equal(window.rearmCounts.UP, 1);
   assert.notEqual(window.activeBuyOrderIds.UP, position.orderId);

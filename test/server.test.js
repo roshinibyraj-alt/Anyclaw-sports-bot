@@ -58,8 +58,10 @@ test('dashboard shows independent side orders, fills, paper accounting, and resp
   assert.match(html, /renderCurve/);
   assert.match(html, /buy at \$0\.30/);
   assert.match(html, /\$0\.29/);
+  assert.match(html, /recorded at exactly \$0\.30/);
   assert.match(html, /\$0\.60 take-profit/);
   assert.match(html, /\$0\.61/);
+  assert.match(html, /recorded at exactly \$0\.60/);
   assert.match(html, /rearm/);
   assert.match(html, /shared \$5,000 paper balance/);
   assert.match(html, /no taker fees or maker rebates/i);

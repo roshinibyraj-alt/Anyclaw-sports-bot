@@ -41,7 +41,7 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
       <div class="quote"><label>UP · BEST ASK</label><strong id="upAsk">—</strong><small id="upInfo">—</small></div>
       <div class="quote"><label>DOWN · BEST ASK</label><strong id="downAsk">—</strong><small id="downInfo">—</small></div>
     </div>
-    <p class="note">Each side rests a 100-share buy at $0.30; ask at or below $0.29 confirms a fill. Filled shares get a resting $0.60 take-profit; ask at or above $0.61 confirms it. A TP re-arms that side.</p>
+    <p class="note">Each side rests a 100-share buy at $0.30. Ask at or below $0.29 confirms the fill, always recorded at exactly $0.30. The resting $0.60 take-profit is confirmed by ask at or above $0.61 and always recorded at exactly $0.60. A TP re-arms that side.</p>
     <div class="row-grid">
       <div class="datum"><span>UP order</span><b id="upOrder">—</b></div>
       <div class="datum"><span>DOWN order</span><b id="downOrder">—</b></div>
@@ -63,7 +63,7 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
   <details>
     <summary>Recent trade results, events, and reset record</summary>
     <div class="panel">
-      <p class="note">One shared $5,000 paper balance funds both sides. No taker fees or maker rebates are modeled. Unfilled buys cancel at window end; unsold shares stay open for official resolution. No real orders are submitted.</p>
+      <p class="note">One shared $5,000 paper balance funds both sides. Ask thresholds confirm fills but never improve the fixed $0.30 buy or $0.60 sale price. No taker fees or maker rebates are modeled. Unfilled buys cancel at window end; unsold shares stay open for official resolution. No real orders are submitted.</p>
       <div class="section-head"><h2>Recent trades</h2><span id="tradeCount" class="small">0</span></div><div id="trades"></div>
       <div class="section-head" style="margin-top:12px"><h2>Recent events</h2></div><div id="events"></div>
       <div id="resetInfo" class="note"></div>

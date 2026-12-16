@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1118">
+<title>Anyclaw · Independent BTC Paper Bot</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1118;--panel:#121c27;--line:#263747;--text:#edf4fa;--muted:#91a4b5;--cyan:#54d7e8;--green:#43d49b;--red:#ff7887;--amber:#ffc766;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#132331 0,var(--bg) 55%);color:var(--text);font:13px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;padding:14px 12px 30px}
+main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin:3px 0 12px}h1{font-size:20px;line-height:1.2;margin:0;font-weight:900;letter-spacing:-.4px}.sub{font-size:10px;color:var(--muted);margin:5px 0 0}.badge,.chip{font:850 9px var(--mono);letter-spacing:.04em;border-radius:999px;padding:6px 9px;background:#203242;color:var(--cyan);white-space:nowrap}.badge.warn{color:var(--amber)}.badge.bad{color:var(--red)}.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:5px}
+.status{border:1px solid var(--line);border-radius:11px;padding:9px 10px;background:#111d27;color:#bfd0de;font-size:11px;margin-bottom:10px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.panel,.card{background:linear-gradient(145deg,#121c27,#0e1720);border:1px solid var(--line);border-radius:13px;padding:11px;min-width:0}.section{margin-top:12px}.section-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 7px}.section-head h2{font-size:12px;margin:0;font-weight:900}.small{font-size:9px;color:var(--muted);font-family:var(--mono)}
+.metric-label{font-size:9px;color:var(--muted);font-weight:850;letter-spacing:.05em;text-transform:uppercase}.metric{font:900 clamp(19px,5vw,25px)/1.15 var(--mono);margin-top:6px;overflow-wrap:anywhere}.meta{font-size:9px;color:var(--muted);margin-top:5px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--text)}
+.quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:9px}.quote{background:#0b141d;border:1px solid #263b4a;border-radius:9px;padding:9px}.quote label{display:block;color:var(--muted);font:800 8px var(--mono)}.quote strong{display:block;font:900 22px var(--mono);margin-top:4px}.quote small{display:block;color:var(--muted);font-size:8px;margin-top:3px}
+.row{background:#101b25;border:1px solid var(--line);border-left:3px solid var(--cyan);border-radius:10px;padding:9px;margin-top:7px}.row-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.row-title{font:850 10px var(--mono)}.row-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:7px}.datum{background:#0b141d;border-radius:7px;padding:7px;min-width:0}.datum span{display:block;color:var(--muted);font:800 7px var(--mono);text-transform:uppercase}.datum b{display:block;font:850 10px var(--mono);margin-top:3px;overflow-wrap:anywhere}.empty{padding:12px;text-align:center;border:1px dashed #3b5060;border-radius:9px;color:var(--muted);font-size:10px}
+.chart{height:115px}.chart svg{width:100%;height:100%}.line{fill:none;stroke:var(--cyan);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}.note{font-size:9px;color:var(--muted);line-height:1.5}.event{font-size:8px;color:var(--muted);padding:6px 0;border-bottom:1px solid var(--line)}details{margin-top:12px}summary{cursor:pointer;color:var(--muted);font-weight:800;font-size:10px;padding:5px 0}footer{text-align:center;color:var(--muted);font:8px var(--mono);margin:12px 0}
+@media(min-width:650px){body{padding:22px}.grid{gap:10px}.panel,.card{padding:14px}.row-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:340px){body{padding:9px 7px}.panel,.card{padding:9px}.grid{gap:6px}.metric{font-size:17px}.badge{padding:5px 7px}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>BTC 5-minute independent paper bot</h1><p class="sub">UP and DOWN work independently · 100 shares per buy · paper only</p></div>
+    <span id="badge" class="badge warn"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
+  </header>
+  <div id="status" class="status">Loading paper state…</div>
+
+  <section class="grid" aria-label="Paper account">
+    <article class="card"><div class="metric-label">Paper balance</div><div id="cash" class="metric">—</div><div id="equityMeta" class="meta">—</div></article>
+    <article class="card"><div class="metric-label">Realized P&amp;L</div><div id="realized" class="metric">—</div><div id="tradeMeta" class="meta">—</div></article>
+    <article class="card"><div class="metric-label">Floating P&amp;L</div><div id="floating" class="metric">—</div><div id="openMeta" class="meta">—</div></article>
+    <article class="card"><div class="metric-label">Total P&amp;L</div><div id="total" class="metric">—</div><div class="meta">Realized plus marked open positions</div></article>
+  </section>
+
+  <section class="section panel">
+    <div class="section-head"><h2>Current BTC window</h2><span id="timeLeft" class="small">—</span></div>
+    <div id="windowTitle" class="small">Waiting for market</div>
+    <div class="quotes">
+      <div class="quote"><label>UP · BEST ASK</label><strong id="upAsk">—</strong><small id="upInfo">—</small></div>
+      <div class="quote"><label>DOWN · BEST ASK</label><strong id="downAsk">—</strong><small id="downInfo">—</small></div>
+    </div>
+    <p class="note">Each side rests a 100-share buy at $0.30; ask at or below $0.29 confirms a fill. Filled shares get a resting $0.60 take-profit; ask at or above $0.61 confirms it. A TP re-arms that side.</p>
+    <div class="row-grid">
+      <div class="datum"><span>UP order</span><b id="upOrder">—</b></div>
+      <div class="datum"><span>DOWN order</span><b id="downOrder">—</b></div>
+      <div class="datum"><span>UP re-arms</span><b id="upRearms">0</b></div>
+      <div class="datum"><span>DOWN re-arms</span><b id="downRearms">0</b></div>
+    </div>
+  </section>
+
+  <section class="section grid">
+    <article class="panel"><div class="section-head"><h2>Equity curve</h2><span id="curveMeta" class="small">—</span></div><div id="curve" class="chart"><div class="empty">Collecting points</div></div></article>
+    <article class="panel"><div class="section-head"><h2>Open positions</h2><span id="positionCount" class="small">0</span></div><div id="positions"><div class="empty">No open positions</div></div></article>
+  </section>
+
+  <section class="section panel">
+    <div class="section-head"><h2>Current-window orders</h2><span class="small">RESTING LIMITS</span></div>
+    <div id="orders"><div class="empty">No current-window orders</div></div>
+  </section>
+
+  <details>
+    <summary>Recent trade results, events, and reset record</summary>
+    <div class="panel">
+      <p class="note">One shared $5,000 paper balance funds both sides. No taker fees or maker rebates are modeled. Unfilled buys cancel at window end; unsold shares stay open for official resolution. No real orders are submitted.</p>
+      <div class="section-head"><h2>Recent trades</h2><span id="tradeCount" class="small">0</span></div><div id="trades"></div>
+      <div class="section-head" style="margin-top:12px"><h2>Recent events</h2></div><div id="events"></div>
+      <div id="resetInfo" class="note"></div>
+    </div>
+  </details>
+  <footer id="updated">Waiting for server</footer>
+</main>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var esc=function(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
+  var num=function(v){return v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))};
+  var money=function(v){return num(v)?'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—'};
+  var signed=function(v){if(!num(v))return'—';var n=Number(v);return(n>0?'+':n<0?'-':'')+money(Math.abs(n))};
+  var price=function(v){return num(v)?'$'+Number(v).toFixed(3):'—'};
+  var qty=function(v){return num(v)?Number(v).toLocaleString('en-US',{maximumFractionDigits:2}):'—'};
+  var cls=function(v){return!num(v)?'neutral':Number(v)>0?'positive':Number(v)<0?'negative':''};
+  var time=function(v){if(!num(v))return'—';try{return new Date(Number(v)).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}catch(e){return'—'}};
+  var set=function(id,v){if($(id))$(id).textContent=v==null?'—':String(v)};
+  function renderCurve(rows){
+    rows=(rows||[]).filter(function(p){return num(p.at)&&num(p.equity)});
+    if(!rows.length){$('curve').innerHTML='<div class="empty">Collecting points</div>';return}
+    var w=330,h=104,pad=10,values=rows.map(function(p){return Number(p.equity)}),min=Math.min.apply(null,values),max=Math.max.apply(null,values);
+    if(max-min<.01){max+=1;min-=1}
+    var d=rows.map(function(p,i){var x=pad+i*(w-2*pad)/Math.max(1,rows.length-1),y=h-pad-(Number(p.equity)-min)*(h-2*pad)/(max-min);return(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)}).join(' ');
+    $('curve').innerHTML='<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="Paper equity over time"><path class="line" d="'+d+'"/></svg>';
+    set('curveMeta',money(values[values.length-1]));
+  }
+  function renderPositions(rows){
+    if(!rows.length){$('positions').innerHTML='<div class="empty">No open positions</div>';return}
+    $('positions').innerHTML=rows.slice(0,6).map(function(p){
+      return'<article class="row"><div class="row-top"><b class="row-title">'+esc(p.side)+' · '+esc(p.status)+'</b><span class="chip">TP '+esc(price(p.takeProfitLimit))+'</span></div><div class="row-grid"><div class="datum"><span>Shares left</span><b>'+esc(qty(p.remainingShares))+'</b></div><div class="datum"><span>Average entry</span><b>'+esc(price(p.averageEntryPrice))+'</b></div><div class="datum"><span>Floating P&amp;L</span><b class="'+esc(cls(p.floatingPnl))+'">'+esc(signed(p.floatingPnl))+'</b></div><div class="datum"><span>Window</span><b>'+esc(time(p.windowStart))+'</b></div></div></article>'
+    }).join('');
+  }
+  function renderOrders(rows){
+    if(!rows.length){$('orders').innerHTML='<div class="empty">No current-window orders</div>';return}
+    $('orders').innerHTML=rows.map(function(o){
+      var kind=o.type==='RESTING_LIMIT_SELL'?'SELL TP':'BUY';
+      return'<article class="row"><div class="row-top"><b class="row-title">'+esc(o.side)+' · '+kind+' · '+esc(o.status)+'</b><span class="chip">LIMIT '+esc(price(o.limitPrice))+'</span></div><div class="row-grid"><div class="datum"><span>Requested</span><b>'+esc(qty(o.requestedShares))+'</b></div><div class="datum"><span>Filled</span><b>'+esc(qty(o.filledShares))+'</b></div><div class="datum"><span>Still resting</span><b>'+esc(qty(o.remainingShares))+'</b></div><div class="datum"><span>Ask confirmation</span><b>'+esc(price(o.fillConfirmAsk))+'</b></div></div></article>'
+    }).join('');
+  }
+  function renderTrades(rows){
+    if(!rows.length){$('trades').innerHTML='<div class="empty">No closed trades</div>';return}
+    $('trades').innerHTML=rows.slice(0,8).map(function(t){
+      return'<article class="row"><div class="row-top"><b class="row-title">'+esc(t.side)+' · '+esc(t.outcome)+'</b><b class="'+esc(cls(t.realizedPnl))+'">'+esc(signed(t.realizedPnl))+'</b></div><div class="row-grid"><div class="datum"><span>Shares</span><b>'+esc(qty(t.entryShares))+'</b></div><div class="datum"><span>Average entry</span><b>'+esc(price(t.averageEntryPrice))+'</b></div><div class="datum"><span>TP proceeds</span><b>'+esc(money(t.takeProfitProceeds))+'</b></div><div class="datum"><span>Closed</span><b>'+esc(time(t.closedAt))+'</b></div></div></article>'
+    }).join('');
+  }
+  function render(s){
+    var a=s.account||{},w=s.currentWindow||{},q=w.quotes||{},quotes=q,positions=s.positions||[],orders=w.orders||[];
+    set('badgeText',String(s.status||'unknown').replaceAll('_',' ').toUpperCase());
+    $('badge').className='badge '+(s.status==='running'?'':'warn');set('status',s.statusMessage||'');
+    set('cash',money(a.cash));set('equityMeta','Equity '+money(a.estimatedEquity)+' · start '+money(a.startingCapital));
+    set('realized',signed(a.realizedPnl));$('realized').className='metric '+cls(a.realizedPnl);
+    set('tradeMeta',(a.wins||0)+' wins · '+(a.losses||0)+' losses · '+(a.totalTrades||0)+' closed trades');
+    set('floating',signed(a.floatingPnl));$('floating').className='metric '+cls(a.floatingPnl);
+    set('openMeta',(a.openPositions||0)+' open position(s) · '+(a.unmarkedPositions||0)+' unmarked');
+    set('total',signed(a.totalPnl));$('total').className='metric '+cls(a.totalPnl);
+    set('windowTitle',w.marketTitle||w.marketSlug||'Waiting for market');
+    set('timeLeft',num(w.secondsRemaining)?Math.floor(Number(w.secondsRemaining)/60)+':'+String(Number(w.secondsRemaining)%60).padStart(2,'0')+' left':'—');
+    ['UP','DOWN'].forEach(function(side){
+      var x=quotes[side]||{},suffix=side==='UP'?'up':'down';
+      set(suffix+'Ask',price(x.bestAsk));set(suffix+'Info',x.ageMs==null?'No fresh quote':Math.round(x.ageMs/1000)+'s old · '+qty(x.askSize)+' asks');
+      var sideOrders=orders.filter(function(o){return o.side===side});
+      var buy=sideOrders.find(function(o){return o.type==='RESTING_LIMIT_BUY'});
+      var sell=sideOrders.find(function(o){return o.type==='RESTING_LIMIT_SELL'});
+      set(suffix+'Order',buy?(buy.status+' · '+qty(buy.filledShares)+'/'+qty(buy.requestedShares)):(sell?'TP '+sell.status:'—'));
+      set(suffix+'Rearms',w.rearmCounts&&w.rearmCounts[side]||0);
+    });
+    set('positionCount',positions.length+' open');renderPositions(positions);renderOrders(orders);renderCurve(s.equityCurve||[]);
+    set('tradeCount',(s.trades||[]).length+' recent');renderTrades(s.trades||[]);
+    $('events').innerHTML=(s.events||[]).slice(0,8).map(function(e){return'<div class="event"><b>'+esc(e.type)+' · '+esc(time(e.at))+'</b><br>'+esc(e.reason||e.message||e.side||'')+'</div>'}).join('')||'<div class="empty">No recent events</div>';
+    var reset=s.historyReset||{};
+    set('resetInfo',reset.archived?'Previous paper ledger archived ('+(reset.previousTradeCount||0)+' trades). New ledger starts at $5,000.':'Fresh $5,000 ledger; no old file was found.');
+    set('updated','Updated '+new Date(Number(s.now)||Date.now()).toLocaleTimeString()+' · PAPER ONLY · no live orders');
+  }
+  var loading=false;
+  async function poll(){if(loading)return;loading=true;try{var r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error('State endpoint returned '+r.status);render(await r.json())}catch(e){set('status','Dashboard connection error: '+e.message);$('badge').className='badge bad';set('badgeText','OFFLINE')}finally{loading=false}}
+  poll();setInterval(poll,2000);
+})();
+</script>
+</body>
+</html>

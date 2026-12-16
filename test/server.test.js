@@ -45,30 +45,30 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard shows both independent strategies, state, and separate equity curves', async (t) => {
+test('dashboard shows independent side orders, fills, paper accounting, and responsive layout', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC 5-minute paper strategies/);
-  assert.match(html, /Main strategy/);
-  assert.match(html, /Opposite strategy/);
+  assert.match(html, /BTC 5-minute independent paper bot/);
+  assert.match(html, /UP and DOWN work independently/);
+  assert.match(html, /100 shares per buy/);
   assert.match(html, /renderCurve/);
-  assert.match(html, /rest 200 shares at \$0\.70/i);
-  assert.match(html, /\$0\.69/);
-  assert.match(html, /fresh, valid quotes and visible executable depth/i);
-  assert.match(html, /\$5,000 independent paper capital each/);
-  assert.match(html, /next signal/i);
-  assert.match(html, /visible asks with taker fees/i);
-  assert.match(html, /\$0\.99/);
-  assert.match(html, /mainTrades/);
-  assert.match(html, /oppTrades/);
+  assert.match(html, /buy at \$0\.30/);
+  assert.match(html, /\$0\.29/);
+  assert.match(html, /\$0\.60 take-profit/);
+  assert.match(html, /\$0\.61/);
+  assert.match(html, /rearm/);
+  assert.match(html, /shared \$5,000 paper balance/);
+  assert.match(html, /no taker fees or maker rebates/i);
+  assert.match(html, /Current-window orders/);
+  assert.match(html, /Recent trades/);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);
   assert.match(html, /viewport-fit=cover/);
-  assert.doesNotMatch(html, /200 \/ 400 \/ 800 shares|round recovery target|anti-martingale/i);
+  assert.doesNotMatch(html, /Main strategy|Opposite strategy|round recovery target|anti-martingale/i);
 });
 
 test('unknown dashboard paths still return 404', async (t) => {

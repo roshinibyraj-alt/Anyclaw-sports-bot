@@ -1,22 +1,20 @@
-# BTC 5-minute shadow-cycle paper bot
+# Anyclaw BTC 5-Minute Independent Resting-Order Bot
 
-This service runs two independent paper strategies on Polymarket BTC 5-minute markets. It does not sign transactions or submit real orders, and startup rejects `LIVE_TRADING=true`.
+The service runs a paper-only BTC binary-market strategy. UP and DOWN have independent orders and positions; both may be active in the same window.
 
 ## Strategy
 
-- Both independent paper accounts start at `$5,000`; both request a flat `200` shares per entry.
-- The main strategy starts active. After one minute, monitor fresh valid UP/DOWN best asks until one side reaches `$0.70`. Rest a 200-share buy at `$0.70`; a visible ask at or below `$0.69` confirms a fill at the resting price, limited by visible depth. If neither side qualifies, skip the window; if both qualify at once, skip the ambiguous signal.
-- After a filled main position reaches window close without any take-profit fill, count that signal as a loss and put the main strategy into shadow mode immediately. In shadow mode, the next qualifying signal reactivates the main strategy and counts as trade one; the next qualifying signal is trade two, after which the main strategy returns to shadow. Unfilled orders do not count as losses.
-- Whenever a signal arrives while the main strategy is already shadowing, the independent opposite strategy may buy the other side immediately at visible ask depth. It uses up to 200 shares and the market's advertised taker fee schedule (with a 5% fallback only when market fee metadata is missing). It does not share the main account's cash, positions, trades, or P&L.
-- Each strategy uses a simulated resting take-profit at `$0.99`. A visible bid at or above `$0.99` with sufficient size confirms the fill and credits `$1.00` per share without taker fees. A position with no TP by window close counts as a strategy loss; any remaining shares stay open for official resolution, with realized P&L recorded separately from the strategy's TP/no-TP result.
-- After an opposite-side TP win, that strategy shadows until the main strategy is shadowing again. If the main strategy is already shadowing at the win, the opposite strategy can take the next eligible shadow signal. It can place at most one entry per window.
-- Data-quality checks require fresh valid quotes and visible executable ask depth. There are no extra directional filters. All orders are simulated; live trading remains disabled.
+- When a BTC 5-minute market is available, place a 100-share resting buy limit at $0.30 on UP and another on DOWN.
+- Confirm a buy fill only when that token's fresh best ask is $0.29 or lower and visible ask depth is available. Paper fills use the visible ask prices, which may be below the $0.30 limit.
+- After any buy fill, place a resting sell limit at $0.60 for the filled shares. Confirm its modeled take-profit when that token's fresh best ask reaches $0.61 or higher. Credit $0.60 per share and rearm that side after the TP completes.
+- UP and DOWN can both fill; neither side cancels or blocks the other. They use one shared $5,000 paper balance.
+- Cancel unfilled orders at window end. Hold any remaining position until the official market resolution if its take-profit did not complete.
 
-## Dashboard and history
+## Dashboard and ledger
 
-The mobile-first dashboard keeps the main and opposite strategy accounts, positions, trade results, and equity curves separate. It shows both cycle modes, current UP/DOWN asks, the current window decision, open positions, and the most recent results.
+The mobile-first dashboard shows the shared balance, both asks, per-side resting orders, re-arms, open positions, floating P&L, recent results and the equity curve.
 
-The replacement uses `/data/btc-shadow-cycle-dual-paper-v1.json`. On first startup, the previous paper ledger is copied to an archive and left intact; both new strategies start with fresh `$5,000` accounts and empty histories.
+Resting orders are simulated and no live orders are submitted. No taker fees or maker rebates are modeled. The strategy reset archives the previous ledger and starts a new $5,000 ledger with no trades or positions. The Railway `/data` volume keeps the new ledger and archive persistent.
 
 ## Run and verify
 
@@ -24,4 +22,4 @@ The replacement uses `/data/btc-shadow-cycle-dual-paper-v1.json`. On first start
 - `npm test` runs the test suite.
 - `/api/state` provides the current paper state, and `/api/healthz` reports service health.
 
-The bot uses Polymarket's public Gamma/CLOB market and order-book data for market discovery, visible-book fill simulation, and final settlement checks. No wallet credentials are required.
+The bot uses Polymarket's public Gamma/CLOB market and order-book data for market discovery, book-based buy-fill simulation and final settlement checks. No wallet credentials are required.

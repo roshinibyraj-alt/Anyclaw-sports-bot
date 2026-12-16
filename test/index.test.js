@@ -16,7 +16,7 @@ const {
   PAPER_LEDGER_FILENAME,
   PREVIOUS_PAPER_LEDGER_FILENAMES,
   STRATEGY: SHADOW_STRATEGY,
-} = require('../btc-shadow-cycle-bot');
+} = require('../btc-independent-resting-tp-bot');
 
 const quietMarketData = {
   getBtcMarket: async () => null,
@@ -504,6 +504,7 @@ test('fresh ledger archives the prior ledger and starts at $5,000 without trades
     assert.equal(state.strategy.id, SHADOW_STRATEGY.id);
     assert.equal(state.account.startingCapital, 5000);
     assert.equal(state.account.cash, 5000);
+    assert.equal(state.strategy.sharesPerOrder, 100);
     assert.equal(state.positions.length, 0);
     assert.equal(state.trades.length, 0);
     assert.equal(state.historyReset.archived, true);

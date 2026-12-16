@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1118">
+<title>BTC Shadow Cycle Paper Bot</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1118;--panel:#121c27;--panel2:#0e1720;--line:#263747;--text:#edf4fa;--muted:#91a4b5;--cyan:#54d7e8;--green:#43d49b;--red:#ff7887;--amber:#ffc766;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#132331 0,var(--bg) 55%);color:var(--text);font:13px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;padding:14px 12px 30px}
+main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin:3px 0 12px}h1{font-size:20px;line-height:1.2;margin:0;font-weight:900;letter-spacing:-.4px}.sub{font-size:10px;color:var(--muted);margin:5px 0 0}.badge,.chip{font:850 9px var(--mono);letter-spacing:.04em;border-radius:999px;padding:6px 9px;background:#203242;color:var(--cyan);white-space:nowrap}.badge.warn{color:var(--amber)}.badge.bad{color:var(--red)}.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:5px}
+.status{border:1px solid var(--line);border-radius:11px;padding:9px 10px;background:#111d27;color:#bfd0de;font-size:11px;margin-bottom:10px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.panel,.card{background:linear-gradient(145deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:13px;padding:11px;min-width:0}.section{margin-top:12px}.section-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 7px}.section-head h2{font-size:12px;margin:0;font-weight:900}.small{font-size:9px;color:var(--muted);font-family:var(--mono)}
+.acct-name{font-size:9px;color:var(--muted);font-weight:850;letter-spacing:.05em;text-transform:uppercase}.metric{font:900 clamp(18px,5vw,25px)/1.15 var(--mono);margin-top:6px;overflow-wrap:anywhere}.meta{font-size:9px;color:var(--muted);margin-top:5px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--text)}
+.mode{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}.mode b{font:850 10px var(--mono)}.mode span{font-size:9px;color:var(--muted)}
+.window-title{font-size:13px;font-weight:900;line-height:1.25}.reason{font-size:10px;color:var(--muted);margin-top:5px;line-height:1.45}.quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:9px}.quote{background:#0b141d;border:1px solid #263b4a;border-radius:9px;padding:8px}.quote label{display:block;color:var(--muted);font:800 8px var(--mono)}.quote strong{display:block;font:900 20px var(--mono);margin-top:4px}.quote small{display:block;color:var(--muted);font-size:8px;margin-top:3px}
+.row{background:#101b25;border:1px solid var(--line);border-left:3px solid var(--cyan);border-radius:10px;padding:9px;margin-top:7px}.row-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.row-title{font:850 10px var(--mono)}.row-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:7px}.datum{background:#0b141d;border-radius:7px;padding:6px;min-width:0}.datum span{display:block;color:var(--muted);font:800 7px var(--mono);text-transform:uppercase}.datum b{display:block;font:850 10px var(--mono);margin-top:3px;overflow-wrap:anywhere}.empty{padding:12px;text-align:center;border:1px dashed #3b5060;border-radius:9px;color:var(--muted);font-size:10px}
+.chart{height:120px;position:relative}.chart svg{width:100%;height:100%}.line{fill:none;stroke:var(--cyan);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}.axis{fill:var(--muted);font:9px var(--mono)}details{margin-top:12px}summary{cursor:pointer;color:var(--muted);font-weight:800;font-size:10px;padding:5px 0}.rule{padding:7px 0;border-bottom:1px solid var(--line);font-size:9px;color:var(--muted)}.rule b{display:block;color:var(--text);font:850 9px var(--mono);margin-bottom:2px}.event{font-size:8px;color:var(--muted);padding:6px 0;border-bottom:1px solid var(--line)}footer{text-align:center;color:var(--muted);font:8px var(--mono);margin:12px 0}
+@media(min-width:650px){body{padding:22px}.grid{gap:10px}.panel,.card{padding:14px}.window-grid{grid-template-columns:1.2fr .8fr}.row-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:340px){body{padding:9px 7px}.panel,.card{padding:9px}.grid{gap:6px}.metric{font-size:17px}.badge{padding:5px 7px}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>BTC 5-minute paper strategies</h1><p class="sub">$5,000 independent paper capital each · 200 shares per signal · no live orders</p></div>
+    <span id="badge" class="badge warn"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
+  </header>
+  <div id="status" class="status">Loading paper state…</div>
+
+  <section class="grid" aria-label="Independent strategy accounts">
+    <article class="card">
+      <div class="acct-name">Main strategy</div><div id="mainCapital" class="metric">—</div>
+      <div id="mainMeta" class="meta">—</div><div class="mode"><b id="mainMode">—</b><span id="mainCycleMeta">—</span></div>
+    </article>
+    <article class="card">
+      <div class="acct-name">Opposite strategy</div><div id="oppCapital" class="metric">—</div>
+      <div id="oppMeta" class="meta">—</div><div class="mode"><b id="oppMode">—</b><span id="oppCycleMeta">—</span></div>
+    </article>
+  </section>
+
+  <section class="section panel">
+    <div class="section-head"><h2>Current BTC window</h2><span id="timeLeft" class="small">—</span></div>
+    <div id="windowTitle" class="window-title">Waiting for market</div>
+    <div id="entryReason" class="reason">Waiting for fresh market data.</div>
+    <div class="quotes">
+      <div class="quote"><label>UP · BEST ASK</label><strong id="upAsk">—</strong><small id="upAge">—</small></div>
+      <div class="quote"><label>DOWN · BEST ASK</label><strong id="downAsk">—</strong><small id="downAge">—</small></div>
+    </div>
+    <div class="row-grid">
+      <div class="datum"><span>Main signal</span><b id="signalSide">—</b></div>
+      <div class="datum"><span>Main order</span><b id="mainOrder">—</b></div>
+      <div class="datum"><span>Opposite trade</span><b id="oppOrder">—</b></div>
+      <div class="datum"><span>Window result</span><b id="windowResult">—</b></div>
+    </div>
+  </section>
+
+  <section class="section grid">
+    <article class="panel"><div class="section-head"><h2>Main equity</h2><span id="mainCurveMeta" class="small">—</span></div><div id="mainCurve" class="chart"><div class="empty">Collecting points</div></div></article>
+    <article class="panel"><div class="section-head"><h2>Opposite equity</h2><span id="oppCurveMeta" class="small">—</span></div><div id="oppCurve" class="chart"><div class="empty">Collecting points</div></div></article>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Open positions</h2><span id="positionCount" class="small">0</span></div>
+    <div id="positions"><div class="empty">No open positions</div></div>
+  </section>
+
+  <details>
+    <summary>Rules, recent trades, and reset record</summary>
+    <div class="panel">
+      <div class="rule"><b>Main</b>After one minute, a fresh best ask at or above $0.70 signals that side. Rest 200 shares at $0.70; count visible asks at or below $0.69 as a fill. After a no-TP window close, shadow until the next signal. The first shadow-ending signal is trade one; trade two returns the main strategy to shadow.</div>
+      <div class="rule"><b>Opposite</b>Only enters when the main strategy was shadowing at signal time. Buy up to 200 shares of the opposite side at visible asks with taker fees. After a TP win, shadow until the main strategy is shadowing again.</div>
+      <div class="rule"><b>Take-profit and filters</b>Both strategies use a $0.99 resting sell and credit $1.00 per share when visible bid depth reaches $0.99. Use fresh, valid quotes and visible executable depth; do not add directional filters.</div>
+      <div id="resetInfo" class="rule"></div>
+      <div class="section-head"><h2>Main recent trades</h2><span id="mainTradeCount" class="small">0</span></div><div id="mainTrades"></div>
+      <div class="section-head" style="margin-top:12px"><h2>Opposite recent trades</h2><span id="oppTradeCount" class="small">0</span></div><div id="oppTrades"></div>
+      <div class="section-head" style="margin-top:12px"><h2>Recent events</h2></div><div id="events"></div>
+    </div>
+  </details>
+  <footer id="updated">Waiting for server</footer>
+</main>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var esc=function(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
+  var num=function(v){return v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))};
+  var money=function(v){return num(v)?'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—'};
+  var signed=function(v){if(!num(v))return'—';var n=Number(v);return(n>0?'+':n<0?'-':'')+money(Math.abs(n))};
+  var price=function(v){return num(v)?'$'+Number(v).toFixed(3):'—'};
+  var qty=function(v){return num(v)?Number(v).toLocaleString('en-US',{maximumFractionDigits:2}):'—'};
+  var cls=function(v){return!num(v)?'neutral':Number(v)>0?'positive':Number(v)<0?'negative':''};
+  var time=function(v){if(!num(v))return'—';try{return new Date(Number(v)).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}catch(e){return'—'}};
+  var set=function(id,v){if($(id))$(id).textContent=v==null?'—':String(v)};
+  function renderAccount(prefix,data,cycle){
+    var a=data.account||{},p=data.positions||[],trades=data.trades||[];
+    set(prefix+'Capital',money(a.closedCapital));
+    $(prefix+'Capital').className='metric '+cls(a.realizedPnl);
+    set(prefix+'Meta','Cash '+money(a.cash)+' · P&L '+signed(a.realizedPnl));
+    set(prefix+'Mode',cycle.mode||'—');
+    if(prefix==='main')set('mainCycleMeta',(cycle.mode==='ACTIVE'?cycle.signalsRemaining+' signals left':'waiting for next signal')+' · '+(cycle.noTpLosses||0)+' no-TP losses');
+    else set('oppCycleMeta',(cycle.eligible?'eligible while main shadows':cycle.mode==='SHADOW'?'waiting for next main shadow cycle':'only active during main shadow')+' · '+(a.wins||0)+' TP wins');
+    set(prefix==='main'?'mainTradeCount':'oppTradeCount',(a.totalTrades||0)+' closed');
+    renderTrades(prefix==='main'?'mainTrades':'oppTrades',trades);
+    renderCurve(prefix==='main'?'mainCurve':'oppCurve',prefix==='main'?'mainCurveMeta':'oppCurveMeta',data.equityCurve||[]);
+  }
+  function renderTrades(id,rows){
+    if(!rows.length){$(id).innerHTML='<div class="empty">No completed trades</div>';return}
+    $(id).innerHTML=rows.slice(0,5).map(function(t){return'<article class="row"><div class="row-top"><b class="row-title">'+esc(t.side)+' · '+esc(t.strategyResult||t.outcome)+'</b><b class="'+esc(cls(t.realizedPnl))+'">'+esc(signed(t.realizedPnl))+'</b></div><div class="row-grid"><div class="datum"><span>Shares</span><b>'+esc(qty(t.entryShares))+'</b></div><div class="datum"><span>Avg entry</span><b>'+esc(price(t.averageEntryPrice))+'</b></div><div class="datum"><span>Fees</span><b>'+esc(money(t.entryFees))+'</b></div><div class="datum"><span>Closed</span><b>'+esc(time(t.closedAt))+'</b></div></div></article>'}).join('');
+  }
+  function renderCurve(id,metaId,points){
+    var rows=(points||[]).filter(function(p){return num(p.at)&&num(p.equity)});
+    if(!rows.length){$(id).innerHTML='<div class="empty">Collecting points</div>';return}
+    var w=330,h=110,pad=12,values=rows.map(function(p){return Number(p.equity)}),min=Math.min.apply(null,values),max=Math.max.apply(null,values);
+    if(max-min<.01){max+=1;min-=1}
+    var coords=rows.map(function(p,i){return{x:pad+i*(w-2*pad)/Math.max(1,rows.length-1),y:h-pad-(Number(p.equity)-min)*(h-2*pad)/(max-min)}});
+    var path=coords.map(function(p,i){return(i?'L':'M')+p.x.toFixed(1)+' '+p.y.toFixed(1)}).join(' ');
+    $(id).innerHTML='<svg viewBox="0 0 '+w+' '+h+'" role="img"><path class="line" d="'+path+'"/></svg>';
+    set(metaId,money(values[values.length-1]));
+  }
+  function renderPositions(rows){
+    if(!rows.length){$('positions').innerHTML='<div class="empty">No open positions</div>';return}
+    $('positions').innerHTML=rows.slice(0,8).map(function(p){return'<article class="row"><div class="row-top"><b class="row-title">'+esc(p.strategy==='opposite'?'OPPOSITE':'MAIN')+' · '+esc(p.side)+' · '+esc(p.status)+'</b><span class="chip">'+esc(p.takeProfitHit?'TP HIT':'TP $0.99')+'</span></div><div class="row-grid"><div class="datum"><span>Shares left</span><b>'+esc(qty(p.remainingShares))+'</b></div><div class="datum"><span>Avg entry</span><b>'+esc(price(p.averageEntryPrice))+'</b></div><div class="datum"><span>Floating P&amp;L</span><b class="'+esc(cls(p.floatingPnl))+'">'+esc(signed(p.floatingPnl))+'</b></div><div class="datum"><span>Window</span><b>'+esc(time(p.windowStart))+'</b></div></div></article>'}).join('');
+  }
+  function render(s){
+    var strategies=s.strategies||{},main=strategies.main||{},opposite=strategies.opposite||{},w=s.currentWindow||{},q=w.quotes||{},reset=s.historyReset||{};
+    set('badgeText',String(s.status||'unknown').replaceAll('_',' ').toUpperCase());
+    $('badge').className='badge '+(s.status==='running'?'':'warn');set('status',s.statusMessage||'');
+    renderAccount('main',main,s.mainCycle||{});renderAccount('opp',opposite,s.oppositeCycle||{});
+    set('windowTitle',w.marketTitle||'Waiting for BTC window');
+    set('timeLeft',num(w.secondsRemaining)?Math.floor(Number(w.secondsRemaining)/60)+':'+String(Number(w.secondsRemaining)%60).padStart(2,'0')+' left':'—');
+    set('entryReason',w.reason||w.oppositeReason||'Waiting for the one-minute check and fresh quotes.');
+    ['UP','DOWN'].forEach(function(side){var x=q[side]||{};set(side==='UP'?'upAsk':'downAsk',price(x.bestAsk));set(side==='UP'?'upAge':'downAge',x.ageMs==null?'No fresh quote':Math.round(x.ageMs/1000)+'s old · '+qty(x.askSize)+' shares')});
+    set('signalSide',w.selectedSide||'—');
+    set('mainOrder',w.order?String(w.order.status)+' · '+qty(w.order.filledShares)+' / '+qty(w.order.requestedShares):w.entryDecisionStatus||'—');
+    set('oppOrder',w.oppositeOrder?String(w.oppositeOrder.status)+' · '+qty(w.oppositeOrder.filledShares)+' / '+qty(w.oppositeOrder.requestedShares):w.oppositeStatus||'—');
+    set('windowResult',w.mainTakeProfitHit?'Main TP hit':w.noTpCounted?'Main no-TP loss':w.oppositeTakeProfitHit?'Opposite TP hit':w.oppositeNoTpCounted?'Opposite no-TP loss':'—');
+    renderPositions(s.positions||[]);
+    set('positionCount',(s.positions||[]).length+' open');
+    set('resetInfo',reset.archived?'Old ledger archived: '+(reset.previousTradeCount||0)+' trade records · each strategy restarted with $5,000.':'Fresh independent $5,000 accounts; no old ledger found.');
+    $('events').innerHTML=(s.events||[]).slice(0,8).map(function(e){return'<div class="event"><b>'+esc(e.type)+' · '+esc(time(e.at))+'</b><br>'+esc(e.reason||e.message||e.side||'')+'</div>'}).join('')||'<div class="empty">No recent events</div>';
+    set('updated','Updated '+new Date(Number(s.now)||Date.now()).toLocaleTimeString()+' · PAPER ONLY');
+  }
+  var loading=false;
+  async function poll(){if(loading)return;loading=true;try{var r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error('State endpoint returned '+r.status);render(await r.json())}catch(e){set('status','Dashboard connection error: '+e.message);$('badge').className='badge bad';set('badgeText','OFFLINE')}finally{loading=false}}
+  poll();setInterval(poll,2000);
+})();
+</script>
+</body>
+</html>

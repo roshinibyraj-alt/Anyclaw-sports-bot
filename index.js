@@ -4,12 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
 const {
-  BtcLimitMartingaleBot,
+  BtcShadowCycleBot,
   STRATEGY,
   HISTORY_RESET_REQUEST_ID,
   PAPER_LEDGER_FILENAME,
-  PREVIOUS_PAPER_LEDGER_FILENAME,
-} = require('./btc-limit-martingale-bot');
+  PREVIOUS_PAPER_LEDGER_FILENAMES,
+} = require('./btc-shadow-cycle-bot');
 const startServer = require('./server');
 
 async function archivePreviousLedger(previousPath, requestId = HISTORY_RESET_REQUEST_ID) {
@@ -75,19 +75,28 @@ async function startApplication({
   );
   let resetMetadata = null;
   if (!store && !fs.existsSync(resolvedStore.filePath)) {
-    const previousLedgerPaths = [
-      path.join(stateDir, PREVIOUS_PAPER_LEDGER_FILENAME),
-      path.join(stateDir, 'top-movers-paper-v5.json'),
-    ];
-    const previousLedgerPath = previousLedgerPaths.find((candidate) => fs.existsSync(candidate))
-      || previousLedgerPaths[previousLedgerPaths.length - 1];
-    resetMetadata = await archivePreviousLedger(previousLedgerPath, HISTORY_RESET_REQUEST_ID);
+    const previousLedgerPath = PREVIOUS_PAPER_LEDGER_FILENAMES
+      .map((filename) => path.join(stateDir, filename))
+      .find((candidate) => fs.existsSync(candidate));
+    resetMetadata = previousLedgerPath
+      ? await archivePreviousLedger(previousLedgerPath, HISTORY_RESET_REQUEST_ID)
+      : {
+        requestId: HISTORY_RESET_REQUEST_ID,
+        archived: false,
+        archiveName: null,
+        previousStrategyId: null,
+        previousTradeCount: 0,
+        previousOpenPositionCount: 0,
+        previousCash: null,
+        at: Date.now(),
+        note: 'No prior paper ledger was found to archive.',
+      };
   }
   if (railwayRuntime && !fs.existsSync(stateDir)) {
     throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
   }
 
-  const resolvedBot = bot || new BtcLimitMartingaleBot({
+  const resolvedBot = bot || new BtcShadowCycleBot({
     marketData: marketData || undefined,
     store: resolvedStore,
     historyReset: resetMetadata,
@@ -97,7 +106,7 @@ async function startApplication({
   const server = startServer(resolvedBot, port, { listen });
 
   console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
-  console.log(`[paper-state] using fresh BTC binary ledger ${resolvedStore.filePath}`);
+  console.log(`[paper-state] using independent main/opposite ledgers ${resolvedStore.filePath}`);
 
   const shutdown = async () => {
     try {

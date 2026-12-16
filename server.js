@@ -4,7 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'btc-limit-martingale-dashboard.html'));
+const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'btc-shadow-cycle-dashboard.html'));
 
 function sendJson(response, status, body) {
   response.writeHead(status, {

@@ -1,22 +1,22 @@
-# Polymarket BTC 5-minute paper bot
+# BTC 5-minute shadow-cycle paper bot
 
-This service is a paper-only copy of the Polymarket BTC 5-minute limit bot. It does not sign transactions or submit real orders, and startup rejects `LIVE_TRADING=true`.
+This service runs two independent paper strategies on Polymarket BTC 5-minute markets. It does not sign transactions or submit real orders, and startup rejects `LIVE_TRADING=true`.
 
 ## Strategy
 
-- After one minute, begin monitoring fresh best asks for UP and DOWN through the rest of the window.
-- When exactly one side reaches a best ask of at least `$0.70`, place a simulated resting buy limit at `$0.70` on that side. If neither side qualifies before the window ends, skip the window. If both unexpectedly qualify, skip to avoid two-sided exposure.
-- Confirm a buy only when the visible best ask reaches `$0.69` or lower. A confirmed resting-limit fill is recorded at the `$0.70` order price; visible ask depth determines whether the fill is partial or complete.
-- Place a simulated resting take-profit sell at `$0.99`. Confirm it only when visible bid depth is available at `$0.99` or higher, and credit `$1.00` per filled share. No taker fees or maker rebates are applied to these modeled resting orders.
-- Start with `$5,000` demo capital and a `200`-share base. At realized round net P&L of `−$300`, increase to `400` shares; at `−$700`, increase to `800` shares maximum. Floating P&L does not trigger a tier. Each increase stays in force until the round recovers to `+$300` and all positions in that round close.
-- After a recovered round closes, start the next round at `200` shares. Wins or partial recovery below `+$300` do not reduce the latched size. At the `$0.70` limit, entries cost `$140`, `$280`, or `$560`; skip an order if available cash cannot cover its full cost rather than shrinking its size.
-- Cancel unfilled entry orders at window end. Positions without a take-profit remain open until the market’s official resolution is available.
+- Both independent paper accounts start at `$5,000`; both request a flat `200` shares per entry.
+- The main strategy starts active. After one minute, monitor fresh valid UP/DOWN best asks until one side reaches `$0.70`. Rest a 200-share buy at `$0.70`; a visible ask at or below `$0.69` confirms a fill at the resting price, limited by visible depth. If neither side qualifies, skip the window; if both qualify at once, skip the ambiguous signal.
+- After a filled main position reaches window close without any take-profit fill, count that signal as a loss and put the main strategy into shadow mode immediately. In shadow mode, the next qualifying signal reactivates the main strategy and counts as trade one; the next qualifying signal is trade two, after which the main strategy returns to shadow. Unfilled orders do not count as losses.
+- Whenever a signal arrives while the main strategy is already shadowing, the independent opposite strategy may buy the other side immediately at visible ask depth. It uses up to 200 shares and the market's advertised taker fee schedule (with a 5% fallback only when market fee metadata is missing). It does not share the main account's cash, positions, trades, or P&L.
+- Each strategy uses a simulated resting take-profit at `$0.99`. A visible bid at or above `$0.99` with sufficient size confirms the fill and credits `$1.00` per share without taker fees. A position with no TP by window close counts as a strategy loss; any remaining shares stay open for official resolution, with realized P&L recorded separately from the strategy's TP/no-TP result.
+- After an opposite-side TP win, that strategy shadows until the main strategy is shadowing again. If the main strategy is already shadowing at the win, the opposite strategy can take the next eligible shadow signal. It can place at most one entry per window.
+- Data-quality checks require fresh valid quotes and visible executable ask depth. There are no extra directional filters. All orders are simulated; live trading remains disabled.
 
 ## Dashboard and history
 
-The mobile-first dashboard shows cash, closed capital, realized P&L, the longest and current consecutive losing-trade streaks, the active round and sizing, current UP/DOWN asks, open positions, recent trades, and the closed-equity curve. A losing streak counts consecutive completed positions with negative realized P&L; a win or break-even position ends the current streak. The all-time high is retained in the active paper ledger. It identifies the execution mode as paper-only.
+The mobile-first dashboard keeps the main and opposite strategy accounts, positions, trade results, and equity curves separate. It shows both cycle modes, current UP/DOWN asks, the current window decision, open positions, and the most recent results.
 
-The strategy continues using `/data/btc-5m-flat-200-paper-v1.json` so deployment preserves the active ledger. Migration adds `$4,000` to the previous `$1,000` demo capital, cash, and closed-equity history while retaining realized P&L, trades, open positions, and the current round. The mobile dashboard shows the active share tier, next drawdown step, `$300` recovery target, and maximum size.
+The replacement uses `/data/btc-shadow-cycle-dual-paper-v1.json`. On first startup, the previous paper ledger is copied to an archive and left intact; both new strategies start with fresh `$5,000` accounts and empty histories.
 
 ## Run and verify
 

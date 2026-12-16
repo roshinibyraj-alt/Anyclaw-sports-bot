@@ -45,34 +45,30 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard shows the new limit-entry rules, current state, and equity chart', async (t) => {
+test('dashboard shows both independent strategies, state, and separate equity curves', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC 5-minute bot/);
-  assert.match(html, /Closed equity/);
+  assert.match(html, /BTC 5-minute paper strategies/);
+  assert.match(html, /Main strategy/);
+  assert.match(html, /Opposite strategy/);
   assert.match(html, /renderCurve/);
-  assert.match(html, /resting \$0\.70 entry/i);
-  assert.match(html, /visible ask reaches \$0\.69 or lower/i);
-  assert.match(html, /monitoring both best asks until one side reaches \$0\.70 or the window ends/i);
-  assert.match(html, /\$5,000 demo/);
-  assert.match(html, /200 \/ 400 \/ 800 shares/);
-  assert.match(html, /−\$300[^<]*400/);
-  assert.match(html, /−\$700[^<]*800 maximum/);
-  assert.match(html, /round recovery target/i);
-  assert.match(html, /800 shares/);
-  assert.match(html, /Floating P&amp;L does not trigger a tier/);
-  assert.doesNotMatch(html, /Flat 200 shares|fixed 200 shares|anti-martingale|3×|9×/i);
-  assert.match(html, /Longest loss streak/);
-  assert.match(html, /lossStreakMeta/);
-  assert.match(html, /take-profit/);
+  assert.match(html, /rest 200 shares at \$0\.70/i);
+  assert.match(html, /\$0\.69/);
+  assert.match(html, /fresh, valid quotes and visible executable depth/i);
+  assert.match(html, /\$5,000 independent paper capital each/);
+  assert.match(html, /next signal/i);
+  assert.match(html, /visible asks with taker fees/i);
+  assert.match(html, /\$0\.99/);
+  assert.match(html, /mainTrades/);
+  assert.match(html, /oppTrades/);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);
   assert.match(html, /viewport-fit=cover/);
-  assert.doesNotMatch(html, /fixed \$250|50× cross margin|rolling-range|double reversal/i);
+  assert.doesNotMatch(html, /200 \/ 400 \/ 800 shares|round recovery target|anti-martingale/i);
 });
 
 test('unknown dashboard paths still return 404', async (t) => {

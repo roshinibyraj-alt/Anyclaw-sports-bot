@@ -1,20 +1,24 @@
-# Anyclaw BTC 5-Minute Independent Resting-Order Bot
+# Anyclaw BTC 5-Minute Last-Trade Drop Paper Bot
 
-The service runs a paper-only BTC binary-market strategy. UP and DOWN have independent orders and positions; both may be active in the same window.
+The service runs a paper-only strategy on Polymarket BTC 5-minute binary markets. UP and DOWN are monitored independently, and both sides may produce entries during the same window.
 
 ## Strategy
 
-- When a BTC 5-minute market is available, place a 100-share resting buy limit at $0.30 on UP and another on DOWN.
-- Confirm a buy fill only when that token's fresh best ask is $0.29 or lower and visible ask depth is available. The confirmation threshold does not change the accounting price: every buy is recorded at exactly $0.30 per share.
-- After any buy fill, place a resting sell limit at $0.60 for the filled shares. Confirm its modeled take-profit when that token's fresh best ask reaches $0.61 or higher. Record the sale at exactly $0.60 per share and rearm that side after the TP completes.
-- UP and DOWN can both fill; neither side cancels or blocks the other. They use one shared $5,000 paper balance.
-- Cancel unfilled orders at window end. Hold any remaining position until the official market resolution if its take-profit did not complete.
+- Wait 30 seconds after each 5-minute market opens.
+- Then sample each token's last-trade price once per second.
+- For each side independently, calculate `change = next reading - previous reading`. Trigger when the previous reading is at least `$0.60`, the next reading is at least `$0.10` lower (`change <= -$0.10`), and the next reading remains at or above `$0.35`.
+- Each qualifying dip requests a new 100-share buy on that same side. Repeated qualifying dips can trigger repeatedly.
+- Execute immediately against the visible best-ask book, sweeping available ask levels and recording each actual fill price. If depth or paper cash is insufficient, record a partial fill and cancel the unfilled remainder.
+- Apply the market's advertised taker fee schedule when available. If market fee metadata is absent, use the configured crypto fee fallback formula. There are no maker rebates.
+- Hold every filled position through the end of its window and settle at the official market result. There is no take-profit or stop-loss.
+
+This is a simulation only. It has no signing or real-order execution path.
 
 ## Dashboard and ledger
 
-The mobile-first dashboard shows the shared balance, both asks, per-side resting orders, re-arms, open positions, floating P&L, recent results and the equity curve. Trigger quotes only confirm fills; they never improve the recorded limit price.
+The mobile-first dashboard shows fresh last-trade readings, best asks, the prior one-second samples, trigger and buy counts, current marketable buys, open-position marks, fees, settlement outcomes, and the equity curve. It distinguishes available paper cash from fully marked equity and does not value unresolved positions at zero when no trustworthy mark exists.
 
-Resting orders are simulated and no live orders are submitted. No taker fees or maker rebates are modeled. The strategy reset archives the previous ledger and starts a new $5,000 ledger with no trades or positions. The Railway `/data` volume keeps the new ledger and archive persistent.
+On first startup with the new strategy, the previous paper ledger is copied to an archive and the new strategy starts with `$5,000`. The original ledger remains intact on Railway's persistent `/data` volume.
 
 ## Run and verify
 
@@ -22,4 +26,4 @@ Resting orders are simulated and no live orders are submitted. No taker fees or 
 - `npm test` runs the test suite.
 - `/api/state` provides the current paper state, and `/api/healthz` reports service health.
 
-The bot uses Polymarket's public Gamma/CLOB market and order-book data for market discovery, book-based buy-fill simulation and final settlement checks. No wallet credentials are required.
+The bot uses public Polymarket Gamma/CLOB market data for BTC market discovery, order books, last-trade WebSocket updates, and official resolution. No wallet credentials are required.

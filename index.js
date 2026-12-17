@@ -4,12 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
 const {
-  BtcIndependentRestingTpBot,
+  BtcLastTradeDropBot,
   STRATEGY,
   HISTORY_RESET_REQUEST_ID,
   PAPER_LEDGER_FILENAME,
   PREVIOUS_PAPER_LEDGER_FILENAMES,
-} = require('./btc-independent-resting-tp-bot');
+} = require('./btc-last-trade-drop-bot');
 const startServer = require('./server');
 
 async function archivePreviousLedger(previousPath, requestId = HISTORY_RESET_REQUEST_ID) {
@@ -96,7 +96,7 @@ async function startApplication({
     throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
   }
 
-  const resolvedBot = bot || new BtcIndependentRestingTpBot({
+  const resolvedBot = bot || new BtcLastTradeDropBot({
     marketData: marketData || undefined,
     store: resolvedStore,
     historyReset: resetMetadata,
@@ -106,7 +106,7 @@ async function startApplication({
   const server = startServer(resolvedBot, port, { listen });
 
   console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
-  console.log(`[paper-state] using the independent UP/DOWN paper ledger ${resolvedStore.filePath}`);
+  console.log(`[paper-state] using the last-trade-drop paper ledger ${resolvedStore.filePath}`);
 
   const shutdown = async () => {
     try {

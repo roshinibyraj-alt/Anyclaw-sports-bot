@@ -15,8 +15,8 @@ const {
   HISTORY_RESET_REQUEST_ID,
   PAPER_LEDGER_FILENAME,
   PREVIOUS_PAPER_LEDGER_FILENAMES,
-  STRATEGY: SHADOW_STRATEGY,
-} = require('../btc-independent-resting-tp-bot');
+  STRATEGY: SNAPBACK_STRATEGY,
+} = require('../btc-last-trade-drop-bot');
 
 const quietMarketData = {
   getBtcMarket: async () => null,
@@ -479,7 +479,7 @@ test('round recovery target waits for positions in the round to close', () => {
   assert.equal(bot.state.round.id, 2);
 });
 
-test('fresh ledger archives the prior ledger and starts at $5,000 without trades', async () => {
+test('fresh ledger archives the prior ledger and starts the new strategy at $5,000', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-limit-reset-'));
   const previousPath = path.join(directory, PREVIOUS_PAPER_LEDGER_FILENAMES[0]);
   const previous = JSON.stringify({
@@ -501,22 +501,22 @@ test('fresh ledger archives the prior ledger and starts at $5,000 without trades
       listen: false,
     });
     const state = application.bot.snapshot();
-    assert.equal(state.strategy.id, SHADOW_STRATEGY.id);
+    assert.equal(state.strategy.id, SNAPBACK_STRATEGY.id);
     assert.equal(state.account.startingCapital, 5000);
     assert.equal(state.account.cash, 5000);
-    assert.equal(state.strategy.sharesPerOrder, 100);
+    assert.equal(state.strategy.sharesPerTrigger, 100);
     assert.equal(state.positions.length, 0);
     assert.equal(state.trades.length, 0);
     assert.equal(state.historyReset.archived, true);
     assert.equal(state.historyReset.previousTradeCount, 2);
     assert.equal(state.historyReset.previousOpenPositionCount, 1);
     assert.equal(state.historyReset.previousCash, 812.5);
-    assert.match(state.historyReset.requestId, /fixed-limit-fill-reset/);
+    assert.equal(state.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
     assert.equal(await fs.readFile(previousPath, 'utf8'), previous);
     assert.equal(await fs.readFile(path.join(directory, state.historyReset.archiveName), 'utf8'), previous);
     const ledgerPath = path.join(directory, PAPER_LEDGER_FILENAME);
     const saved = JSON.parse(await fs.readFile(ledgerPath, 'utf8'));
-    assert.equal(saved.strategyId, SHADOW_STRATEGY.id);
+    assert.equal(saved.strategyId, SNAPBACK_STRATEGY.id);
     assert.equal(saved.account.startingCapital, 5000);
     assert.equal(saved.account.cash, 5000);
     assert.equal(saved.trades.length, 0);

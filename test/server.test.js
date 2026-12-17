@@ -45,31 +45,29 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard shows independent side orders, fills, paper accounting, and responsive layout', async (t) => {
+test('dashboard shows one-second last-trade triggers, marketable fills, and responsive layout', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC 5-minute independent paper bot/);
-  assert.match(html, /UP and DOWN work independently/);
-  assert.match(html, /100 shares per buy/);
+  assert.match(html, /BTC 5-minute last-trade drop bot/);
+  assert.match(html, /1-second UP\/DOWN monitoring/);
+  assert.match(html, /100 shares per trigger/);
   assert.match(html, /renderCurve/);
-  assert.match(html, /buy at \$0\.30/);
-  assert.match(html, /\$0\.29/);
-  assert.match(html, /recorded at exactly \$0\.30/);
-  assert.match(html, /\$0\.60 take-profit/);
-  assert.match(html, /\$0\.61/);
-  assert.match(html, /recorded at exactly \$0\.60/);
-  assert.match(html, /rearm/);
-  assert.match(html, /shared \$5,000 paper balance/);
-  assert.match(html, /no taker fees or maker rebates/i);
-  assert.match(html, /Current-window orders/);
+  assert.match(html, /Wait 30 seconds, then sample/);
+  assert.match(html, /next reading minus previous reading/);
+  assert.match(html, /change is −\$0\.10 or less/);
+  assert.match(html, /next reading remains at or above \$0\.35/);
+  assert.match(html, /visible asks at their actual prices/);
+  assert.match(html, /market taker fees/i);
+  assert.match(html, /Current-window entries/);
   assert.match(html, /Recent trades/);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);
   assert.match(html, /viewport-fit=cover/);
+  assert.doesNotMatch(html, /rearm|resting limit|recorded at exactly \$0\.30/i);
   assert.doesNotMatch(html, /Main strategy|Opposite strategy|round recovery target|anti-martingale/i);
 });
 

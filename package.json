@@ -1,8 +1,8 @@
 {
-  "name": "anyclaw-polymarket-btc-round-recovery-paper",
+  "name": "anyclaw-polymarket-btc-last-trade-drop-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only Polymarket BTC 5-minute strategy with round recovery sizing.",
+  "description": "Paper-only Polymarket BTC 5-minute last-trade drop strategy.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

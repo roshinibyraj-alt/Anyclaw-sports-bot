@@ -6,7 +6,10 @@ const {
   BtcLastTradeDropBot,
   STRATEGY,
 } = require('../btc-last-trade-drop-bot');
-const { isQualifyingDrop } = require('../btc-last-trade-drop-strategy');
+const {
+  entryRulesForElapsedMs,
+  isQualifyingDrop,
+} = require('../btc-last-trade-drop-strategy');
 
 function makeBot() {
   let clock = 0;
@@ -56,6 +59,77 @@ test('strategy uses a relative drop delta of -$0.10 or less, not an absolute $0.
   assert.equal(isQualifyingDrop(0.90, 0.81), false);
   assert.equal(isQualifyingDrop(0.59, 0.40), false);
   assert.equal(isQualifyingDrop(0.60, 0.34), false);
+  assert.equal(isQualifyingDrop(0.60, 0.34, {
+    dropFromPreviousSample: 0.10,
+    minimumEntryLastTrade: null,
+  }), true);
+});
+
+test('entry rules boost shares from minute one to two and step the drop after minute two', () => {
+  assert.deepEqual(entryRulesForElapsedMs(59_999), {
+    sharesPerTrigger: 100,
+    dropFromPreviousSample: 0.10,
+    minimumEntryLastTrade: 0.35,
+  });
+  assert.deepEqual(entryRulesForElapsedMs(60_000), {
+    sharesPerTrigger: 300,
+    dropFromPreviousSample: 0.10,
+    minimumEntryLastTrade: 0.35,
+  });
+  assert.equal(entryRulesForElapsedMs(119_999).sharesPerTrigger, 300);
+  assert.deepEqual(entryRulesForElapsedMs(120_000), {
+    sharesPerTrigger: 100,
+    dropFromPreviousSample: 0.10,
+    minimumEntryLastTrade: null,
+  });
+  assert.equal(entryRulesForElapsedMs(139_999).dropFromPreviousSample, 0.10);
+  assert.equal(entryRulesForElapsedMs(140_000).dropFromPreviousSample, 0.12);
+  assert.equal(entryRulesForElapsedMs(160_000).dropFromPreviousSample, 0.14);
+  assert.equal(entryRulesForElapsedMs(280_000).dropFromPreviousSample, 0.26);
+});
+
+test('a qualifying minute-one trigger requests 300 shares', async () => {
+  const { bot, setNow, setTrade, flush } = makeBot();
+  setNow(60_000);
+  setTrade('UP', 0.90);
+  setNow(60_500);
+  setTrade('UP', 0.80);
+  await flush();
+
+  assert.equal(bot.state.orders.length, 1);
+  assert.equal(bot.state.orders[0].requestedShares, 300);
+  assert.equal(bot.state.orders[0].filledShares, 300);
+  assert.equal(bot.state.orders[0].signal.requestedShares, 300);
+});
+
+test('minute-two triggers allow prices below $0.35 and use stepped drops', async () => {
+  const { bot, setNow, setTrade, flush } = makeBot();
+  setNow(120_000);
+  setTrade('UP', 0.60);
+  setNow(120_500);
+  setTrade('UP', 0.34);
+  await flush();
+
+  assert.equal(bot.state.orders.length, 1);
+  assert.equal(bot.state.orders[0].requestedShares, 100);
+  assert.equal(bot.state.orders[0].signal.minimumEntryLastTrade, null);
+  assert.equal(bot.state.orders[0].signal.dropThreshold, 0.10);
+
+  setNow(139_500);
+  setTrade('UP', 0.60);
+  setNow(140_000);
+  setTrade('UP', 0.49);
+  await flush();
+  assert.equal(bot.state.orders.length, 1);
+
+  setNow(140_500);
+  setTrade('UP', 0.60);
+  setNow(141_000);
+  setTrade('UP', 0.48);
+  await flush();
+  assert.equal(bot.state.orders.length, 2);
+  assert.equal(bot.state.orders[0].requestedShares, 100);
+  assert.equal(bot.state.orders[0].signal.dropThreshold, 0.12);
 });
 
 test('waits 30 seconds, then triggers on a qualifying WebSocket tick within one second', async () => {

@@ -45,7 +45,7 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard shows one-second last-trade triggers, marketable fills, and responsive layout', async (t) => {
+test('dashboard shows WebSocket tick triggers, marketable fills, and responsive layout', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
@@ -53,13 +53,14 @@ test('dashboard shows one-second last-trade triggers, marketable fills, and resp
   const html = await response.text();
   assert.equal(response.status, 200);
   assert.match(html, /BTC 5-minute last-trade drop bot/);
-  assert.match(html, /1-second UP\/DOWN monitoring/);
+  assert.match(html, /WebSocket tick monitoring/);
   assert.match(html, /100 shares per trigger/);
   assert.match(html, /renderCurve/);
-  assert.match(html, /Wait 30 seconds, then sample/);
-  assert.match(html, /next reading minus previous reading/);
-  assert.match(html, /change is −\$0\.10 or less/);
-  assert.match(html, /next reading remains at or above \$0\.35/);
+  assert.match(html, /Wait 30 seconds, then evaluate every CLOB last-trade WebSocket tick/);
+  assert.match(html, /no more than one second apart/);
+  assert.match(html, /prior tick is at least \$0\.60/);
+  assert.match(html, /down by \$0\.10 or more/);
+  assert.match(html, /current tick remains at or above \$0\.35/);
   assert.match(html, /visible asks at their actual prices/);
   assert.match(html, /market taker fees/i);
   assert.match(html, /Current-window entries/);

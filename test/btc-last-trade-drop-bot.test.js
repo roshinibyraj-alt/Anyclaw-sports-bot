@@ -37,16 +37,17 @@ function makeBot() {
   bot.streamMarketId = 'market-0';
   const setNow = (value) => { clock = value; };
   const setBook = (side, book) => { books[side === 'UP' ? 'up-token' : 'down-token'] = book; };
-  const setTrade = (side, price) => {
+  const setTrade = (side, price, timestamp = 1_700_000_000_000 + clock) => {
     const token = side === 'UP' ? 'up-token' : 'down-token';
     bot.handleMarketMessage({
       event_type: 'last_trade_price',
       asset_id: token,
       price: String(price),
-      timestamp: clock,
+      timestamp,
     });
   };
-  return { bot, window, setNow, setBook, setTrade };
+  const flush = () => bot.entryWorkQueue;
+  return { bot, window, setNow, setBook, setTrade, flush };
 }
 
 test('strategy uses a relative drop delta of -$0.10 or less, not an absolute $0.10 price', () => {
@@ -57,39 +58,37 @@ test('strategy uses a relative drop delta of -$0.10 or less, not an absolute $0.
   assert.equal(isQualifyingDrop(0.60, 0.34), false);
 });
 
-test('waits 30 seconds and requires two adjacent one-second last-trade readings', async () => {
-  const { bot, window, setNow, setTrade } = makeBot();
+test('waits 30 seconds, then triggers on a qualifying WebSocket tick within one second', async () => {
+  const { bot, window, setNow, setTrade, flush } = makeBot();
   setNow(29_000);
   setTrade('UP', 0.90);
-  await bot.sampleSignals(window, 29_000);
   assert.equal(window.status, 'WAITING_FOR_30_SECOND_DELAY');
   assert.equal(bot.state.orders.length, 0);
 
   setNow(30_000);
   setTrade('UP', 0.90);
-  await bot.sampleSignals(window, 30_000);
   assert.equal(bot.state.orders.length, 0);
 
-  setNow(31_000);
+  setNow(30_250);
   setTrade('UP', 0.80);
-  await bot.sampleSignals(window, 31_000);
+  await flush();
   assert.equal(bot.state.orders.length, 1);
   assert.equal(bot.state.orders[0].signal.previousPrice, 0.90);
   assert.equal(bot.state.orders[0].signal.currentPrice, 0.80);
+  assert.equal(bot.state.orders[0].signal.eventGapMs, 250);
 });
 
 test('executes triggered 100-share buys against actual ask prices, not last-trade prices', async () => {
-  const { bot, window, setNow, setTrade, setBook } = makeBot();
+  const { bot, setNow, setTrade, setBook, flush } = makeBot();
   setBook('UP', {
     bids: [{ price: 0.60, size: 500 }],
     asks: [{ price: 0.81, size: 40 }, { price: 0.82, size: 100 }],
   });
   setNow(30_000);
   setTrade('UP', 0.90);
-  await bot.sampleSignals(window, 30_000);
   setNow(31_000);
   setTrade('UP', 0.80);
-  await bot.sampleSignals(window, 31_000);
+  await flush();
 
   const order = bot.state.orders[0];
   const position = bot.state.positions[0];
@@ -105,17 +104,16 @@ test('executes triggered 100-share buys against actual ask prices, not last-trad
 });
 
 test('partial ask depth fills what is visible and cancels the remainder immediately', async () => {
-  const { bot, window, setNow, setTrade, setBook } = makeBot();
+  const { bot, setNow, setTrade, setBook, flush } = makeBot();
   setBook('DOWN', {
     bids: [{ price: 0.40, size: 100 }],
     asks: [{ price: 0.48, size: 35 }],
   });
   setNow(30_000);
   setTrade('DOWN', 0.70);
-  await bot.sampleSignals(window, 30_000);
-  setNow(31_000);
+  setNow(30_750);
   setTrade('DOWN', 0.60);
-  await bot.sampleSignals(window, 31_000);
+  await flush();
 
   const order = bot.state.orders[0];
   assert.equal(order.status, 'PARTIAL_FILL_CANCELLED_REMAINDER');
@@ -124,75 +122,69 @@ test('partial ask depth fills what is visible and cancels the remainder immediat
   assert.equal(bot.state.positions[0].remainingShares, 35);
 });
 
-test('uses the next-reading delta threshold and current-price floor for each side', async () => {
-  const { bot, window, setNow, setTrade } = makeBot();
+test('applies the drop threshold and current-price floor independently for each side', async () => {
+  const { bot, setNow, setTrade, flush } = makeBot();
   setNow(30_000);
   setTrade('UP', 0.90);
   setTrade('DOWN', 0.90);
-  await bot.sampleSignals(window, 30_000);
 
-  setNow(31_000);
+  setNow(30_500);
   setTrade('UP', 0.81);
   setTrade('DOWN', 0.80);
-  await bot.sampleSignals(window, 31_000);
+  await flush();
   assert.equal(bot.state.orders.length, 1);
   assert.equal(bot.state.orders[0].side, 'DOWN');
 
-  setNow(32_000);
+  setNow(31_000);
   setTrade('DOWN', 0.90);
-  await bot.sampleSignals(window, 32_000);
-  setNow(33_000);
+  setNow(31_500);
   setTrade('DOWN', 0.34);
-  await bot.sampleSignals(window, 33_000);
+  await flush();
   assert.equal(bot.state.orders.length, 1);
 });
 
-test('every later qualifying dip can trigger again without a one-entry cap', async () => {
-  const { bot, window, setNow, setTrade } = makeBot();
+test('every later qualifying WebSocket tick can trigger another buy', async () => {
+  const { bot, window, setNow, setTrade, flush } = makeBot();
   setNow(30_000);
   setTrade('UP', 0.90);
-  await bot.sampleSignals(window, 30_000);
-  setNow(31_000);
+  setNow(30_500);
   setTrade('UP', 0.80);
-  await bot.sampleSignals(window, 31_000);
-  setNow(32_000);
+  await flush();
+  setNow(31_000);
   setTrade('UP', 0.91);
-  await bot.sampleSignals(window, 32_000);
-  setNow(33_000);
+  setNow(31_500);
   setTrade('UP', 0.81);
-  await bot.sampleSignals(window, 33_000);
+  await flush();
   assert.equal(bot.state.orders.length, 2);
   assert.equal(window.triggerCounts.UP, 2);
 });
 
-test('a delayed sample cannot be mistaken for the next one-second reading', async () => {
-  const { bot, window, setNow, setTrade } = makeBot();
+test('ignores a drop whose event gap exceeds one second and resumes from the next tick', async () => {
+  const { bot, setNow, setTrade, flush } = makeBot();
   setNow(30_000);
   setTrade('UP', 0.90);
-  await bot.sampleSignals(window, 30_000);
-  setNow(32_000);
+  setNow(31_001);
   setTrade('UP', 0.70);
-  await bot.sampleSignals(window, 32_000);
+  await flush();
   assert.equal(bot.state.orders.length, 0);
-  setNow(33_000);
+
+  setNow(31_500);
   setTrade('UP', 0.70);
-  await bot.sampleSignals(window, 33_000);
-  setNow(34_000);
+  setNow(32_000);
   setTrade('UP', 0.60);
-  await bot.sampleSignals(window, 34_000);
+  await flush();
   assert.equal(bot.state.orders.length, 1);
 });
 
 test('market taker fee metadata is charged on entry and included in settlement P&L', async () => {
-  const { bot, window, setNow, setTrade } = makeBot();
+  const { bot, setNow, setTrade, flush } = makeBot();
   bot.market.feesEnabled = true;
   bot.market.feeSchedule = { rate: 0.05, exponent: 1 };
   setNow(30_000);
   setTrade('UP', 0.90);
-  await bot.sampleSignals(window, 30_000);
   setNow(31_000);
   setTrade('UP', 0.80);
-  await bot.sampleSignals(window, 31_000);
+  await flush();
   const position = bot.state.positions[0];
   assert.equal(position.totalEntryFees, 1.248);
   assert.equal(bot.state.account.totalFees, 1.248);
@@ -207,13 +199,12 @@ test('market taker fee metadata is charged on entry and included in settlement P
 });
 
 test('snapshot reports closed capital separately and leaves unresolved marks unknown', async () => {
-  const { bot, window, setNow, setTrade } = makeBot();
+  const { bot, setNow, setTrade, flush } = makeBot();
   setNow(30_000);
   setTrade('UP', 0.90);
-  await bot.sampleSignals(window, 30_000);
   setNow(31_000);
   setTrade('UP', 0.80);
-  await bot.sampleSignals(window, 31_000);
+  await flush();
   setNow(STRATEGY.windowMs);
   await bot.finishExpiredWindows(STRATEGY.windowMs);
   const snapshot = bot.snapshot(STRATEGY.windowMs);
@@ -222,4 +213,31 @@ test('snapshot reports closed capital separately and leaves unresolved marks unk
   assert.equal(snapshot.account.floatingPnlComplete, false);
   assert.equal(snapshot.account.unmarkedPositions, 1);
   assert.equal(snapshot.positions[0].floatingPnl, null);
+});
+
+test('upgrades the sampling-mode ledger id without resetting cash or open positions', async () => {
+  const { bot } = makeBot();
+  const saved = structuredClone(bot.state);
+  saved.strategyId = 'anyclaw-btc5m-last-trade-60-drop-10-paper-v1';
+  saved.account.cash = 4321;
+  saved.entrySequence = 7;
+  saved.positions.push({
+    id: 'existing-position',
+    side: 'UP',
+    status: 'OPEN',
+    remainingShares: 100,
+  });
+  let persisted = null;
+  bot.store = {
+    load: () => structuredClone(saved),
+    save: async (payload) => { persisted = payload; },
+  };
+
+  await bot.initialize();
+  assert.equal(bot.state.strategyId, STRATEGY.id);
+  assert.equal(bot.state.account.cash, 4321);
+  assert.equal(bot.state.positions[0].id, 'existing-position');
+  assert.equal(bot.state.historyReset.archived, false);
+  assert.equal(bot.entrySequence, 7);
+  assert.equal(persisted.account.cash, 4321);
 });

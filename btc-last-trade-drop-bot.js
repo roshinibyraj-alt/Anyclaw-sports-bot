@@ -16,6 +16,7 @@ const MAX_EQUITY_POINTS = 5000;
 const MAX_EVENTS = 120;
 const HISTORY_RESET_REQUEST_ID = 'anyclaw-btc5m-last-trade-drop-reset-v1';
 const PAPER_LEDGER_FILENAME = 'btc-5m-last-trade-drop-paper-v1.json';
+const PREVIOUS_STRATEGY_IDS = ['anyclaw-btc5m-last-trade-60-drop-10-paper-v1'];
 const PREVIOUS_PAPER_LEDGER_FILENAMES = [
   'btc-5m-independent-up-down-maker-tp-v2.json',
   'btc-5m-independent-up-down-maker-tp-v1.json',
@@ -91,19 +92,21 @@ class BtcLastTradeDropBot extends MarketBot {
     this.state = initialState(this.now(), options.historyReset || null);
     this.lastTradePrices = { UP: null, DOWN: null };
     this.entrySequence = 0;
+    this.entryWorkQueue = Promise.resolve();
   }
 
   async initialize() {
     const saved = this.store?.load?.();
     if (saved) {
-      if (saved.schemaVersion !== 1 || saved.strategyId !== STRATEGY.id) {
+      if (saved.schemaVersion !== 1
+        || ![STRATEGY.id, ...PREVIOUS_STRATEGY_IDS].includes(saved.strategyId)) {
         throw new Error('The saved ledger does not match the active last-trade-drop strategy.');
       }
       this.state = saved;
+      this.state.strategyId = STRATEGY.id;
       this.state.windows = Array.isArray(this.state.windows) ? this.state.windows : [];
       for (const window of this.state.windows) {
         window.lastTradeSamples = { UP: null, DOWN: null };
-        window.lastSampleAt = null;
       }
       this.entrySequence = Number(this.state.entrySequence) || 0;
     }
@@ -126,7 +129,6 @@ class BtcLastTradeDropBot extends MarketBot {
         marketSlug: null,
         marketTitle: null,
         status: 'WAITING_FOR_MARKET',
-        lastSampleAt: null,
         lastTradeSamples: { UP: null, DOWN: null },
         triggerCounts: { UP: 0, DOWN: 0 },
         positionIds: [],
@@ -172,6 +174,83 @@ class BtcLastTradeDropBot extends MarketBot {
     this.state.lastTradePrices[side] = trade;
     this.state.marketFeed.lastMessageAt = receivedAt;
     this.state.marketFeed.error = null;
+
+    const window = this.currentWindow;
+    if (!window || window.closedAt || receivedAt >= window.end) return;
+    const monitoringStartsAt = window.start + STRATEGY.waitAfterStartMs;
+    if (receivedAt < monitoringStartsAt) {
+      window.status = 'WAITING_FOR_30_SECOND_DELAY';
+      return;
+    }
+    if (!this.windowHasLiveMarket(window)) {
+      window.status = 'WAITING_FOR_LIVE_MARKET';
+      return;
+    }
+
+    const previous = window.lastTradeSamples?.[side] || null;
+    window.lastTradeSamples[side] = {
+      price,
+      sampledAt: receivedAt,
+      receivedAt,
+      exchangeAt: trade.exchangeAt,
+    };
+    if (!previous || Number(previous.receivedAt) < monitoringStartsAt) {
+      window.status = 'MONITORING_LAST_TRADE';
+      return;
+    }
+
+    let eventGapMs = Number(trade.exchangeAt) - Number(previous.exchangeAt);
+    if (!Number.isFinite(eventGapMs) || eventGapMs <= 0) {
+      eventGapMs = receivedAt - Number(previous.receivedAt);
+    }
+    if (eventGapMs < 0 || eventGapMs > STRATEGY.eventMaxGapMs) {
+      window.status = 'MONITORING_LAST_TRADE';
+      return;
+    }
+    if (!isQualifyingDrop(previous.price, price)) {
+      window.status = 'MONITORING_LAST_TRADE';
+      return;
+    }
+
+    const drop = round(Number(previous.price) - price);
+    const trigger = {
+      side,
+      previousPrice: Number(previous.price),
+      currentPrice: price,
+      change: -drop,
+      drop,
+      eventGapMs,
+      previousExchangeAt: previous.exchangeAt,
+      exchangeAt: trade.exchangeAt,
+      receivedAt,
+      triggeredAt: receivedAt,
+    };
+    window.lastTrigger = trigger;
+    window.status = 'ENTRY_TRIGGERED';
+    window.triggerCounts[side] = Number(window.triggerCounts[side] || 0) + 1;
+    this.log('LAST_TRADE_TICK_DROP_TRIGGERED', {
+      windowStart: window.start,
+      side,
+      previousLastTrade: trigger.previousPrice,
+      currentLastTrade: trigger.currentPrice,
+      change: trigger.change,
+      drop,
+      eventGapMs,
+      triggerNumber: window.triggerCounts[side],
+    });
+    this.entryWorkQueue = this.entryWorkQueue
+      .then(async () => {
+        await this.placeMarketBuy(window, trigger, receivedAt);
+        await this.persist();
+      })
+      .catch((error) => {
+        this.state.marketFeed.error = error?.message || 'The triggered paper buy could not be processed.';
+        this.log('MARKET_BUY_QUEUE_ERROR', {
+          windowStart: window.start,
+          side,
+          message: this.state.marketFeed.error,
+        });
+      });
   }
 
   freshLastTrade(side, now) {
@@ -186,83 +265,6 @@ class BtcLastTradeDropBot extends MarketBot {
     if (!window?.marketId || !this.market || !this.streamMarketId) return false;
     const marketId = String(this.market.id || this.market.conditionId || this.market.slug);
     return String(window.marketId) === marketId && this.streamMarketId === marketId;
-  }
-
-  async sampleSignals(window, now) {
-    if (!window || window.closedAt || now >= window.end) return;
-    const elapsedMs = now - Number(window.start);
-    if (elapsedMs < STRATEGY.waitAfterStartMs) {
-      window.status = 'WAITING_FOR_30_SECOND_DELAY';
-      return;
-    }
-    if (!this.windowHasLiveMarket(window)) {
-      window.status = 'WAITING_FOR_LIVE_MARKET';
-      return;
-    }
-    if (window.lastSampleAt != null
-      && now - Number(window.lastSampleAt) < STRATEGY.sampleGapMinMs) return;
-
-    const previousSampleAt = window.lastSampleAt == null ? null : Number(window.lastSampleAt);
-    const sampleGapMs = previousSampleAt != null && Number.isFinite(previousSampleAt)
-      ? now - previousSampleAt
-      : null;
-    const adjacentSecond = sampleGapMs == null
-      || (sampleGapMs >= STRATEGY.sampleGapMinMs && sampleGapMs <= STRATEGY.sampleGapMaxMs);
-    window.lastSampleAt = now;
-    window.sampledAt = now;
-    let freshCount = 0;
-
-    for (const side of SIDES) {
-      const current = this.freshLastTrade(side, now);
-      const previous = window.lastTradeSamples?.[side] || null;
-      if (!current) {
-        window.lastTradeSamples[side] = null;
-        continue;
-      }
-      freshCount += 1;
-
-      const qualifies = adjacentSecond
-        && previous
-        && isQualifyingDrop(previous.price, current.price);
-      window.lastTradeSamples[side] = {
-        price: current.price,
-        sampledAt: now,
-        receivedAt: current.receivedAt,
-      };
-
-      if (!qualifies) continue;
-      const drop = round(Number(previous.price) - Number(current.price));
-      const change = -drop;
-      const trigger = {
-        side,
-        previousPrice: Number(previous.price),
-        currentPrice: Number(current.price),
-        change,
-        drop,
-        sampledAt: now,
-        previousSampleAt: previous.sampledAt,
-      };
-      window.lastTrigger = trigger;
-      window.status = 'ENTRY_TRIGGERED';
-      window.triggerCounts[side] = Number(window.triggerCounts[side] || 0) + 1;
-      this.log('LAST_TRADE_DROP_TRIGGERED', {
-        windowStart: window.start,
-        side,
-        previousLastTrade: trigger.previousPrice,
-        currentLastTrade: trigger.currentPrice,
-        change,
-        drop,
-        sampleGapMs,
-        triggerNumber: window.triggerCounts[side],
-      });
-      await this.placeMarketBuy(window, trigger, now);
-    }
-
-    if (window.status !== 'ENTRY_TRIGGERED') {
-      window.status = freshCount
-        ? 'MONITORING_LAST_TRADE'
-        : 'WAITING_FOR_FRESH_LAST_TRADES';
-    }
   }
 
   async placeMarketBuy(window, trigger, now) {
@@ -284,7 +286,7 @@ class BtcLastTradeDropBot extends MarketBot {
       remainingShares: 0,
       unfilledShares: STRATEGY.sharesPerTrigger,
       fills: [],
-      createdAt: now,
+      createdAt: trigger.receivedAt ?? now,
       signal: { ...trigger },
       feeRate: null,
       feeSource: null,
@@ -300,10 +302,28 @@ class BtcLastTradeDropBot extends MarketBot {
         this.log('MARKET_BUY_NO_FILL', { orderId, side: trigger.side, reason: order.reason });
         return order;
       }
+      if (this.now() - Number(trigger.receivedAt ?? now) > STRATEGY.lastTradeMaxAgeMs
+        || window.closedAt
+        || this.now() >= window.end) {
+        order.status = 'NO_FILL';
+        order.reason = 'The WebSocket trigger was stale or its market window had ended before execution.';
+        order.completedAt = this.now();
+        this.log('MARKET_BUY_NO_FILL', { orderId, side: trigger.side, reason: order.reason });
+        return order;
+      }
       const rawBook = await this.marketData.getBook(tokenId);
-      this.applyBook(trigger.side, rawBook, now);
+      const executionAt = this.now();
+      if (!this.windowHasLiveMarket(window) || window.closedAt || executionAt >= window.end
+        || executionAt - Number(trigger.receivedAt ?? now) > STRATEGY.lastTradeMaxAgeMs) {
+        order.status = 'NO_FILL';
+        order.reason = 'The trigger expired while the fresh ask book was being loaded.';
+        order.completedAt = executionAt;
+        this.log('MARKET_BUY_NO_FILL', { orderId, side: trigger.side, reason: order.reason });
+        return order;
+      }
+      this.applyBook(trigger.side, rawBook, executionAt);
       const book = this.books[trigger.side];
-      if (!book || now - Number(book.updatedAt) > STRATEGY.quoteMaxAgeMs) {
+      if (!book || executionAt - Number(book.updatedAt) > STRATEGY.quoteMaxAgeMs) {
         order.status = 'NO_FILL';
         order.reason = 'No fresh ask book was available for immediate execution.';
         this.log('MARKET_BUY_NO_FILL', { orderId, side: trigger.side, reason: order.reason });
@@ -339,7 +359,7 @@ class BtcLastTradeDropBot extends MarketBot {
           shares: round(shares),
           notional: round(gross),
           fee: round(fee),
-          at: now,
+          at: executionAt,
           askLevelSize: available,
         });
         notional += gross;
@@ -383,8 +403,8 @@ class BtcLastTradeDropBot extends MarketBot {
         entryFees: round(fees),
         settlementProceeds: 0,
         realizedPnl: 0,
-        openedAt: now,
-        updatedAt: now,
+        openedAt: executionAt,
+        updatedAt: executionAt,
         entrySignal: { ...trigger },
         entryFills: fills,
         markBid: this.quotes[trigger.side]?.bestBid ?? null,
@@ -407,11 +427,11 @@ class BtcLastTradeDropBot extends MarketBot {
       order.totalCost = round(totalCost);
       order.totalFees = round(fees);
       order.feeSource = feeSchedule.source;
-      order.completedAt = now;
+      order.completedAt = executionAt;
       order.reason = order.unfilledShares > EPSILON
         ? 'The visible ask book or paper cash filled only part of the marketable buy; the remainder was cancelled.'
         : 'The requested shares filled by sweeping the visible ask book.';
-      this.recomputeQuote(trigger.side, now);
+      this.recomputeQuote(trigger.side, executionAt);
       this.log(order.unfilledShares > EPSILON ? 'MARKET_BUY_PARTIAL' : 'MARKET_BUY_FILLED', {
         orderId,
         positionId: position.id,
@@ -429,7 +449,7 @@ class BtcLastTradeDropBot extends MarketBot {
     } catch (error) {
       order.status = 'NO_FILL';
       order.reason = error?.message || 'The current ask book could not be read.';
-      order.completedAt = now;
+      order.completedAt = this.now();
       this.state.marketFeed.error = order.reason;
       this.log('MARKET_BUY_NO_FILL', { orderId, side: trigger.side, reason: order.reason });
       return order;
@@ -553,7 +573,7 @@ class BtcLastTradeDropBot extends MarketBot {
     if (window.status === 'WAITING_FOR_FRESH_LAST_TRADES') {
       return 'Waiting for fresh UP and DOWN last-trade prices.';
     }
-    return `Monitoring UP and DOWN last-trade prices each second; ${window.triggerCounts.UP + window.triggerCounts.DOWN} entry trigger(s) this window.`;
+    return `Monitoring UP and DOWN CLOB last-trade ticks; ${window.triggerCounts.UP + window.triggerCounts.DOWN} entry trigger(s) this window.`;
   }
 
   async tick(now = this.now()) {
@@ -566,7 +586,13 @@ class BtcLastTradeDropBot extends MarketBot {
       await this.discoverMarket(window, now);
       window = this.currentWindow || window;
       await this.refreshBooks(now);
-      if (this.windowHasLiveMarket(window)) await this.sampleSignals(window, now);
+      if (now - window.start < STRATEGY.waitAfterStartMs) {
+        window.status = 'WAITING_FOR_30_SECOND_DELAY';
+      } else if (!this.windowHasLiveMarket(window)) {
+        window.status = 'WAITING_FOR_LIVE_MARKET';
+      } else if (window.status !== 'ENTRY_TRIGGERED') {
+        window.status = 'MONITORING_LAST_TRADE';
+      }
       await this.resolvePendingPositions(now);
       this.updateEquityCurve(now);
       this.state.updatedAt = now;
@@ -652,7 +678,7 @@ class BtcLastTradeDropBot extends MarketBot {
       strategy: {
         ...STRATEGY,
         execution: 'Paper marketable buys sweep the visible ask book at actual level prices; partial fills are possible and the unfilled remainder is cancelled immediately.',
-        entryRule: 'Wait 30 seconds after window start. Then sample both last-trade prices every second. If the previous reading was at least $0.60 and the next is at least $0.10 lower, buy that same side only when its current last-trade price is at least $0.35. Every qualifying dip can trigger another buy.',
+        entryRule: 'Wait 30 seconds after window start. Then evaluate every CLOB last-trade WebSocket event. Compare consecutive same-side events no more than one second apart; if the prior price was at least $0.60 and the next is at least $0.10 lower, buy that side only when the current last-trade price is at least $0.35. Every qualifying dip can trigger another buy.',
         sizing: 'Request 100 shares for every qualifying trigger. Visible depth and available paper cash determine the actual fill; partial fills are recorded.',
         exits: 'No take-profit or stop-loss. Filled shares remain open through window end and settle at the official Polymarket result.',
         fees: 'Marketable buys include the market-advertised taker fee schedule. If fee metadata is absent, the 5% crypto fallback formula is used; no maker rebate is modeled.',

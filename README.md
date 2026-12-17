@@ -5,8 +5,8 @@ The service runs a paper-only strategy on Polymarket BTC 5-minute binary markets
 ## Strategy
 
 - Wait 30 seconds after each 5-minute market opens.
-- Then sample each token's last-trade price once per second.
-- For each side independently, calculate `change = next reading - previous reading`. Trigger when the previous reading is at least `$0.60`, the next reading is at least `$0.10` lower (`change <= -$0.10`), and the next reading remains at or above `$0.35`.
+- Then evaluate each token's CLOB last-trade WebSocket event immediately.
+- For each side independently, compare consecutive events no more than one second apart. Trigger when the previous price is at least `$0.60`, the next price is at least `$0.10` lower (`change <= -$0.10`), and the next price remains at or above `$0.35`.
 - Each qualifying dip requests a new 100-share buy on that same side. Repeated qualifying dips can trigger repeatedly.
 - Execute immediately against the visible best-ask book, sweeping available ask levels and recording each actual fill price. If depth or paper cash is insufficient, record a partial fill and cancel the unfilled remainder.
 - Apply the market's advertised taker fee schedule when available. If market fee metadata is absent, use the configured crypto fee fallback formula. There are no maker rebates.
@@ -16,7 +16,7 @@ This is a simulation only. It has no signing or real-order execution path.
 
 ## Dashboard and ledger
 
-The mobile-first dashboard shows fresh last-trade readings, best asks, the prior one-second samples, trigger and buy counts, current marketable buys, open-position marks, fees, settlement outcomes, and the equity curve. It distinguishes available paper cash from fully marked equity and does not value unresolved positions at zero when no trustworthy mark exists.
+The mobile-first dashboard shows fresh last-trade ticks, best asks, the latest tick per side, trigger and buy counts, current marketable buys, open-position marks, fees, settlement outcomes, and the equity curve. It distinguishes available paper cash from fully marked equity and does not value unresolved positions at zero when no trustworthy mark exists.
 
 On first startup with the new strategy, the previous paper ledger is copied to an archive and the new strategy starts with `$5,000`. The original ledger remains intact on Railway's persistent `/data` volume.
 

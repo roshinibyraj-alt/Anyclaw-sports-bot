@@ -22,7 +22,7 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
 <body>
 <main>
   <header>
-    <div><h1>BTC 5-minute last-trade drop bot</h1><p class="sub">1-second UP/DOWN monitoring · 100 shares per trigger · paper only</p></div>
+    <div><h1>BTC 5-minute last-trade drop bot</h1><p class="sub">WebSocket tick monitoring · 100 shares per trigger · paper only</p></div>
     <span id="badge" class="badge warn"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
   </header>
   <div id="status" class="status">Loading paper state…</div>
@@ -41,12 +41,12 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
       <div class="quote"><label>UP · LAST TRADE</label><strong id="upLastTrade">—</strong><small id="upInfo">Best ask —</small></div>
       <div class="quote"><label>DOWN · LAST TRADE</label><strong id="downLastTrade">—</strong><small id="downInfo">Best ask —</small></div>
     </div>
-    <p class="note">Wait 30 seconds, then sample last-trade prices every second. Calculate change as next reading minus previous reading. Trigger when the previous reading is at least $0.60 and change is −$0.10 or less, if the next reading remains at or above $0.35. Buy that same side; every qualifying dip can trigger again.</p>
+    <p class="note">Wait 30 seconds, then evaluate every CLOB last-trade WebSocket tick. Compare consecutive same-side ticks no more than one second apart. Trigger when the prior tick is at least $0.60 and the next is down by $0.10 or more, provided the current tick remains at or above $0.35. Buy that same side; every qualifying dip can trigger again.</p>
     <div class="row-grid">
       <div class="datum"><span>UP triggers / buys</span><b id="upTriggers">0</b></div>
       <div class="datum"><span>DOWN triggers / buys</span><b id="downTriggers">0</b></div>
-      <div class="datum"><span>UP previous sample</span><b id="upPrevious">—</b></div>
-      <div class="datum"><span>DOWN previous sample</span><b id="downPrevious">—</b></div>
+      <div class="datum"><span>UP latest tick</span><b id="upPrevious">—</b></div>
+      <div class="datum"><span>DOWN latest tick</span><b id="downPrevious">—</b></div>
     </div>
   </section>
 
@@ -136,7 +136,7 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
     set('tradeCount',(s.trades||[]).length+' recent');renderTrades(s.trades||[]);
     $('events').innerHTML=(s.events||[]).slice(0,8).map(function(e){return'<div class="event"><b>'+esc(e.type)+' · '+esc(time(e.at))+'</b><br>'+esc(e.reason||e.message||e.side||'')+'</div>'}).join('')||'<div class="empty">No recent events</div>';
     var reset=s.historyReset||{};
-    set('resetInfo',reset.archived?'Previous paper ledger archived ('+(reset.previousTradeCount||0)+' trades). New strategy starts at $5,000.':'Fresh $5,000 ledger; no old file was found.');
+    set('resetInfo',reset.archived?'Initial strategy launch archived '+(reset.previousTradeCount||0)+' prior trade record(s). Later updates preserve current paper history.':'Fresh $5,000 ledger; no old file was found.');
     set('updated','Updated '+new Date(Number(s.now)||Date.now()).toLocaleTimeString()+' · PAPER ONLY · no live orders');
   }
   var loading=false;

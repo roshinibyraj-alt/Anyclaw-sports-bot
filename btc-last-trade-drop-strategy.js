@@ -1,20 +1,18 @@
 'use strict';
 
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-last-trade-60-drop-10-paper-v1',
-  name: 'BTC 5-minute last-trade drop · 100 shares',
+  id: 'anyclaw-btc5m-last-trade-tick-60-drop-10-paper-v2',
+  name: 'BTC 5-minute last-trade tick drop · 100 shares',
   mode: 'PAPER ONLY',
   startingCapital: 5000,
   sharesPerTrigger: 100,
   windowMs: 5 * 60_000,
   waitAfterStartMs: 30_000,
-  monitorIntervalMs: 1000,
+  eventMaxGapMs: 1000,
   peakPrice: 0.60,
   dropFromPreviousSample: 0.10,
   minimumEntryLastTrade: 0.35,
   lastTradeMaxAgeMs: 2500,
-  sampleGapMaxMs: 1500,
-  sampleGapMinMs: 750,
   quoteMaxAgeMs: 2500,
   bookRefreshMs: 5000,
   resolutionPollMs: 5000,

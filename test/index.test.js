@@ -487,7 +487,7 @@ test('fresh ledger archives the prior ledger and starts the new strategy at $5,0
       strategyId: 'old-btc-perps-strategy',
       trades: [{ id: 'old-1' }, { id: 'old-2' }],
       tradeCounter: 2,
-      positions: [{ id: 'old-open' }],
+      positions: [{ id: 'old-open', status: 'OPEN' }],
       account: { cash: 812.5 },
     },
   });
@@ -509,6 +509,7 @@ test('fresh ledger archives the prior ledger and starts the new strategy at $5,0
     assert.equal(state.trades.length, 0);
     assert.equal(state.historyReset.archived, true);
     assert.equal(state.historyReset.previousTradeCount, 2);
+    assert.equal(state.historyReset.previousPositionRecordCount, 1);
     assert.equal(state.historyReset.previousOpenPositionCount, 1);
     assert.equal(state.historyReset.previousCash, 812.5);
     assert.equal(state.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
@@ -541,7 +542,10 @@ test('archivePreviousLedger preserves prior records in a separate archive file',
     state: {
       strategyId: 'old-strategy',
       trades: [{ id: 'old-trade' }],
-      positions: [{ id: 'old-position' }],
+      positions: [
+        { id: 'old-position' , status: 'OPEN' },
+        { id: 'old-closed-position', status: 'RESOLVED_WIN' },
+      ],
       account: { cash: 1200 },
     },
   });
@@ -550,7 +554,8 @@ test('archivePreviousLedger preserves prior records in a separate archive file',
     const result = await archivePreviousLedger(sourcePath, HISTORY_RESET_REQUEST_ID);
     assert.equal(result.archived, true);
     assert.equal(result.previousTradeCount, 1);
-    assert.equal(result.previousOpenPositionCount, 1);
+    assert.equal(result.previousOpenPositionCount, 2);
+    assert.equal(result.previousPositionRecordCount, 2);
     assert.equal(result.previousCash, 1200);
     assert.equal(await fs.readFile(sourcePath, 'utf8'), previous);
     assert.equal(await fs.readFile(path.join(directory, result.archiveName), 'utf8'), previous);

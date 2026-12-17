@@ -68,6 +68,7 @@ test('dashboard shows WebSocket tick triggers, marketable fills, and responsive 
   assert.match(html, /market taker fees/i);
   assert.match(html, /Current-window entries/);
   assert.match(html, /Recent trades/);
+  assert.match(html, /position record\(s\)/);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);
   assert.match(html, /viewport-fit=cover/);

@@ -136,7 +136,8 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
     set('tradeCount',(s.trades||[]).length+' recent');renderTrades(s.trades||[]);
     $('events').innerHTML=(s.events||[]).slice(0,8).map(function(e){return'<div class="event"><b>'+esc(e.type)+' · '+esc(time(e.at))+'</b><br>'+esc(e.reason||e.message||e.side||'')+'</div>'}).join('')||'<div class="empty">No recent events</div>';
     var reset=s.historyReset||{};
-    set('resetInfo',reset.archived?'Archived '+(reset.previousTradeCount||0)+' prior trade record(s) and '+(reset.previousOpenPositionCount||0)+' open position(s); restarted with $5,000. Future code deployments preserve this ledger.':'Fresh $5,000 ledger; no old file was found.');
+    var priorPositionRecords=reset.previousPositionRecordCount!=null?reset.previousPositionRecordCount:(reset.previousOpenPositionCount||0);
+    set('resetInfo',reset.archived?'Archived '+(reset.previousTradeCount||0)+' prior trade record(s) and '+priorPositionRecords+' position record(s); restarted with $5,000. Future code deployments preserve this ledger.':'Fresh $5,000 ledger; no old file was found.');
     set('updated','Updated '+new Date(Number(s.now)||Date.now()).toLocaleTimeString()+' · PAPER ONLY · no live orders');
   }
   var loading=false;

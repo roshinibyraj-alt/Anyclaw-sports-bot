@@ -77,6 +77,7 @@ function initialState(now = Date.now(), historyReset = null) {
       archiveName: null,
       previousStrategyId: null,
       previousTradeCount: 0,
+      previousPositionRecordCount: 0,
       previousOpenPositionCount: 0,
       previousCash: null,
       at: now,

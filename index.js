@@ -17,6 +17,7 @@ async function archivePreviousLedger(previousPath, requestId = HISTORY_RESET_REQ
     const contents = await fs.promises.readFile(previousPath, 'utf8');
     const saved = JSON.parse(contents);
     const oldState = saved?.state || saved;
+    const previousPositions = Array.isArray(oldState?.positions) ? oldState.positions : [];
     const archivePath = `${previousPath}.archive-${requestId}`;
     try {
       await fs.promises.copyFile(previousPath, archivePath, fs.constants.COPYFILE_EXCL);
@@ -30,7 +31,8 @@ async function archivePreviousLedger(previousPath, requestId = HISTORY_RESET_REQ
       previousStrategyId: oldState?.strategyId || null,
       previousTradeCount: Array.isArray(oldState?.trades) ? oldState.trades.length : 0,
       previousTradeCounter: Number(oldState?.tradeCounter) || 0,
-      previousOpenPositionCount: Array.isArray(oldState?.positions) ? oldState.positions.length : 0,
+      previousPositionRecordCount: previousPositions.length,
+      previousOpenPositionCount: previousPositions.length,
       previousCash: Number(oldState?.account?.cash) || 0,
       at: Date.now(),
     };
@@ -43,6 +45,7 @@ async function archivePreviousLedger(previousPath, requestId = HISTORY_RESET_REQ
         previousStrategyId: null,
         previousTradeCount: 0,
         previousTradeCounter: 0,
+        previousPositionRecordCount: 0,
         previousOpenPositionCount: 0,
         previousCash: null,
         at: Date.now(),
@@ -86,6 +89,7 @@ async function startApplication({
         archiveName: null,
         previousStrategyId: null,
         previousTradeCount: 0,
+        previousPositionRecordCount: 0,
         previousOpenPositionCount: 0,
         previousCash: null,
         at: Date.now(),

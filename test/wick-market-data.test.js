@@ -103,3 +103,65 @@ test('Gamma market loader falls back to the official event endpoint after a mark
     global.fetch = originalFetch;
   }
 });
+
+test('Chainlink opening-reference lookup requests the exact BTC five-minute window', async () => {
+  const start = 1_800_000_000_000;
+  const now = start + 20_000;
+  const originalFetch = global.fetch;
+  let requestedUrl;
+  global.fetch = async (url) => {
+    requestedUrl = new URL(url);
+    return {
+      ok: true,
+      json: async () => ({ openPrice: '65000.25', timestamp: now }),
+    };
+  };
+  try {
+    const reference = await marketData.getBtcPriceToBeat({
+      start,
+      end: start + 300_000,
+      raw: {
+        description: 'Bitcoin market resolves using Chainlink BTC/USD 60-second TWAP.',
+        resolutionSource: 'https://data.chain.link/streams/btc-usd-60s',
+      },
+    }, now);
+    assert.equal(requestedUrl.origin, 'https://polymarket.com');
+    assert.equal(requestedUrl.pathname, '/api/crypto/crypto-price');
+    assert.equal(requestedUrl.searchParams.get('symbol'), 'BTC');
+    assert.equal(requestedUrl.searchParams.get('eventStartTime'), new Date(start).toISOString());
+    assert.equal(requestedUrl.searchParams.get('endDate'), new Date(start + 300_000).toISOString());
+    assert.equal(requestedUrl.searchParams.get('variant'), 'fiveminute');
+    assert.equal(reference.price, 65000.25);
+    assert.equal(reference.referenceTimestamp, start);
+    assert.equal(reference.source, 'POLYMARKET_CHAINLINK_OPEN_REFERENCE');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('Chainlink reference lookup rejects non-TWAP rules and stale data', async () => {
+  const start = 1_800_000_000_000;
+  const now = start + 50_000;
+  const market = {
+    start,
+    end: start + 300_000,
+    raw: {
+      description: 'Bitcoin price market.',
+      resolutionSource: 'https://example.invalid/spot',
+    },
+  };
+  await assert.rejects(marketData.getBtcPriceToBeat(market, now), /Chainlink 60-second TWAP/);
+
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    json: async () => ({ openPrice: '65000', timestamp: now - 61_000 }),
+  });
+  try {
+    market.raw.description = 'Chainlink BTC/USD time weighted average price.';
+    market.raw.resolutionSource = 'https://data.chain.link/streams/btc-usd-60s';
+    await assert.rejects(marketData.getBtcPriceToBeat(market, now), /Missing or stale/);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});

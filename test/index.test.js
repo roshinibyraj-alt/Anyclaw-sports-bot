@@ -24,6 +24,25 @@ const quietMarketData = {
   getMarket: async () => null,
   resolvedWinner: () => null,
 };
+const quietSpotFeed = {
+  status: 'WAITING',
+  historyStatus: 'WAITING',
+  price: null,
+  lastMessageAt: null,
+  closedCandles: [],
+  start() {},
+  stop() {},
+  snapshot() {
+    return {
+      status: this.status,
+      historyStatus: this.historyStatus,
+      price: this.price,
+      lastMessageAt: this.lastMessageAt,
+      messageAgeMs: null,
+      closedCandles: this.closedCandles,
+    };
+  },
+};
 
 function createBot(now = 60_000) {
   let clock = now;
@@ -498,13 +517,14 @@ test('fresh ledger archives the prior ledger and starts the new strategy at $5,0
       env: { BOT_STATE_DIR: directory },
       port: 0,
       marketData: quietMarketData,
+      spotFeed: quietSpotFeed,
       listen: false,
     });
     const state = application.bot.snapshot();
     assert.equal(state.strategy.id, SNAPBACK_STRATEGY.id);
     assert.equal(state.account.startingCapital, 5000);
     assert.equal(state.account.cash, 5000);
-    assert.equal(state.strategy.sharesPerTrigger, 100);
+    assert.equal(state.strategy.maxStakePerWindowUsd, 50);
     assert.equal(state.positions.length, 0);
     assert.equal(state.trades.length, 0);
     assert.equal(state.historyReset.archived, true);

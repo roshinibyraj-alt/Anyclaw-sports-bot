@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
 const {
-  BtcLastTradeDropBot,
+  BtcVolatilityValueBot,
   STRATEGY,
   HISTORY_RESET_REQUEST_ID,
   PAPER_LEDGER_FILENAME,
@@ -62,6 +62,7 @@ async function startApplication({
   store = null,
   bot = null,
   marketData = null,
+  spotFeed = null,
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
@@ -100,8 +101,9 @@ async function startApplication({
     throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
   }
 
-  const resolvedBot = bot || new BtcLastTradeDropBot({
+  const resolvedBot = bot || new BtcVolatilityValueBot({
     marketData: marketData || undefined,
+    spotFeed: spotFeed || undefined,
     store: resolvedStore,
     historyReset: resetMetadata,
   });
@@ -110,7 +112,7 @@ async function startApplication({
   const server = startServer(resolvedBot, port, { listen });
 
   console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
-  console.log(`[paper-state] using the last-trade-drop paper ledger ${resolvedStore.filePath}`);
+  console.log(`[paper-state] using the volatility-value paper ledger ${resolvedStore.filePath}`);
 
   const shutdown = async () => {
     try {

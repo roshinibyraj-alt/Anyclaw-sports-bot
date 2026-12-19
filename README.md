@@ -1,24 +1,22 @@
-# Anyclaw BTC 5-Minute Last-Trade Drop Paper Bot
+# Anyclaw BTC 5-Minute Volatility-Value Paper Bot
 
-The service runs a paper-only strategy on Polymarket BTC 5-minute binary markets. UP and DOWN are monitored independently, and both sides may produce entries during the same window.
+The service runs one paper-only BTC value strategy on Polymarket's 5-minute UP/DOWN markets. It estimates settlement probability from BTC movement and realized volatility, then compares that estimate with executable CLOB asks.
 
 ## Strategy
 
-- Wait 30 seconds after each 5-minute market opens.
-- Then evaluate each token's CLOB last-trade WebSocket event immediately.
-- For each side independently, compare consecutive events no more than one second apart. The previous price must be at least `$0.60`.
-- From 0:30 to 2:00 into the window, trigger on a drop of at least `$0.10` when the current price remains at or above `$0.35`.
-- From 2:00 to window close, remove the `$0.35` current-price floor. Start with a `$0.10` drop requirement and increase it by `$0.02` every 20 seconds.
-- Each qualifying dip requests a new buy on that same side: 300 shares from 1:00 to 2:00, and 100 shares at other times. Repeated qualifying dips can trigger repeatedly.
-- Execute immediately against the visible best-ask book, sweeping available ask levels and recording each actual fill price. If depth or paper cash is insufficient, record a partial fill and cancel the unfilled remainder.
-- Apply the market's advertised taker fee schedule when available. If market fee metadata is absent, use the configured crypto fee fallback formula. There are no maker rebates.
-- Hold every filled position through the end of its window and settle at the official market result. There is no take-profit or stop-loss.
+- Require the exact Polymarket BTC market's Chainlink price-to-beat reference. If the reference is missing, stale, or does not match the window, do not enter.
+- Use Binance BTCUSDT live spot as a proxy and the last 20 completed one-minute returns to estimate per-minute volatility. The probability model assumes zero drift and approximates the midpoint of the final 60-second Chainlink TWAP; it is not calibrated or guaranteed.
+- Begin evaluating 30 seconds after the window opens. Stop opening positions after four minutes, leaving at least one minute for the market's closing TWAP and resolution.
+- Compare the model's UP and DOWN probabilities with fresh executable CLOB asks. Subtract a five-percentage-point model uncertainty haircut, estimate actual taker fees, and require at least three percentage points of remaining net edge.
+- Make at most one entry per window, choosing the side with the strongest qualifying edge. Do not average, re-enter, or force a trade when no edge qualifies.
+- Cap each entry at `$50` total cost including fees and cap unresolved exposure at `$250`. Sweep only visible ask levels that remain below the probability/fee-adjusted price ceiling. Record actual level fills and fees; cancel unfilled shares.
+- Hold filled shares through official market resolution. Do not use take-profit, stop-loss, or live orders.
 
-This is a simulation only. It has no signing or real-order execution path.
+This strategy is a testable approximation, not evidence of profitability. Execution remains paper-only and has no wallet-signing or real-order path.
 
 ## Dashboard and ledger
 
-The mobile-first dashboard shows fresh last-trade ticks, best asks, the latest tick per side, trigger and buy counts, current marketable buys, open-position marks, fees, settlement outcomes, and the equity curve. It distinguishes available paper cash from fully marked equity and does not value unresolved positions at zero when no trustworthy mark exists.
+The mobile-first dashboard shows BTC spot and opening reference, modeled side probabilities and edges, UP/DOWN asks, current entries, open-position marks, fees, settlement outcomes, and the equity curve. It distinguishes available paper cash from fully marked equity and does not value unresolved positions at zero when no trustworthy mark exists.
 
 On rollout, the previous paper ledger is copied to an archive and the updated strategy starts with `$5,000`. The prior ledger remains intact on Railway's persistent `/data` volume; future code-only updates preserve the new ledger.
 
@@ -28,4 +26,4 @@ On rollout, the previous paper ledger is copied to an archive and the updated st
 - `npm test` runs the test suite.
 - `/api/state` provides the current paper state, and `/api/healthz` reports service health.
 
-The bot uses public Polymarket Gamma/CLOB market data for BTC market discovery, order books, last-trade WebSocket updates, and official resolution. No wallet credentials are required.
+The bot uses public Polymarket Gamma/CLOB data, the public Chainlink opening-reference endpoint, and Binance market-data feeds. No wallet credentials are required.

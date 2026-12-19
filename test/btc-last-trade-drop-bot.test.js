@@ -3,315 +3,284 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  BtcLastTradeDropBot,
+  BtcVolatilityValueBot,
   STRATEGY,
 } = require('../btc-last-trade-drop-bot');
 const {
-  entryRulesForElapsedMs,
-  isQualifyingDrop,
-} = require('../btc-last-trade-drop-strategy');
+  estimateVolatilityPerMinute,
+  standardNormalCdf,
+  estimateSettlementProbability,
+  assessSideValue,
+  feeScheduleFor,
+  sharesForStake,
+} = require('../btc-volatility-edge-strategy');
 
-function makeBot() {
-  let clock = 0;
+const START = 1_800_000_000_000;
+
+function candles(count = 21) {
+  return Array.from({ length: count }, (_, index) => ({
+    start: START - (count - index) * 60_000,
+    close: 100 * (1 + (index % 2 ? 0.0001 : -0.0001)),
+    closed: true,
+  }));
+}
+
+function makeBot({
+  now = START + 100_000,
+  spotPrice = 100.02,
+  upAsk = 0.55,
+  downAsk = 0.46,
+  upAsks = null,
+  downAsks = null,
+  feeEnabled = false,
+  feedAgeMs = 0,
+  candleRows = candles(),
+  reference = {
+    price: 100,
+    at: START + 1000,
+    referenceTimestamp: START,
+    source: 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
+  },
+  marketReference,
+} = {}) {
+  let clock = now;
   const books = {
-    'up-token': { bids: [{ price: 0.49, size: 1000 }], asks: [{ price: 0.52, size: 1000 }] },
-    'down-token': { bids: [{ price: 0.47, size: 1000 }], asks: [{ price: 0.50, size: 1000 }] },
+    'up-token': {
+      bids: [{ price: upAsk - 0.01, size: 1000 }],
+      asks: upAsks || [{ price: upAsk, size: 1000 }],
+    },
+    'down-token': {
+      bids: [{ price: downAsk - 0.01, size: 1000 }],
+      asks: downAsks || [{ price: downAsk, size: 1000 }],
+    },
   };
   const marketData = {
     getBtcMarket: async () => null,
+    getBtcPriceToBeat: marketReference || (async () => reference),
     getBook: async (tokenId) => structuredClone(books[tokenId]),
     getMarket: async () => null,
     resolvedWinner: () => null,
   };
-  const bot = new BtcLastTradeDropBot({
+  const spotFeed = {
+    status: 'CONNECTED',
+    historyStatus: 'READY',
+    error: null,
+    price: spotPrice,
+    lastMessageAt: now - feedAgeMs,
+    closedCandles: candleRows,
+    started: false,
+    stopped: false,
+    start() { this.started = true; },
+    stop() { this.stopped = true; },
+    snapshot() {
+      return {
+        status: this.status,
+        historyStatus: this.historyStatus,
+        error: this.error,
+        price: this.price,
+        lastMessageAt: this.lastMessageAt,
+        messageAgeMs: clock - this.lastMessageAt,
+        closedCandles: this.closedCandles,
+      };
+    },
+  };
+  const bot = new BtcVolatilityValueBot({
     now: () => clock,
     marketData,
+    spotFeed,
     pollIntervalMs: 60_000,
   });
-  const window = bot.getOrCreateWindow(0, 0);
+  const window = bot.getOrCreateWindow(START, now);
   window.marketId = 'market-0';
-  window.marketSlug = 'btc-updown-5m-0';
+  window.marketSlug = 'btc-updown-5m-market-0';
+  window.openingReference = reference;
+  window.referenceStatus = 'READY';
   bot.market = {
     id: 'market-0',
-    start: 0,
+    start: START,
+    end: START + STRATEGY.windowMs,
     tokens: { UP: 'up-token', DOWN: 'down-token' },
-    feesEnabled: false,
+    feesEnabled: feeEnabled ? undefined : false,
+    feeSchedule: feeEnabled ? { rate: 0.05, exponent: 1 } : undefined,
   };
   bot.streamMarketId = 'market-0';
-  const setNow = (value) => { clock = value; };
-  const setBook = (side, book) => { books[side === 'UP' ? 'up-token' : 'down-token'] = book; };
-  const setTrade = (side, price, timestamp = 1_700_000_000_000 + clock) => {
-    const token = side === 'UP' ? 'up-token' : 'down-token';
-    bot.handleMarketMessage({
-      event_type: 'last_trade_price',
-      asset_id: token,
-      price: String(price),
-      timestamp,
-    });
+  bot.quotes.UP = {
+    status: 'LIVE',
+    bestAsk: upAsk,
+    askSize: 1000,
+    bestBid: upAsk - 0.01,
+    updatedAt: now,
   };
-  const flush = () => bot.entryWorkQueue;
-  return { bot, window, setNow, setBook, setTrade, flush };
+  bot.quotes.DOWN = {
+    status: 'LIVE',
+    bestAsk: downAsk,
+    askSize: 1000,
+    bestBid: downAsk - 0.01,
+    updatedAt: now,
+  };
+  const setNow = (value) => {
+    clock = value;
+    spotFeed.lastMessageAt = value - feedAgeMs;
+    bot.quotes.UP.updatedAt = value;
+    bot.quotes.DOWN.updatedAt = value;
+  };
+  const setAskBook = (side, asks) => {
+    books[side === 'UP' ? 'up-token' : 'down-token'].asks = asks;
+  };
+  return { bot, window, spotFeed, setNow, setAskBook };
 }
 
-test('strategy uses a relative drop delta of -$0.10 or less, not an absolute $0.10 price', () => {
-  assert.equal(isQualifyingDrop(0.90, 0.80), true);
-  assert.equal(isQualifyingDrop(0.90, 0.79), true);
-  assert.equal(isQualifyingDrop(0.90, 0.81), false);
-  assert.equal(isQualifyingDrop(0.59, 0.40), false);
-  assert.equal(isQualifyingDrop(0.60, 0.34), false);
-  assert.equal(isQualifyingDrop(0.60, 0.34, {
-    dropFromPreviousSample: 0.10,
-    minimumEntryLastTrade: null,
-  }), true);
+test('normal CDF is centered, monotonic, and bounded', () => {
+  assert.equal(standardNormalCdf(0), 0.5);
+  assert.ok(standardNormalCdf(-2) < 0.03);
+  assert.ok(standardNormalCdf(2) > 0.97);
+  assert.ok(standardNormalCdf(-1) < standardNormalCdf(1));
 });
 
-test('entry rules boost shares from minute one to two and step the drop after minute two', () => {
-  assert.deepEqual(entryRulesForElapsedMs(59_999), {
-    sharesPerTrigger: 100,
-    dropFromPreviousSample: 0.10,
-    minimumEntryLastTrade: 0.35,
+test('volatility estimate uses closed one-minute returns with a conservative floor', () => {
+  const value = estimateVolatilityPerMinute(candles());
+  assert.ok(value >= STRATEGY.volatilityFloorPerMinute);
+  assert.equal(estimateVolatilityPerMinute(candles(5)), null);
+});
+
+test('settlement probability uses distance to the Chainlink reference and remaining TWAP horizon', () => {
+  const flat = estimateSettlementProbability({
+    openingReference: 100,
+    spotPrice: 100,
+    candles: candles(),
+    windowEnd: START + STRATEGY.windowMs,
+    now: START + 100_000,
   });
-  assert.deepEqual(entryRulesForElapsedMs(60_000), {
-    sharesPerTrigger: 300,
-    dropFromPreviousSample: 0.10,
-    minimumEntryLastTrade: 0.35,
+  const above = estimateSettlementProbability({
+    openingReference: 100,
+    spotPrice: 100.02,
+    candles: candles(),
+    windowEnd: START + STRATEGY.windowMs,
+    now: START + 100_000,
   });
-  assert.equal(entryRulesForElapsedMs(119_999).sharesPerTrigger, 300);
-  assert.deepEqual(entryRulesForElapsedMs(120_000), {
-    sharesPerTrigger: 100,
-    dropFromPreviousSample: 0.10,
-    minimumEntryLastTrade: null,
+  const sameMoveLater = estimateSettlementProbability({
+    openingReference: 100,
+    spotPrice: 100.02,
+    candles: candles(),
+    windowEnd: START + STRATEGY.windowMs,
+    now: START + 200_000,
   });
-  assert.equal(entryRulesForElapsedMs(139_999).dropFromPreviousSample, 0.10);
-  assert.equal(entryRulesForElapsedMs(140_000).dropFromPreviousSample, 0.12);
-  assert.equal(entryRulesForElapsedMs(160_000).dropFromPreviousSample, 0.14);
-  assert.equal(entryRulesForElapsedMs(280_000).dropFromPreviousSample, 0.26);
+  assert.equal(flat.upProbability, 0.5);
+  assert.ok(above.upProbability > 0.5);
+  assert.ok(sameMoveLater.upProbability > above.upProbability);
+  assert.ok(above.horizonMinutes < 3);
 });
 
-test('a qualifying minute-one trigger requests 300 shares', async () => {
-  const { bot, setNow, setTrade, flush } = makeBot();
-  setNow(60_000);
-  setTrade('UP', 0.90);
-  setNow(60_500);
-  setTrade('UP', 0.80);
-  await flush();
-
-  assert.equal(bot.state.orders.length, 1);
-  assert.equal(bot.state.orders[0].requestedShares, 300);
-  assert.equal(bot.state.orders[0].filledShares, 300);
-  assert.equal(bot.state.orders[0].signal.requestedShares, 300);
+test('value check subtracts the uncertainty haircut and actual taker fees', () => {
+  const fees = feeScheduleFor({ feesEnabled: true, feeSchedule: { rate: 0.05, exponent: 1 } });
+  const value = assessSideValue(0.75, 0.60, fees);
+  assert.equal(value.conservativeProbability, 0.70);
+  assert.ok(value.feePerShare > 0);
+  assert.ok(value.netEdge < 0.10);
+  assert.equal(value.eligible, true);
+  assert.equal(sharesForStake(50, 0.5), 100);
 });
 
-test('minute-two triggers allow prices below $0.35 and use stepped drops', async () => {
-  const { bot, setNow, setTrade, flush } = makeBot();
-  setNow(120_000);
-  setTrade('UP', 0.60);
-  setNow(120_500);
-  setTrade('UP', 0.34);
-  await flush();
+test('one window takes the side with the strongest fee-adjusted edge, once, within $50', async () => {
+  const { bot, window, setNow } = makeBot();
+  setNow(START + 100_000);
+  bot.evaluateWindow(window, START + 100_000);
+  await bot.entryWorkQueue;
 
+  assert.equal(window.entryUsed, true);
+  assert.equal(window.triggerCounts.UP, 1);
+  assert.equal(window.triggerCounts.DOWN, 0);
   assert.equal(bot.state.orders.length, 1);
-  assert.equal(bot.state.orders[0].requestedShares, 100);
-  assert.equal(bot.state.orders[0].signal.minimumEntryLastTrade, null);
-  assert.equal(bot.state.orders[0].signal.dropThreshold, 0.10);
+  assert.equal(bot.state.orders[0].side, 'UP');
+  assert.ok(bot.state.orders[0].totalCost <= 50 + 1e-6);
+  assert.ok(bot.state.orders[0].signal.expectedNetEdge >= STRATEGY.minimumNetEdge);
 
-  setNow(139_500);
-  setTrade('UP', 0.60);
-  setNow(140_000);
-  setTrade('UP', 0.49);
-  await flush();
+  bot.quotes.DOWN.bestAsk = 0.10;
+  bot.evaluateWindow(window, START + 101_000);
+  await bot.entryWorkQueue;
   assert.equal(bot.state.orders.length, 1);
-
-  setNow(140_500);
-  setTrade('UP', 0.60);
-  setNow(141_000);
-  setTrade('UP', 0.48);
-  await flush();
-  assert.equal(bot.state.orders.length, 2);
-  assert.equal(bot.state.orders[0].requestedShares, 100);
-  assert.equal(bot.state.orders[0].signal.dropThreshold, 0.12);
 });
 
-test('waits 30 seconds, then triggers on a qualifying WebSocket tick within one second', async () => {
-  const { bot, window, setNow, setTrade, flush } = makeBot();
-  setNow(29_000);
-  setTrade('UP', 0.90);
-  assert.equal(window.status, 'WAITING_FOR_30_SECOND_DELAY');
-  assert.equal(bot.state.orders.length, 0);
-
-  setNow(30_000);
-  setTrade('UP', 0.90);
-  assert.equal(bot.state.orders.length, 0);
-
-  setNow(30_250);
-  setTrade('UP', 0.80);
-  await flush();
-  assert.equal(bot.state.orders.length, 1);
-  assert.equal(bot.state.orders[0].signal.previousPrice, 0.90);
-  assert.equal(bot.state.orders[0].signal.currentPrice, 0.80);
-  assert.equal(bot.state.orders[0].signal.eventGapMs, 250);
-});
-
-test('executes triggered 100-share buys against actual ask prices, not last-trade prices', async () => {
-  const { bot, setNow, setTrade, setBook, flush } = makeBot();
-  setBook('UP', {
-    bids: [{ price: 0.60, size: 500 }],
-    asks: [{ price: 0.81, size: 40 }, { price: 0.82, size: 100 }],
+test('ask levels above the conservative fee-adjusted price ceiling do not fill', async () => {
+  const { bot, window, setNow, setAskBook } = makeBot({
+    upAsks: [{ price: 0.55, size: 30 }, { price: 0.62, size: 500 }],
   });
-  setNow(30_000);
-  setTrade('UP', 0.90);
-  setNow(31_000);
-  setTrade('UP', 0.80);
-  await flush();
-
+  setNow(START + 100_000);
+  setAskBook('UP', [{ price: 0.55, size: 30 }, { price: 0.62, size: 500 }]);
+  bot.evaluateWindow(window, START + 100_000);
+  await bot.entryWorkQueue;
   const order = bot.state.orders[0];
-  const position = bot.state.positions[0];
-  assert.equal(order.status, 'FILLED');
-  assert.equal(order.requestedShares, 100);
-  assert.equal(order.fills[0].price, 0.81);
-  assert.equal(order.fills[0].shares, 40);
-  assert.equal(order.fills[1].price, 0.82);
-  assert.equal(order.fills[1].shares, 60);
-  assert.equal(position.averageEntryPrice, 0.816);
-  assert.equal(position.status, 'OPEN');
-  assert.equal(bot.state.account.cash, 4918.4);
+  assert.ok(order);
+  assert.ok(order.fills.every((fill) => fill.price === 0.55));
+  assert.equal(order.unfilledShares > 0, true);
+  assert.ok(order.totalCost <= 50 + 1e-6);
 });
 
-test('partial ask depth fills what is visible and cancels the remainder immediately', async () => {
-  const { bot, setNow, setTrade, setBook, flush } = makeBot();
-  setBook('DOWN', {
-    bids: [{ price: 0.40, size: 100 }],
-    asks: [{ price: 0.48, size: 35 }],
-  });
-  setNow(30_000);
-  setTrade('DOWN', 0.70);
-  setNow(30_750);
-  setTrade('DOWN', 0.60);
-  await flush();
-
-  const order = bot.state.orders[0];
-  assert.equal(order.status, 'PARTIAL_FILL_CANCELLED_REMAINDER');
-  assert.equal(order.filledShares, 35);
-  assert.equal(order.unfilledShares, 65);
-  assert.equal(bot.state.positions[0].remainingShares, 35);
-});
-
-test('applies the drop threshold and current-price floor independently for each side', async () => {
-  const { bot, setNow, setTrade, flush } = makeBot();
-  setNow(30_000);
-  setTrade('UP', 0.90);
-  setTrade('DOWN', 0.90);
-
-  setNow(30_500);
-  setTrade('UP', 0.81);
-  setTrade('DOWN', 0.80);
-  await flush();
-  assert.equal(bot.state.orders.length, 1);
-  assert.equal(bot.state.orders[0].side, 'DOWN');
-
-  setNow(31_000);
-  setTrade('DOWN', 0.90);
-  setNow(31_500);
-  setTrade('DOWN', 0.34);
-  await flush();
-  assert.equal(bot.state.orders.length, 1);
-});
-
-test('every later qualifying WebSocket tick can trigger another buy', async () => {
-  const { bot, window, setNow, setTrade, flush } = makeBot();
-  setNow(30_000);
-  setTrade('UP', 0.90);
-  setNow(30_500);
-  setTrade('UP', 0.80);
-  await flush();
-  setNow(31_000);
-  setTrade('UP', 0.91);
-  setNow(31_500);
-  setTrade('UP', 0.81);
-  await flush();
-  assert.equal(bot.state.orders.length, 2);
-  assert.equal(window.triggerCounts.UP, 2);
-});
-
-test('ignores a drop whose event gap exceeds one second and resumes from the next tick', async () => {
-  const { bot, setNow, setTrade, flush } = makeBot();
-  setNow(30_000);
-  setTrade('UP', 0.90);
-  setNow(31_001);
-  setTrade('UP', 0.70);
-  await flush();
-  assert.equal(bot.state.orders.length, 0);
-
-  setNow(31_500);
-  setTrade('UP', 0.70);
-  setNow(32_000);
-  setTrade('UP', 0.60);
-  await flush();
-  assert.equal(bot.state.orders.length, 1);
-});
-
-test('market taker fee metadata is charged on entry and included in settlement P&L', async () => {
-  const { bot, setNow, setTrade, flush } = makeBot();
-  bot.market.feesEnabled = true;
-  bot.market.feeSchedule = { rate: 0.05, exponent: 1 };
-  setNow(30_000);
-  setTrade('UP', 0.90);
-  setNow(31_000);
-  setTrade('UP', 0.80);
-  await flush();
-  const position = bot.state.positions[0];
-  assert.equal(position.totalEntryFees, 1.248);
-  assert.equal(bot.state.account.totalFees, 1.248);
-
-  setNow(STRATEGY.windowMs);
-  await bot.finishExpiredWindows(STRATEGY.windowMs);
-  assert.equal(position.status, 'PENDING_RESOLUTION');
-  bot.finalizePositionResolution(position, 'UP', STRATEGY.windowMs + 1);
-  assert.equal(position.status, 'RESOLVED_WIN');
-  assert.equal(position.realizedPnl, 100 - 52 - 1.248);
-  assert.equal(bot.state.account.cash, 5000 + position.realizedPnl);
-});
-
-test('snapshot reports closed capital separately and leaves unresolved marks unknown', async () => {
-  const { bot, setNow, setTrade, flush } = makeBot();
-  setNow(30_000);
-  setTrade('UP', 0.90);
-  setNow(31_000);
-  setTrade('UP', 0.80);
-  await flush();
-  setNow(STRATEGY.windowMs);
-  await bot.finishExpiredWindows(STRATEGY.windowMs);
-  const snapshot = bot.snapshot(STRATEGY.windowMs);
-  assert.equal(snapshot.account.closedCapital, 5000);
-  assert.equal(snapshot.account.estimatedEquity, null);
-  assert.equal(snapshot.account.floatingPnlComplete, false);
-  assert.equal(snapshot.account.unmarkedPositions, 1);
-  assert.equal(snapshot.positions[0].floatingPnl, null);
-});
-
-test('upgrades the sampling-mode ledger id without resetting cash or open positions', async () => {
-  const { bot } = makeBot();
-  const saved = structuredClone(bot.state);
-  saved.strategyId = 'anyclaw-btc5m-last-trade-60-drop-10-paper-v1';
-  saved.account.cash = 4321;
-  saved.entrySequence = 7;
-  saved.positions.push({
-    id: 'existing-position',
-    side: 'UP',
-    status: 'OPEN',
+test('unresolved positions enforce a $250 combined exposure cap', () => {
+  const { bot, window } = makeBot();
+  bot.state.positions.push({
+    id: 'prior-window-position',
+    status: 'PENDING_RESOLUTION',
     remainingShares: 100,
+    remainingCostBasis: STRATEGY.maxConcurrentExposureUsd,
   });
-  let persisted = null;
-  bot.store = {
-    load: () => structuredClone(saved),
-    save: async (payload) => { persisted = payload; },
-  };
+  bot.evaluateWindow(window, START + 100_000);
+  assert.equal(window.status, 'INSUFFICIENT_PAPER_CASH');
+  assert.equal(bot.state.orders.length, 0);
+});
 
-  await bot.initialize();
-  assert.equal(bot.state.strategyId, STRATEGY.id);
-  assert.equal(bot.state.account.cash, 4321);
-  assert.equal(bot.state.positions[0].id, 'existing-position');
-  assert.equal(bot.state.historyReset.archived, false);
-  assert.equal(bot.entrySequence, 7);
-  assert.equal(persisted.account.cash, 4321);
+test('freshness and volatility requirements fail closed', () => {
+  const stale = makeBot({ feedAgeMs: STRATEGY.spotMaxAgeMs + 1 });
+  stale.bot.evaluateWindow(stale.window, START + 100_000);
+  assert.equal(stale.window.status, 'WAITING_FOR_BTC_DATA');
+  assert.equal(stale.bot.state.orders.length, 0);
+
+  const thin = makeBot({ candleRows: candles(5) });
+  thin.bot.evaluateWindow(thin.window, START + 100_000);
+  assert.equal(thin.window.status, 'WAITING_FOR_VOLATILITY_HISTORY');
+  assert.equal(thin.bot.state.orders.length, 0);
+
+  const missingReference = makeBot({ reference: null });
+  missingReference.window.openingReference = null;
+  missingReference.bot.evaluateWindow(missingReference.window, START + 100_000);
+  assert.equal(missingReference.window.status, 'WAITING_FOR_OFFICIAL_REFERENCE');
+  assert.equal(missingReference.bot.state.orders.length, 0);
+});
+
+test('window timing allows one full minute before the close TWAP and never enters after cutoff', () => {
+  const early = makeBot({ now: START + STRATEGY.entryStartMs - 1 });
+  early.bot.evaluateWindow(early.window, START + STRATEGY.entryStartMs - 1);
+  assert.equal(early.window.status, 'WAITING_FOR_MODEL_START');
+
+  const late = makeBot({ now: START + STRATEGY.entryCutoffMs + 1 });
+  late.bot.evaluateWindow(late.window, START + STRATEGY.entryCutoffMs + 1);
+  assert.equal(late.window.status, 'ENTRY_CUTOFF');
+  assert.equal(late.bot.state.orders.length, 0);
+});
+
+test('opening-reference loader accepts only a fresh exact-window Chainlink TWAP value', async () => {
+  const reference = {
+    price: 100,
+    at: START + 100_000,
+    referenceTimestamp: START,
+    source: 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
+  };
+  const fixture = makeBot({
+    marketReference: async () => reference,
+  });
+  fixture.window.openingReference = null;
+  fixture.window.referenceStatus = 'WAITING';
+  fixture.bot.requestOpeningReference(fixture.window, START + 100_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fixture.window.referenceStatus, 'READY');
+  assert.equal(fixture.window.openingReference.price, 100);
+
+  const mismatch = makeBot({
+    marketReference: async () => ({ ...reference, referenceTimestamp: START - 300_000 }),
+  });
+  mismatch.window.openingReference = null;
+  mismatch.bot.requestOpeningReference(mismatch.window, START + 100_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(mismatch.window.referenceStatus, 'ERROR');
+  assert.match(mismatch.window.referenceError, /did not match/);
 });

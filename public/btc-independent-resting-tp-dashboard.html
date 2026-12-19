@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b1118">
-<title>Anyclaw · BTC Last-Trade Drop Paper Bot</title>
+<title>Anyclaw · BTC Volatility-Value Paper Bot</title>
 <style>
 :root{color-scheme:dark;--bg:#0b1118;--panel:#121c27;--line:#263747;--text:#edf4fa;--muted:#91a4b5;--cyan:#54d7e8;--green:#43d49b;--red:#ff7887;--amber:#ffc766;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#132331 0,var(--bg) 55%);color:var(--text);font:13px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;padding:14px 12px 30px}
@@ -22,7 +22,7 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
 <body>
 <main>
   <header>
-    <div><h1>BTC 5-minute last-trade drop bot</h1><p class="sub">WebSocket tick monitoring · time-based size · paper only</p></div>
+    <div><h1>BTC 5-minute value bot</h1><p class="sub">Volatility-adjusted probability · paper only</p></div>
     <span id="badge" class="badge warn"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
   </header>
   <div id="status" class="status">Loading paper state…</div>
@@ -38,15 +38,15 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
     <div class="section-head"><h2>Current BTC window</h2><span id="timeLeft" class="small">—</span></div>
     <div id="windowTitle" class="small">Waiting for market</div>
     <div class="quotes">
-      <div class="quote"><label>UP · LAST TRADE</label><strong id="upLastTrade">—</strong><small id="upInfo">Best ask —</small></div>
-      <div class="quote"><label>DOWN · LAST TRADE</label><strong id="downLastTrade">—</strong><small id="downInfo">Best ask —</small></div>
+      <div class="quote"><label>UP · BEST ASK</label><strong id="upBestAsk">—</strong><small id="upInfo">Best bid —</small></div>
+      <div class="quote"><label>DOWN · BEST ASK</label><strong id="downBestAsk">—</strong><small id="downInfo">Best bid —</small></div>
     </div>
-    <p class="note">Wait 30 seconds, then evaluate every CLOB last-trade WebSocket tick. Compare consecutive same-side ticks no more than one second apart; the prior tick must be at least $0.60. From 0:30–2:00, require a drop of at least $0.10 and a current price of at least $0.35. From 2:00 onward, remove the $0.35 floor and increase the required drop by $0.02 every 20 seconds, starting at $0.10. Each qualifying dip can trigger again.</p>
+    <p class="note">After 30 seconds, compare a BTC settlement-probability estimate with fresh CLOB asks. The model uses Polymarket’s exact-window Chainlink opening reference and Binance movement/volatility data. It allows one entry at most per window, only when the estimated edge remains positive after fees and uncertainty.</p>
     <div class="row-grid">
-      <div class="datum"><span>UP triggers / buys</span><b id="upTriggers">0</b></div>
-      <div class="datum"><span>DOWN triggers / buys</span><b id="downTriggers">0</b></div>
-      <div class="datum"><span>UP latest tick</span><b id="upPrevious">—</b></div>
-      <div class="datum"><span>DOWN latest tick</span><b id="downPrevious">—</b></div>
+      <div class="datum"><span>BTC spot</span><b id="btcSpot">—</b></div>
+      <div class="datum"><span>Chainlink open</span><b id="openingReference">—</b></div>
+      <div class="datum"><span>UP probability · edge</span><b id="upModel">—</b></div>
+      <div class="datum"><span>DOWN probability · edge</span><b id="downModel">—</b></div>
     </div>
   </section>
 
@@ -63,7 +63,7 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
   <details>
     <summary>Recent trade results, events, and reset record</summary>
     <div class="panel">
-      <p class="note">Paper-only. Triggers request 300 shares from 1:00–2:00 and 100 shares at other times, sweeping visible asks at their actual prices. Visible depth or paper cash can cause a partial fill; any remainder cancels immediately. Market taker fees use Polymarket market metadata, with the configured BTC fallback when metadata is absent. There is no take-profit or stop-loss; filled positions stay open until official resolution.</p>
+      <p class="note">Paper-only. Each five-minute window can use at most $50 total cost including fees, with unresolved exposure capped at $250. Edge calculations subtract actual taker fees, using market metadata or the configured fallback formula when metadata is missing. The bot sweeps only visible ask levels that remain below its conservative probability-based price ceiling; partial fills use actual visible prices, and unfilled shares are cancelled. Positions are held to official resolution.</p>
       <div class="section-head"><h2>Recent trades</h2><span id="tradeCount" class="small">0</span></div><div id="trades"></div>
       <div class="section-head" style="margin-top:12px"><h2>Recent events</h2></div><div id="events"></div>
       <div id="resetInfo" class="note"></div>
@@ -78,7 +78,7 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
   var num=function(v){return v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))};
   var money=function(v){return num(v)?'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—'};
   var signed=function(v){if(!num(v))return'—';var n=Number(v);return(n>0?'+':n<0?'-':'')+money(Math.abs(n))};
-  var price=function(v){return num(v)?'$'+Number(v).toFixed(3):'—'};
+   var price=function(v){return num(v)?'$'+Number(v).toFixed(3):'—'};
   var qty=function(v){return num(v)?Number(v).toLocaleString('en-US',{maximumFractionDigits:2}):'—'};
   var cls=function(v){return!num(v)?'neutral':Number(v)>0?'positive':Number(v)<0?'negative':''};
   var time=function(v){if(!num(v))return'—';try{return new Date(Number(v)).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}catch(e){return'—'}};
@@ -122,22 +122,26 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
     set('total',signed(a.totalPnl));$('total').className='metric '+cls(a.totalPnl);
     set('windowTitle',w.marketTitle||w.marketSlug||'Waiting for market');
     set('timeLeft',num(w.secondsRemaining)?Math.floor(Number(w.secondsRemaining)/60)+':'+String(Number(w.secondsRemaining)%60).padStart(2,'0')+' left':'—');
-    ['UP','DOWN'].forEach(function(side){
-      var x=quotes[side]||{},suffix=side==='UP'?'up':'down',lt=x.lastTrade||{};
-      set(suffix+'LastTrade',price(lt.price));
-      set(suffix+'Info','Best ask '+price(x.bestAsk)+' · '+(lt.ageMs==null?'no fresh trade':Math.round(lt.ageMs/1000)+'s old'));
-      var samples=w.lastTradeSamples||{},previous=samples[side];
-      var count=w.triggerCounts&&w.triggerCounts[side]||0;
-      var sideBuys=orders.filter(function(o){return o.side===side&&o.status!=='NO_FILL'});
-      set(suffix+'Triggers',count+' · '+sideBuys.length+' buys');
-      set(suffix+'Previous',previous?price(previous.price):'—');
-    });
+     ['UP','DOWN'].forEach(function(side){
+       var x=quotes[side]||{},suffix=side==='UP'?'up':'down';
+       set(suffix+'BestAsk',price(x.bestAsk));
+       set(suffix+'Info','Best bid '+price(x.bestBid)+' · ask depth '+qty(x.askSize));
+     });
+     var model=s.btcModelData||{},evaluation=w.lastEvaluation||{},sideValues=evaluation.sides||{};
+     set('btcSpot',price(model.price));
+     set('openingReference',price(w.openingReference&&w.openingReference.price));
+     ['UP','DOWN'].forEach(function(side){
+       var value=sideValues[side]||{},suffix=side==='UP'?'up':'down';
+       var probability=num(value.rawProbability)?(Number(value.rawProbability)*100).toFixed(1)+'%':'—';
+       var edge=num(value.netEdge)?(Number(value.netEdge)*100).toFixed(1)+'¢ net':'edge —';
+       set(suffix+'Model',probability+' · '+edge);
+     });
     set('positionCount',positions.length+' open');renderPositions(positions);renderOrders(orders);renderCurve(s.equityCurve||[]);
     set('tradeCount',(s.trades||[]).length+' recent');renderTrades(s.trades||[]);
     $('events').innerHTML=(s.events||[]).slice(0,8).map(function(e){return'<div class="event"><b>'+esc(e.type)+' · '+esc(time(e.at))+'</b><br>'+esc(e.reason||e.message||e.side||'')+'</div>'}).join('')||'<div class="empty">No recent events</div>';
     var reset=s.historyReset||{};
     var priorPositionRecords=reset.previousPositionRecordCount!=null?reset.previousPositionRecordCount:(reset.previousOpenPositionCount||0);
-    set('resetInfo',reset.archived?'Archived '+(reset.previousTradeCount||0)+' prior trade record(s) and '+priorPositionRecords+' position record(s); restarted with $5,000. Future code deployments preserve this ledger.':'Fresh $5,000 ledger; no old file was found.');
+     set('resetInfo',reset.archived?'Archived '+(reset.previousTradeCount||0)+' prior trade record(s) and '+priorPositionRecords+' position record(s); restarted with $5,000. Future code deployments preserve this ledger.':'Fresh $5,000 ledger; no old file was found.');
     set('updated','Updated '+new Date(Number(s.now)||Date.now()).toLocaleTimeString()+' · PAPER ONLY · no live orders');
   }
   var loading=false;

@@ -27,6 +27,39 @@ async function getBtcMarket(windowStart,windowMs){
   return getAssetMarket('btc',windowStart,windowMs);
 }
 
+async function getBtcPriceToBeat(market,now=Date.now()){
+  const description=String(market?.raw?.description||'');
+  const resolutionSource=String(market?.raw?.resolutionSource||market?.raw?.resolution_source||'');
+  if(!/chainlink/i.test(description)||!/TWAP|time.weighted/i.test(description)
+    ||!/60s|60.seconds|60-second/i.test(resolutionSource)){
+    throw new Error('Unsupported BTC market resolution rules; expected Chainlink 60-second TWAP.');
+  }
+  const start=Number(market.start),end=Number(market.end);
+  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start){
+    throw new Error('BTC market window is invalid for its opening reference.');
+  }
+  const params=new URLSearchParams({
+    symbol:'BTC',
+    eventStartTime:new Date(start).toISOString(),
+    variant:'fiveminute',
+    endDate:new Date(end).toISOString(),
+  });
+  const result=await getJson(`https://polymarket.com/api/crypto/crypto-price?${params}`);
+  const price=Number(result?.openPrice);
+  let timestamp=Number(result?.timestamp);
+  if(timestamp>0&&timestamp<1e12)timestamp*=1000;
+  if(!(price>0)||!Number.isFinite(timestamp)||timestamp<Number(now)-60_000
+    ||timestamp>Number(now)+5000){
+    throw new Error('Missing or stale official BTC opening reference.');
+  }
+  return {
+    price,
+    at:timestamp,
+    referenceTimestamp:start,
+    source:'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
+  };
+}
+
 async function getEthMarket(windowStart,windowMs){
   return getAssetMarket('eth',windowStart,windowMs);
 }
@@ -211,4 +244,4 @@ function resolvedWinner(market){
   return null;
 }
 
-module.exports={getAssetMarket,getBtcMarket,getEthMarket,getBook,connectMarketStream,getBinanceCandles,getMarket,resolvedWinner};
+module.exports={getAssetMarket,getBtcMarket,getBtcPriceToBeat,getEthMarket,getBook,connectMarketStream,getBinanceCandles,getMarket,resolvedWinner};

@@ -45,27 +45,23 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard shows WebSocket tick triggers, marketable fills, and responsive layout', async (t) => {
+test('dashboard shows the volatility-value model, paper controls, and responsive layout', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC 5-minute last-trade drop bot/);
-  assert.match(html, /WebSocket tick monitoring/);
-  assert.match(html, /time-based size/);
+  assert.match(html, /BTC 5-minute value bot/);
+  assert.match(html, /Volatility-adjusted probability/);
   assert.match(html, /renderCurve/);
-  assert.match(html, /Wait 30 seconds, then evaluate every CLOB last-trade WebSocket tick/);
-  assert.match(html, /no more than one second apart/);
-  assert.match(html, /prior tick must be at least \$0\.60/);
-  assert.match(html, /require a drop of at least \$0\.10/);
-  assert.match(html, /current price of at least \$0\.35/);
-  assert.match(html, /remove the \$0\.35 floor/);
-  assert.match(html, /increase the required drop by \$0\.02 every 20 seconds/);
-  assert.match(html, /300 shares from 1:00–2:00/);
-  assert.match(html, /visible asks at their actual prices/);
-  assert.match(html, /market taker fees/i);
+  assert.match(html, /settlement-probability estimate/);
+  assert.match(html, /Chainlink opening reference/);
+  assert.match(html, /one entry at most per window/);
+  assert.match(html, /\$50 total cost including fees/);
+  assert.match(html, /UP probability · edge/);
+  assert.match(html, /partial fills use actual visible prices/);
+  assert.match(html, /actual taker fees/i);
   assert.match(html, /Current-window entries/);
   assert.match(html, /Recent trades/);
   assert.match(html, /position record\(s\)/);

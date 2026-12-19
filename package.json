@@ -1,8 +1,8 @@
 {
-  "name": "anyclaw-polymarket-btc-last-trade-drop-paper",
+  "name": "anyclaw-polymarket-btc-volatility-value-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only Polymarket BTC 5-minute last-trade drop strategy.",
+  "description": "Paper-only BTC 5-minute volatility-adjusted value strategy with fee-aware CLOB execution.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

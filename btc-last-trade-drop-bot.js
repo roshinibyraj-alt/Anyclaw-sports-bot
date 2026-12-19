@@ -400,7 +400,7 @@ class BtcVolatilityValueBot extends MarketBot {
       Number(this.state.account.cash) || 0,
       exposureRoom,
     );
-    const requestedShares = sharesForStake(budget, value.ask);
+    const requestedShares = sharesForStake(budget, value.ask, feeSchedule);
     if (requestedShares < STRATEGY.minimumShares) {
       window.status = 'INSUFFICIENT_PAPER_CASH';
       evaluation.status = window.status;
@@ -486,7 +486,11 @@ class BtcVolatilityValueBot extends MarketBot {
     this.entrySequence += 1;
     this.state.entrySequence = this.entrySequence;
     const requestedShares = Number(trigger.requestedShares
-      ?? sharesForStake(Math.min(this.state.account.cash, STRATEGY.maxStakePerWindowUsd), trigger.bestAsk));
+      ?? sharesForStake(
+        Math.min(this.state.account.cash, STRATEGY.maxStakePerWindowUsd),
+        trigger.bestAsk,
+        feeScheduleFor(this.market),
+      ));
     const orderId = `btc-volatility-value-buy-${window.start}-${trigger.side}-${this.entrySequence}`;
     const order = {
       id: orderId,

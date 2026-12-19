@@ -179,6 +179,7 @@ test('value check subtracts the uncertainty haircut and actual taker fees', () =
   assert.ok(value.netEdge < 0.10);
   assert.equal(value.eligible, true);
   assert.equal(sharesForStake(50, 0.5), 100);
+  assert.equal(sharesForStake(50, 0.5, fees), 97.56);
 });
 
 test('one window takes the side with the strongest fee-adjusted edge, once, within $50', async () => {
@@ -199,6 +200,19 @@ test('one window takes the side with the strongest fee-adjusted edge, once, with
   bot.evaluateWindow(window, START + 101_000);
   await bot.entryWorkQueue;
   assert.equal(bot.state.orders.length, 1);
+});
+
+test('requested shares reserve taker fees inside the per-window $50 total-cost cap', async () => {
+  const { bot, window, setNow } = makeBot({ feeEnabled: true });
+  setNow(START + 100_000);
+  bot.evaluateWindow(window, START + 100_000);
+  await bot.entryWorkQueue;
+  const order = bot.state.orders[0];
+  assert.ok(order);
+  assert.equal(order.status, 'FILLED');
+  assert.equal(order.feeSource, 'market-metadata');
+  assert.ok(order.totalCost <= STRATEGY.maxStakePerWindowUsd + 1e-6);
+  assert.ok(order.totalCost > STRATEGY.maxStakePerWindowUsd - 0.01);
 });
 
 test('ask levels above the conservative fee-adjusted price ceiling do not fill', async () => {

@@ -139,11 +139,12 @@ function assessSideValue(probability, ask, feeSchedule) {
   };
 }
 
-function sharesForStake(stakeUsd, ask) {
+function sharesForStake(stakeUsd, ask, feeSchedule = null) {
   const stake = Number(stakeUsd);
   const price = Number(ask);
   if (!(stake > 0) || !(price > 0 && price < 1)) return 0;
-  return Math.floor((stake / price + EPSILON) * 100) / 100;
+  const fee = feeSchedule ? takerFeePerShare(price, feeSchedule) : 0;
+  return Math.floor((stake / (price + fee) + EPSILON) * 100) / 100;
 }
 
 module.exports = {

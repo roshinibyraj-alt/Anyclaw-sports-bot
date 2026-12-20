@@ -17,6 +17,7 @@ const STRATEGY = Object.freeze({
   volatilityFloorPerMinute: 0.00025,
   probabilityHaircut: 0.05,
   minimumNetEdge: 0.03,
+  maxExecutionSlippagePerShare: 0.02,
   minimumShares: 1,
   spotMaxAgeMs: 5000,
   lastTradeMaxAgeMs: 2500,

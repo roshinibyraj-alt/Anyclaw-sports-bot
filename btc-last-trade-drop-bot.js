@@ -413,7 +413,9 @@ class BtcVolatilityValueBot extends MarketBot {
       requestedShares,
       stakeBudgetUsd: budget,
       bestAsk: value.ask,
-      maxAllInPrice: value.maximumAllInPrice,
+      modelMaxAllInPrice: value.maximumAllInPrice,
+      maxAllInPrice: value.maximumAllInPrice + STRATEGY.maxExecutionSlippagePerShare,
+      maxExecutionSlippagePerShare: STRATEGY.maxExecutionSlippagePerShare,
       rawProbability: value.rawProbability,
       conservativeProbability: value.conservativeProbability,
       feePerShare: value.feePerShare,
@@ -584,6 +586,8 @@ class BtcVolatilityValueBot extends MarketBot {
           shares: round(shares),
           notional: round(gross),
           fee: round(fee),
+          slippageFromSignalAsk: round(price - Number(trigger.bestAsk)),
+          estimatedNetEdgeAfterFees: round(Number(trigger.conservativeProbability) - price - feePerShare),
           at: executionAt,
           askLevelSize: available,
         });
@@ -649,6 +653,9 @@ class BtcVolatilityValueBot extends MarketBot {
       order.unfilledShares = round(Math.max(0, requestedShares - sharesFilled));
       order.status = order.unfilledShares > EPSILON ? 'PARTIAL_FILL_CANCELLED_REMAINDER' : 'FILLED';
       order.averageFillPrice = round(notional / sharesFilled);
+      order.averageSlippageFromSignalAsk = round(
+        fills.reduce((sum, fill) => sum + fill.slippageFromSignalAsk * fill.shares, 0) / sharesFilled,
+      );
       order.totalCost = round(totalCost);
       order.totalFees = round(fees);
       order.feeSource = feeSchedule.source;
@@ -909,9 +916,9 @@ class BtcVolatilityValueBot extends MarketBot {
       error: this.state.marketFeed.error || this.persistenceError,
       strategy: {
         ...STRATEGY,
-        execution: 'Paper marketable buys sweep visible asks only while each level remains within the conservative probability and fee-adjusted price limit. Partial fills are recorded; unfilled shares are cancelled.',
+        execution: 'Paper marketable buys sweep visible asks while each level’s fee-inclusive cost stays within the conservative probability limit plus up to $0.02 per share. Actual fills, fees, and price movement from the signal ask are recorded; unfilled shares are cancelled.',
         entryRule: 'From 0:30 until 4:00, compare a zero-drift BTC settlement-probability estimate with fresh UP/DOWN asks. The estimate uses the exact Polymarket Chainlink opening reference in BTC/USD, live Coinbase BTC-USD spot, and the last 20 completed Coinbase BTC-USD one-minute returns; it approximates the midpoint of the final 60-second resolution TWAP. Subtract a 5-point model haircut, actual taker fees, and require at least 3 points of remaining edge. Missing or stale reference/feed data blocks entries.',
-        sizing: 'At most one entry per window. Cap total spend including fees at $50 or the lower available paper cash; convert that budget to shares at the live ask and only fill depth that remains inside the edge limit.',
+        sizing: 'At most one entry per window. Cap total spend including fees at $50 or the lower available paper cash; convert that budget to shares at the live ask and sweep only visible depth inside the adjusted execution ceiling.',
         exits: 'No take-profit, stop-loss, averaging, or re-entry. Hold filled shares through official market resolution.',
         fees: 'Use the market-advertised taker fee schedule; if absent, use the configured 5% crypto fee formula. Do not count maker rebates.',
         resolution: 'At official resolution each winning share pays $1 and each losing share pays $0. The probability estimate is an uncalibrated approximation, not a profit guarantee.',

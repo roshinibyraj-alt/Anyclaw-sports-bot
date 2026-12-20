@@ -63,7 +63,7 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
   <details>
     <summary>Recent trade results, events, and reset record</summary>
     <div class="panel">
-      <p class="note">Paper-only. Each five-minute window can use at most $50 total cost including fees, with unresolved exposure capped at $250. Edge calculations subtract actual taker fees, using market metadata or the configured fallback formula when metadata is missing. The bot sweeps only visible ask levels that remain below its conservative probability-based price ceiling; partial fills use actual visible prices, and unfilled shares are cancelled. Positions are held to official resolution.</p>
+      <p class="note">Paper-only. Each five-minute window can use at most $50 total cost including fees, with unresolved exposure capped at $250. Edge calculations subtract actual taker fees, using market metadata or the configured fallback formula when metadata is missing. The bot sweeps visible asks up to $0.02 per share above its conservative probability-based all-in ceiling, while still enforcing the $50 cap. Actual fill prices and fees are recorded; unfilled shares are cancelled. Positions are held to official resolution.</p>
       <div class="section-head"><h2>Recent trades</h2><span id="tradeCount" class="small">0</span></div><div id="trades"></div>
       <div class="section-head" style="margin-top:12px"><h2>Recent events</h2></div><div id="events"></div>
       <div id="resetInfo" class="note"></div>
@@ -101,7 +101,7 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
   function renderOrders(rows){
     if(!rows.length){$('orders').innerHTML='<div class="empty">No current-window orders</div>';return}
     $('orders').innerHTML=rows.map(function(o){
-      return'<article class="row"><div class="row-top"><b class="row-title">'+esc(o.side)+' · BUY · '+esc(o.status)+'</b><span class="chip">AVG '+esc(price(o.averageFillPrice))+'</span></div><div class="row-grid"><div class="datum"><span>Requested</span><b>'+esc(qty(o.requestedShares))+'</b></div><div class="datum"><span>Filled</span><b>'+esc(qty(o.filledShares))+'</b></div><div class="datum"><span>Unfilled</span><b>'+esc(qty(o.unfilledShares))+'</b></div><div class="datum"><span>Fees</span><b>'+esc(money(o.totalFees||0))+'</b></div></div></article>'
+      return'<article class="row"><div class="row-top"><b class="row-title">'+esc(o.side)+' · BUY · '+esc(o.status)+'</b><span class="chip">AVG '+esc(price(o.averageFillPrice))+'</span></div><div class="row-grid"><div class="datum"><span>Requested</span><b>'+esc(qty(o.requestedShares))+'</b></div><div class="datum"><span>Filled</span><b>'+esc(qty(o.filledShares))+'</b></div><div class="datum"><span>Unfilled</span><b>'+esc(qty(o.unfilledShares))+'</b></div><div class="datum"><span>Fees</span><b>'+esc(money(o.totalFees||0))+'</b></div><div class="datum"><span>Avg vs signal ask</span><b>'+esc(signed(o.averageSlippageFromSignalAsk))+'</b></div></div></article>'
     }).join('');
   }
   function renderTrades(rows){

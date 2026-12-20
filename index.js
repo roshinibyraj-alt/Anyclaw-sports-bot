@@ -78,7 +78,15 @@ async function startApplication({
     path.join(stateDir, PAPER_LEDGER_FILENAME),
   );
   let resetMetadata = null;
-  if (!store && !fs.existsSync(resolvedStore.filePath)) {
+  if (!store && fs.existsSync(resolvedStore.filePath)) {
+    const saved = resolvedStore.load();
+    const savedState = saved?.state || saved;
+    if (savedState?.historyReset?.requestId !== HISTORY_RESET_REQUEST_ID) {
+      resetMetadata = await archivePreviousLedger(resolvedStore.filePath, HISTORY_RESET_REQUEST_ID);
+      await fs.promises.unlink(resolvedStore.filePath);
+    }
+  }
+  if (!store && !fs.existsSync(resolvedStore.filePath) && !resetMetadata) {
     const previousLedgerPath = PREVIOUS_PAPER_LEDGER_FILENAMES
       .map((filename) => path.join(stateDir, filename))
       .find((candidate) => fs.existsSync(candidate));

@@ -17,7 +17,7 @@ const MAX_ROWS = 5000;
 const MAX_WINDOWS = 1500;
 const MAX_EQUITY_POINTS = 5000;
 const MAX_EVENTS = 120;
-const HISTORY_RESET_REQUEST_ID = 'anyclaw-btc5m-volatility-value-reset-20261220-v1';
+const HISTORY_RESET_REQUEST_ID = 'anyclaw-btc5m-volatility-value-reset-20261220-v2';
 const PAPER_LEDGER_FILENAME = 'btc-5m-volatility-value-paper-v1.json';
 const PREVIOUS_STRATEGY_IDS = [
   'anyclaw-btc5m-tick-time-size-dynamic-drop-paper-v3',

@@ -547,6 +547,64 @@ test('fresh ledger archives the prior ledger and starts the new strategy at $5,0
   }
 });
 
+test('requested reset archives the active ledger once and starts fresh with $5,000', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-active-reset-'));
+  const ledgerPath = path.join(directory, PAPER_LEDGER_FILENAME);
+  const previous = JSON.stringify({
+    schemaVersion: 1,
+    strategyId: SNAPBACK_STRATEGY.id,
+    historyReset: { requestId: 'anyclaw-btc5m-volatility-value-reset-20261220-v1' },
+    account: { startingCapital: 5000, cash: 4631.48, realizedPnl: -368.52, totalFees: 42 },
+    positions: [{ id: 'open-paper-position', status: 'OPEN' }],
+    trades: [{ id: 'old-paper-trade-1' }, { id: 'old-paper-trade-2' }],
+    orders: [{ id: 'old-paper-order' }],
+    windows: [{ start: 1_800_000_000_000 }],
+    equityCurve: [{ at: 1_800_000_000_000, equity: 4631.48 }],
+  });
+  await fs.writeFile(ledgerPath, previous);
+  let firstApplication;
+  let secondApplication;
+  try {
+    const options = {
+      env: { BOT_STATE_DIR: directory },
+      port: 0,
+      marketData: quietMarketData,
+      spotFeed: quietSpotFeed,
+      listen: false,
+    };
+    firstApplication = await startApplication(options);
+    const firstState = firstApplication.bot.snapshot();
+    assert.equal(firstState.account.startingCapital, 5000);
+    assert.equal(firstState.account.cash, 5000);
+    assert.equal(firstState.account.realizedPnl, 0);
+    assert.equal(firstState.account.totalTrades, 0);
+    assert.equal(firstState.positions.length, 0);
+    assert.equal(firstState.orders.length, 0);
+    assert.ok(firstApplication.bot.state.windows.length <= 1);
+    assert.ok(firstApplication.bot.state.windows.every((window) => window.positionIds.length === 0));
+    assert.equal(firstState.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
+    assert.equal(firstState.historyReset.archived, true);
+    assert.equal(firstState.historyReset.previousTradeCount, 2);
+    assert.equal(firstState.historyReset.previousPositionRecordCount, 1);
+    assert.equal(firstState.historyReset.previousCash, 4631.48);
+    assert.equal(await fs.readFile(path.join(directory, firstState.historyReset.archiveName), 'utf8'), previous);
+
+    await firstApplication.bot.stopAndFlush();
+    firstApplication = null;
+    secondApplication = await startApplication(options);
+    const secondState = secondApplication.bot.snapshot();
+    assert.equal(secondState.account.cash, 5000);
+    assert.equal(secondState.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
+    assert.equal(secondState.historyReset.previousTradeCount, 2);
+    assert.equal(secondState.trades.length, 0);
+    assert.equal(await fs.readFile(path.join(directory, secondState.historyReset.archiveName), 'utf8'), previous);
+  } finally {
+    if (firstApplication) await firstApplication.bot.stopAndFlush();
+    if (secondApplication) await secondApplication.bot.stopAndFlush();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('startup refuses any accidental live-trading mode', async () => {
   await assert.rejects(
     startApplication({ env: { LIVE_TRADING: 'true', BOT_STATE_DIR: os.tmpdir() }, listen: false }),

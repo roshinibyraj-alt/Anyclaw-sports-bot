@@ -5,7 +5,7 @@ The service runs one paper-only BTC value strategy on Polymarket's 5-minute UP/D
 ## Strategy
 
 - Require the exact Polymarket BTC market's Chainlink price-to-beat reference. If the reference is missing, stale, or does not match the window, do not enter.
-- Use Binance BTCUSDT live spot as a proxy and the last 20 completed one-minute returns to estimate per-minute volatility. The probability model assumes zero drift and approximates the midpoint of the final 60-second Chainlink TWAP; it is not calibrated or guaranteed.
+- Use Coinbase BTC-USD live spot and its last 20 completed one-minute returns to estimate per-minute volatility. This keeps both the live price and the Polymarket Chainlink opening reference in USD. The probability model assumes zero drift and approximates the midpoint of the final 60-second Chainlink TWAP; it is not calibrated or guaranteed.
 - Begin evaluating 30 seconds after the window opens. Stop opening positions after four minutes, leaving at least one minute for the market's closing TWAP and resolution.
 - Compare the model's UP and DOWN probabilities with fresh executable CLOB asks. Subtract a five-percentage-point model uncertainty haircut, estimate actual taker fees, and require at least three percentage points of remaining net edge.
 - Make at most one entry per window, choosing the side with the strongest qualifying edge. Do not average, re-enter, or force a trade when no edge qualifies.
@@ -26,4 +26,4 @@ On rollout, the previous paper ledger is copied to an archive and the updated st
 - `npm test` runs the test suite.
 - `/api/state` provides the current paper state, and `/api/healthz` reports service health.
 
-The bot uses public Polymarket Gamma/CLOB data, the public Chainlink opening-reference endpoint, and Binance market-data feeds. No wallet credentials are required.
+The bot uses public Polymarket Gamma/CLOB data, the public Chainlink opening-reference endpoint, and public Coinbase BTC-USD ticker/candle feeds. No wallet credentials are required.

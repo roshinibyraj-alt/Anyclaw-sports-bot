@@ -1,7 +1,7 @@
 'use strict';
 
 const { BtcLimitMartingaleBot: MarketBot } = require('./btc-limit-martingale-bot');
-const BinanceMinuteFeed = require('./binance-minute-feed');
+const CoinbaseMinuteFeed = require('./coinbase-minute-feed');
 const {
   STRATEGY,
   EPSILON,
@@ -100,7 +100,7 @@ class BtcVolatilityValueBot extends MarketBot {
   constructor(options = {}) {
     super(options);
     this.state = initialState(this.now(), options.historyReset || null);
-    this.spotFeed = options.spotFeed || new BinanceMinuteFeed({ now: this.now });
+    this.spotFeed = options.spotFeed || new CoinbaseMinuteFeed({ now: this.now });
     this.referenceRequestAt = new Map();
     this.referenceInFlight = new Set();
     this.lastTradePrices = { UP: null, DOWN: null };
@@ -312,7 +312,7 @@ class BtcVolatilityValueBot extends MarketBot {
       window.lastEvaluation = {
         at: now,
         status: 'WAITING_FOR_BTC_DATA',
-        reason: spot.error || 'Waiting for fresh Binance BTC ticks and completed volatility candles.',
+        reason: spot.error || 'Waiting for fresh Coinbase BTC-USD ticks and completed volatility candles.',
         spotStatus: spot.status || 'WAITING',
         historyStatus: spot.historyStatus || 'WAITING',
         spotAgeMs: spot.messageAgeMs,
@@ -801,8 +801,8 @@ class BtcVolatilityValueBot extends MarketBot {
     if (window.status === 'ENTRY_FILLED') return 'One value-based paper position is open; it will be held for official resolution.';
     if (window.status === 'ENTRY_NO_FILL') return 'The one entry attempt had no qualifying visible depth; no retry this window.';
     if (window.status === 'WAITING_FOR_OFFICIAL_REFERENCE') return 'Waiting for the exact-window Polymarket Chainlink opening reference.';
-    if (window.status === 'WAITING_FOR_BTC_DATA') return 'Waiting for fresh Binance BTC ticks and completed volatility candles.';
-    if (window.status === 'WAITING_FOR_VOLATILITY_HISTORY') return 'Waiting for enough completed Binance candles to estimate volatility.';
+    if (window.status === 'WAITING_FOR_BTC_DATA') return 'Waiting for fresh Coinbase BTC-USD ticks and completed volatility candles.';
+    if (window.status === 'WAITING_FOR_VOLATILITY_HISTORY') return 'Waiting for enough completed Coinbase BTC-USD candles to estimate volatility.';
     if (window.status === 'WAITING_FOR_VALUE_EDGE') return 'No side currently clears the conservative probability, fee, and minimum-edge checks.';
     if (window.status === 'ENTRY_QUEUED') return 'A qualifying value signal is being filled from the visible ask book.';
     return 'Comparing conservative BTC settlement probabilities with fresh UP/DOWN asks.';
@@ -910,7 +910,7 @@ class BtcVolatilityValueBot extends MarketBot {
       strategy: {
         ...STRATEGY,
         execution: 'Paper marketable buys sweep visible asks only while each level remains within the conservative probability and fee-adjusted price limit. Partial fills are recorded; unfilled shares are cancelled.',
-        entryRule: 'From 0:30 until 4:00, compare a zero-drift BTC settlement-probability estimate with fresh UP/DOWN asks. The estimate uses the exact Polymarket Chainlink opening reference, live Binance BTCUSDT spot, and the last 20 completed one-minute returns; it approximates the midpoint of the final 60-second resolution TWAP. Subtract a 5-point model haircut, actual taker fees, and require at least 3 points of remaining edge. Missing or stale reference/feed data blocks entries.',
+        entryRule: 'From 0:30 until 4:00, compare a zero-drift BTC settlement-probability estimate with fresh UP/DOWN asks. The estimate uses the exact Polymarket Chainlink opening reference in BTC/USD, live Coinbase BTC-USD spot, and the last 20 completed Coinbase BTC-USD one-minute returns; it approximates the midpoint of the final 60-second resolution TWAP. Subtract a 5-point model haircut, actual taker fees, and require at least 3 points of remaining edge. Missing or stale reference/feed data blocks entries.',
         sizing: 'At most one entry per window. Cap total spend including fees at $50 or the lower available paper cash; convert that budget to shares at the live ask and only fill depth that remains inside the edge limit.',
         exits: 'No take-profit, stop-loss, averaging, or re-entry. Hold filled shares through official market resolution.',
         fees: 'Use the market-advertised taker fee schedule; if absent, use the configured 5% crypto fee formula. Do not count maker rebates.',
@@ -940,6 +940,8 @@ class BtcVolatilityValueBot extends MarketBot {
         orders: currentOrders,
       } : null,
       btcModelData: {
+        source: 'Coinbase BTC-USD ticker WebSocket',
+        candleSource: 'Coinbase BTC-USD REST candles',
         status: spot.status || 'WAITING',
         historyStatus: spot.historyStatus || 'WAITING',
         error: spot.error || null,

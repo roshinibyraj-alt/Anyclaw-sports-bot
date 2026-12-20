@@ -41,9 +41,9 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
       <div class="quote"><label>UP · BEST ASK</label><strong id="upBestAsk">—</strong><small id="upInfo">Best bid —</small></div>
       <div class="quote"><label>DOWN · BEST ASK</label><strong id="downBestAsk">—</strong><small id="downInfo">Best bid —</small></div>
     </div>
-    <p class="note">After 30 seconds, compare a BTC settlement-probability estimate with fresh CLOB asks. The model uses Polymarket’s exact-window Chainlink opening reference and Binance movement/volatility data. It allows one entry at most per window, only when the estimated edge remains positive after fees and uncertainty.</p>
+    <p class="note">After 30 seconds, compare a BTC settlement-probability estimate with fresh CLOB asks. The model uses Polymarket’s exact-window Chainlink opening reference in BTC/USD and Coinbase BTC-USD movement/volatility data. It allows one entry at most per window, only when the estimated edge remains positive after fees and uncertainty.</p>
     <div class="row-grid">
-      <div class="datum"><span>BTC spot</span><b id="btcSpot">—</b></div>
+      <div class="datum"><span>BTC spot · Coinbase</span><b id="btcSpot">—</b></div>
       <div class="datum"><span>Chainlink open</span><b id="openingReference">—</b></div>
       <div class="datum"><span>UP probability · edge</span><b id="upModel">—</b></div>
       <div class="datum"><span>DOWN probability · edge</span><b id="downModel">—</b></div>
@@ -128,7 +128,7 @@ main{max-width:850px;margin:auto}header{display:flex;align-items:flex-start;just
        set(suffix+'Info','Best bid '+price(x.bestBid)+' · ask depth '+qty(x.askSize));
      });
      var model=s.btcModelData||{},evaluation=w.lastEvaluation||{},sideValues=evaluation.sides||{};
-     set('btcSpot',price(model.price));
+      set('btcSpot',price(model.price));
      set('openingReference',price(w.openingReference&&w.openingReference.price));
      ['UP','DOWN'].forEach(function(side){
        var value=sideValues[side]||{},suffix=side==='UP'?'up':'down';

@@ -215,18 +215,32 @@ test('requested shares reserve taker fees inside the per-window $50 total-cost c
   assert.ok(order.totalCost > STRATEGY.maxStakePerWindowUsd - 0.01);
 });
 
-test('ask levels above the conservative fee-adjusted price ceiling do not fill', async () => {
-  const { bot, window, setNow, setAskBook } = makeBot({
-    upAsks: [{ price: 0.55, size: 30 }, { price: 0.62, size: 500 }],
-  });
+test('the $0.02 cushion sweeps qualifying levels but rejects asks above its ceiling', async () => {
+  const { bot, window, setNow } = makeBot({ feeEnabled: false });
+  let withinCushionPrice;
+  bot.marketData.getBook = async () => {
+    const signal = bot.state.orders[0].signal;
+    withinCushionPrice = Math.ceil((signal.modelMaxAllInPrice + 0.01) * 100) / 100;
+    return {
+      bids: [],
+      asks: [
+        { price: signal.bestAsk, size: 1 },
+        { price: withinCushionPrice, size: 1000 },
+        { price: signal.maxAllInPrice + 0.03, size: 1000 },
+      ],
+    };
+  };
   setNow(START + 100_000);
-  setAskBook('UP', [{ price: 0.55, size: 30 }, { price: 0.62, size: 500 }]);
   bot.evaluateWindow(window, START + 100_000);
   await bot.entryWorkQueue;
   const order = bot.state.orders[0];
   assert.ok(order);
-  assert.ok(order.fills.every((fill) => fill.price === 0.55));
-  assert.equal(order.unfilledShares > 0, true);
+  assert.equal(order.signal.maxExecutionSlippagePerShare, 0.02);
+  assert.equal(order.signal.maxAllInPrice, order.signal.modelMaxAllInPrice + 0.02);
+  assert.ok(order.fills.some((fill) => fill.price === withinCushionPrice));
+  assert.ok(order.fills.every((fill) => fill.price <= order.signal.maxAllInPrice + 1e-8));
+  assert.ok(order.fills.every((fill) => fill.estimatedNetEdgeAfterFees <= order.signal.expectedNetEdge + 1e-8));
+  assert.ok(order.averageSlippageFromSignalAsk > 0);
   assert.ok(order.totalCost <= 50 + 1e-6);
 });
 

@@ -59,8 +59,9 @@ test('dashboard shows the volatility-value model, paper controls, and responsive
   assert.match(html, /Chainlink opening reference/);
   assert.match(html, /one entry at most per window/);
   assert.match(html, /\$50 total cost including fees/);
+  assert.match(html, /Avg vs signal ask/);
   assert.match(html, /UP probability · edge/);
-  assert.match(html, /partial fills use actual visible prices/);
+  assert.match(html, /Actual fill prices and fees are recorded/);
   assert.match(html, /actual taker fees/i);
   assert.match(html, /Current-window entries/);
   assert.match(html, /Recent trades/);

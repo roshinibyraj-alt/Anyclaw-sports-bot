@@ -108,7 +108,9 @@ function evaluateDirectionalIndicator({
   }
 
   const currentCandle = feed.currentCandle;
-  const cachedWindowOpen = feed.windowOpens?.[String(start)];
+  const cachedWindowOpen = feed.windowOpens instanceof Map
+    ? feed.windowOpens.get(start)
+    : feed.windowOpens?.[String(start)];
   const liveWindowOpen = Number(currentCandle?.start) === start
     && currentCandle?.openSource === 'BINANCE_KLINE'
     ? currentCandle.open

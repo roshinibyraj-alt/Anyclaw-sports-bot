@@ -107,9 +107,7 @@ test('the indicator uses exact 15-minute Chainlink reference and Binance proxy d
     price: 100_100,
     tickAt: now,
     currentCandle: { start: start + 5 * minute, open: 100_400, openSource: 'BINANCE_KLINE' },
-    windowOpens: {
-      [String(start)]: { open: 100_000, source: 'BINANCE_KLINE' },
-    },
+    windowOpens: new Map([[start, { open: 100_000, source: 'BINANCE_KLINE' }]]),
     currentMinuteCandle: { updatedAt: now },
     priceHistory: [-25_000, -20_000, -10_000, -5_000, 0].map((delta, index) => ({
       at: now + delta,

@@ -4,12 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
 const {
-  BtcVolatilityValueBot,
+  Btc15mIndicatorBot,
   STRATEGY,
   HISTORY_RESET_REQUEST_ID,
   PAPER_LEDGER_FILENAME,
-  PREVIOUS_PAPER_LEDGER_FILENAMES,
-} = require('./btc-last-trade-drop-bot');
+} = require('./btc-15m-indicator-bot');
 const startServer = require('./server');
 
 async function archivePreviousLedger(previousPath, requestId = HISTORY_RESET_REQUEST_ID) {
@@ -62,7 +61,8 @@ async function startApplication({
   store = null,
   bot = null,
   marketData = null,
-  spotFeed = null,
+  indicator = null,
+  binanceFeed = null,
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
@@ -77,50 +77,22 @@ async function startApplication({
   const resolvedStore = store || new PaperLedgerStore(
     path.join(stateDir, PAPER_LEDGER_FILENAME),
   );
-  let resetMetadata = null;
-  if (!store && fs.existsSync(resolvedStore.filePath)) {
-    const saved = resolvedStore.load();
-    const savedState = saved?.state || saved;
-    if (savedState?.historyReset?.requestId !== HISTORY_RESET_REQUEST_ID) {
-      resetMetadata = await archivePreviousLedger(resolvedStore.filePath, HISTORY_RESET_REQUEST_ID);
-      await fs.promises.unlink(resolvedStore.filePath);
-    }
-  }
-  if (!store && !fs.existsSync(resolvedStore.filePath) && !resetMetadata) {
-    const previousLedgerPath = PREVIOUS_PAPER_LEDGER_FILENAMES
-      .map((filename) => path.join(stateDir, filename))
-      .find((candidate) => fs.existsSync(candidate));
-    resetMetadata = previousLedgerPath
-      ? await archivePreviousLedger(previousLedgerPath, HISTORY_RESET_REQUEST_ID)
-      : {
-        requestId: HISTORY_RESET_REQUEST_ID,
-        archived: false,
-        archiveName: null,
-        previousStrategyId: null,
-        previousTradeCount: 0,
-        previousPositionRecordCount: 0,
-        previousOpenPositionCount: 0,
-        previousCash: null,
-        at: Date.now(),
-        note: 'No prior paper ledger was found to archive.',
-      };
-  }
   if (railwayRuntime && !fs.existsSync(stateDir)) {
     throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
   }
 
-  const resolvedBot = bot || new BtcVolatilityValueBot({
+  const resolvedBot = bot || new Btc15mIndicatorBot({
     marketData: marketData || undefined,
-    spotFeed: spotFeed || undefined,
+    indicator: indicator || undefined,
+    binanceFeed: binanceFeed || undefined,
     store: resolvedStore,
-    historyReset: resetMetadata,
   });
   await resolvedBot.initialize();
   resolvedBot.start();
   const server = startServer(resolvedBot, port, { listen });
 
   console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
-  console.log(`[paper-state] using the volatility-value paper ledger ${resolvedStore.filePath}`);
+  console.log(`[paper-state] preserving and extending the paper ledger ${resolvedStore.filePath}`);
 
   const shutdown = async () => {
     try {

@@ -38,10 +38,12 @@ async function getBtcPriceToBeat(market,now=Date.now()){
   if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start){
     throw new Error('BTC market window is invalid for its opening reference.');
   }
+  const durationMinutes=Math.round((end-start)/60000);
+  const variant=durationMinutes===15?'fifteenminute':'fiveminute';
   const params=new URLSearchParams({
     symbol:'BTC',
     eventStartTime:new Date(start).toISOString(),
-    variant:'fiveminute',
+    variant,
     endDate:new Date(end).toISOString(),
   });
   const result=await getJson(`https://polymarket.com/api/crypto/crypto-price?${params}`);

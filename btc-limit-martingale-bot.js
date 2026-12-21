@@ -170,12 +170,14 @@ class BtcLimitMartingaleBot {
     store = null,
     now = Date.now,
     pollIntervalMs = STRATEGY.pollingMs,
+    windowMs = STRATEGY.windowMs,
     historyReset = null,
   } = {}) {
     this.marketData = marketData;
     this.store = store;
     this.now = now;
     this.pollIntervalMs = pollIntervalMs;
+    this.windowMs = Number(windowMs) > 0 ? Number(windowMs) : STRATEGY.windowMs;
     this.state = initialState(now(), historyReset);
     this.market = null;
     this.books = { UP: null, DOWN: null };
@@ -302,7 +304,7 @@ class BtcLimitMartingaleBot {
     this.busy = true;
     try {
       await this.finishExpiredWindows(now);
-      const start = Math.floor(now / STRATEGY.windowMs) * STRATEGY.windowMs;
+      const start = Math.floor(now / this.windowMs) * this.windowMs;
       let window = this.getOrCreateWindow(start, now);
       await this.discoverMarket(window, now);
       window = this.currentWindow || window;
@@ -333,7 +335,7 @@ class BtcLimitMartingaleBot {
     if (!window) {
       window = {
         start,
-        end: start + STRATEGY.windowMs,
+        end: start + this.windowMs,
         marketId: null,
         marketSlug: null,
         marketTitle: null,
@@ -362,7 +364,7 @@ class BtcLimitMartingaleBot {
     if (now < this.nextMarketDiscoveryAt) return;
     this.nextMarketDiscoveryAt = now + 2000;
     try {
-      const market = await this.marketData.getBtcMarket(window.start, STRATEGY.windowMs);
+      const market = await this.marketData.getBtcMarket(window.start, this.windowMs);
       if (!market) {
         window.status = 'WAITING_FOR_MARKET';
         return;

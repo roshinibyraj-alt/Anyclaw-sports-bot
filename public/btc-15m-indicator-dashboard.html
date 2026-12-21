@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a1118">
+<title>Anyclaw · BTC 15m Indicator</title>
+<style>
+:root{color-scheme:dark;--bg:#0a1118;--panel:#111d28;--line:#263846;--text:#edf5fb;--muted:#8fa4b5;--cyan:#57d7e8;--green:#44d49a;--red:#ff7788;--amber:#ffca68;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box}body{margin:0;padding:12px 11px 28px;background:radial-gradient(ellipse at top,#152635 0,var(--bg) 58%);color:var(--text);font:13px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:900px;margin:0 auto}header{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin:3px 0 11px}h1{font-size:19px;line-height:1.2;margin:0;font-weight:850;letter-spacing:-.35px}h2{font-size:13px;line-height:1.3;margin:0;font-weight:800}.sub,.muted,.small{color:var(--muted);font-size:10px}.sub{margin:4px 0 0}.badge,.tag{display:inline-flex;align-items:center;border:1px solid #31495a;border-radius:999px;padding:5px 8px;background:#172a37;color:var(--cyan);font:800 9px var(--mono);white-space:nowrap}.badge.warn{color:var(--amber)}.badge.bad{color:var(--red)}.status,.panel,.card{border:1px solid var(--line);background:linear-gradient(145deg,#121f2b,#0e1821);border-radius:13px}.status{padding:9px 10px;margin-bottom:9px;color:#c7d5df;font-size:11px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.card,.panel{padding:10px}.label{font-size:9px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:750}.metric{font-size:18px;font-weight:850;letter-spacing:-.3px;margin:2px 0 0}.meta{font-size:9px;color:var(--muted);margin-top:3px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}.section{margin-top:9px}.head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}.row{padding:8px 0;border-top:1px solid #21313e}.row:first-child{border-top:0}.rowtop{display:flex;justify-content:space-between;align-items:center;gap:8px}.rowtitle{font-size:11px;font-weight:800}.quotegrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:8px}.quote{padding:9px;border:1px solid #2a3b49;border-radius:10px;background:#0c1720}.quote label{display:block;color:var(--muted);font-size:9px;font-weight:800}.quote strong{display:block;font:800 18px var(--mono);margin:2px 0}.quote small{color:var(--muted);font-size:9px}.data-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}.datum{padding:7px;border:1px solid #263744;border-radius:9px;background:#0c1720;min-width:0}.datum span{display:block;font-size:9px;color:var(--muted)}.datum b{display:block;margin-top:2px;font-size:11px;overflow-wrap:anywhere}.shadow-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.shadow{padding:9px;border:1px solid var(--line);border-radius:11px;background:#0d1821}.shadow h3{margin:0;font-size:11px}.shadow .metric{font-size:16px}.two{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:6px}.two .datum{padding:6px}.pill{font:800 8px var(--mono);color:var(--muted)}.empty{padding:12px;text-align:center;color:var(--muted);font-size:10px}.chart{height:100px;margin-top:7px}.chart svg{width:100%;height:100%}.chart path{fill:none;stroke:var(--cyan);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.chart .zero{stroke:#38505e;stroke-width:1;stroke-dasharray:3 4}.note{color:var(--muted);font-size:10px;margin:7px 0 0}details{margin-top:9px}summary{cursor:pointer;color:#c7d5df;font-size:11px;font-weight:750;padding:8px 2px}footer{text-align:center;color:var(--muted);font-size:9px;margin:10px 0 0}
+@media(min-width:680px){body{padding:18px}.grid{grid-template-columns:1.05fr .95fr}.cards{grid-template-columns:repeat(4,minmax(0,1fr))}.shadow-grid{grid-template-columns:repeat(5,minmax(0,1fr))}.data-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<main>
+  <header><div><h1>BTC 15-minute indicator</h1><p class="sub">PAPER ONLY · Polymarket 15m windows · no live orders</p></div><span id="badge" class="badge"><span id="badgeText">CONNECTING</span></span></header>
+  <div id="status" class="status">Connecting to the bot…</div>
+
+  <section class="cards" aria-label="Main paper account">
+    <article class="card"><div class="label">Available cash</div><div id="cash" class="metric">—</div><div id="cashMeta" class="meta">—</div></article>
+    <article class="card"><div class="label">Realized P&amp;L</div><div id="realized" class="metric">—</div><div id="tradeMeta" class="meta">—</div></article>
+    <article class="card"><div class="label">Floating P&amp;L</div><div id="floating" class="metric">—</div><div id="openMeta" class="meta">—</div></article>
+    <article class="card"><div class="label">Fees paid</div><div id="fees" class="metric">—</div><div id="equityMeta" class="meta">—</div></article>
+  </section>
+
+  <section class="grid section">
+    <article class="panel">
+      <div class="head"><h2>Current 15-minute window</h2><span id="timeLeft" class="tag">—</span></div>
+      <div id="windowTitle" class="small">Waiting for market</div>
+      <div class="quotegrid">
+        <div class="quote"><label>UP · best ask</label><strong id="upAsk">—</strong><small id="upQuote">Best bid —</small></div>
+        <div class="quote"><label>DOWN · best ask</label><strong id="downAsk">—</strong><small id="downQuote">Best bid —</small></div>
+      </div>
+      <div class="data-grid">
+        <div class="datum"><span>BTCUSDT spot proxy</span><b id="spot">—</b></div>
+        <div class="datum"><span>Chainlink opening reference</span><b id="reference">—</b></div>
+        <div class="datum"><span>UP · score / probability</span><b id="upModel">—</b></div>
+        <div class="datum"><span>DOWN · score / probability</span><b id="downModel">—</b></div>
+      </div>
+      <p id="modelReason" class="note">Waiting for current market data.</p>
+      <p id="feedStatus" class="note">—</p>
+    </article>
+
+    <article class="panel">
+      <div class="head"><h2>Main open positions</h2><span id="positionCount" class="small">0</span></div>
+      <div id="positions"><div class="empty">No open positions</div></div>
+      <div class="head" style="margin-top:10px"><h2>Paper equity</h2><span id="curveMeta" class="small">—</span></div>
+      <div id="curve" class="chart"><div class="empty">Collecting samples</div></div>
+    </article>
+  </section>
+
+  <section class="panel section">
+    <div class="head"><h2>Delayed-entry shadow accounts</h2><span class="small">Independent ledgers</span></div>
+    <div id="shadows" class="shadow-grid"><div class="empty">Waiting for shadow accounts</div></div>
+    <p class="note">Each shadow skips entries during its first X minutes, then takes only later fresh signals. Shadow fills and balances never affect the main account.</p>
+  </section>
+
+  <details>
+    <summary>Recent entries, settlements, and strategy rules</summary>
+    <section class="panel">
+      <div class="head"><h2>Current-window signal attempts</h2><span id="entryCount" class="small">0</span></div>
+      <div id="entries"><div class="empty">No entries yet</div></div>
+      <div class="head" style="margin-top:10px"><h2>Recent settled trades</h2><span id="tradeCount" class="small">0</span></div>
+      <div id="trades"><div class="empty">No settled trades yet</div></div>
+      <p id="rules" class="note"></p>
+      <p id="migration" class="note"></p>
+      <div class="head" style="margin-top:10px"><h2>Recent events</h2></div>
+      <div id="events"></div>
+    </section>
+  </details>
+  <footer id="updated">Waiting for server</footer>
+</main>
+<script>
+(function(){
+  const $=id=>document.getElementById(id);
+  const esc=value=>String(value==null?'':value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const valid=value=>value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value));
+  const money=value=>valid(value)?'$'+Number(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
+  const signed=value=>{if(!valid(value))return'—';const n=Number(value);return(n>0?'+':n<0?'-':'')+money(Math.abs(n))};
+  const price=value=>valid(value)?'$'+Number(value).toFixed(3):'—';
+  const qty=value=>valid(value)?Number(value).toLocaleString('en-US',{maximumFractionDigits:3}):'—';
+  const cls=value=>!valid(value)?'neutral':Number(value)>0?'positive':Number(value)<0?'negative':'';
+  const time=value=>{if(!valid(value))return'—';try{return new Date(Number(value)).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch(_){return'—'}};
+  const set=(id,value)=>{if($(id))$(id).textContent=value==null?'—':String(value)};
+  function renderCurve(rows){
+    rows=(rows||[]).filter(p=>valid(p.at));
+    if(!rows.length){$('curve').innerHTML='<div class="empty">Collecting samples</div>';return}
+    const numeric=rows.filter(p=>valid(p.equity)).map(p=>Number(p.equity));
+    if(!numeric.length){$('curve').innerHTML='<div class="empty">Live equity is unavailable while positions lack current marks.</div>';return}
+    let min=Math.min(...numeric),max=Math.max(...numeric);if(max-min<.01){max+=1;min-=1}
+    const w=360,h=100,pad=8,segments=[];let current=[];
+    rows.forEach(p=>{if(!valid(p.equity)){if(current.length)segments.push(current);current=[];return}current.push(Number(p.equity))});
+    if(current.length)segments.push(current);
+    const paths=segments.map(segment=>segment.map((v,i)=>{const x=pad+i*(w-2*pad)/Math.max(1,segment.length-1),y=h-pad-(v-min)*(h-2*pad)/(max-min);return(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)}).join(' ')).filter(Boolean);
+    $('curve').innerHTML='<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="Main paper equity; gaps indicate unknown marks"><path class="zero" d="M0 '+(h-pad)+' L'+w+' '+(h-pad)+'"/>'+paths.map(d=>'<path d="'+d+'"/>').join('')+'</svg>';
+    set('curveMeta',money(numeric.at(-1)));
+  }
+  function renderPositions(rows){
+    if(!rows.length){$('positions').innerHTML='<div class="empty">No open positions</div>';return}
+    $('positions').innerHTML=rows.slice(0,8).map(p=>'<article class="row"><div class="rowtop"><b class="rowtitle">'+esc(p.side)+' · '+esc(p.status)+'</b><span class="tag">'+esc(p.timeframe||'15m')+'</span></div><div class="data-grid"><div class="datum"><span>Shares left</span><b>'+esc(qty(p.remainingShares))+'</b></div><div class="datum"><span>Avg entry</span><b>'+esc(price(p.allInAveragePrice||p.averageEntryPrice))+'</b></div><div class="datum"><span>Mark</span><b>'+esc(price(p.markBid))+'</b></div><div class="datum"><span>Floating P&amp;L</span><b class="'+esc(cls(p.floatingPnl))+'">'+esc(signed(p.floatingPnl))+'</b></div></div></article>').join('');
+  }
+  function renderShadows(rows){
+    if(!rows.length){$('shadows').innerHTML='<div class="empty">No shadow accounts</div>';return}
+    $('shadows').innerHTML=rows.map(s=>{
+      const pnl=Number(s.realizedPnl||0)+Number(s.floatingPnl||0);
+      return'<article class="shadow"><div class="rowtop"><h3>'+esc(s.delayMinutes)+'m delay</h3><span class="pill">'+(s.blockedNow?'BLOCKING':'ACTIVE')+'</span></div><div class="metric '+esc(cls(pnl))+'">'+esc(signed(pnl))+'</div><div class="meta">'+esc(s.wins||0)+'W · '+esc(s.losses||0)+'L · '+esc(s.openPositions||0)+' open</div><div class="two"><div class="datum"><span>Cash</span><b>'+esc(money(s.cash))+'</b></div><div class="datum"><span>Settled P&amp;L</span><b class="'+esc(cls(s.realizedPnl))+'">'+esc(signed(s.realizedPnl))+'</b></div><div class="datum"><span>Filled signals</span><b>'+esc(s.filledSignals||0)+'</b></div><div class="datum"><span>Skipped signals</span><b>'+esc(s.blockedSignals||0)+'</b></div></div>'+(s.blockedNow?'<div class="meta">Opens in '+esc(s.secondsUntilActive)+'s</div>':'')+'</article>';
+    }).join('');
+  }
+  function renderEntries(rows){
+    if(!rows.length){$('entries').innerHTML='<div class="empty">No signal attempts for this window</div>';return}
+    $('entries').innerHTML=rows.slice(0,20).map(e=>{
+      const shares=e.filledShares??e.shares??e.entryShares??e.requestedShares;
+      const fill=e.averageFillPrice??e.averageEntryPrice??e.entryPrice;
+      return'<article class="row"><div class="rowtop"><b class="rowtitle">'+esc(e.side||'—')+' · '+esc(e.status||e.outcome||'ENTRY')+'</b><span class="tag">'+esc(qty(shares))+' shares</span></div><div class="meta">'+esc(time(e.openedAt||e.closedAt||e.createdAt))+' · avg '+esc(price(fill))+' · '+esc(e.reason||signed(e.realizedPnl))+'</div></article>';
+    }).join('');
+  }
+  function renderTrades(rows){
+    if(!rows.length){$('trades').innerHTML='<div class="empty">No settled trades yet</div>';return}
+    $('trades').innerHTML=rows.slice(0,12).map(t=>'<article class="row"><div class="rowtop"><b class="rowtitle">'+esc(t.side)+' · '+esc(t.outcome)+'</b><b class="'+esc(cls(t.realizedPnl))+'">'+esc(signed(t.realizedPnl))+'</b></div><div class="meta">'+esc(qty(t.entryShares))+' shares · avg '+esc(price(t.allInAveragePrice||t.averageEntryPrice))+' · '+esc(time(t.closedAt))+'</div></article>').join('');
+  }
+  function render(s){
+    const a=s.account||{},w=s.currentWindow||{},q=w.quotes||{},m=s.model||{},feed=s.btcModelData||{};
+    set('badgeText',String(s.status||'unknown').replaceAll('_',' ').toUpperCase());
+    $('badge').className='badge '+(s.status==='running'?'':'warn');set('status',s.statusMessage||'');
+    set('cash',money(a.cash));set('cashMeta','Settled balance '+money(a.settledBalance)+' · '+money(a.unresolvedExposure)+' unresolved');
+    set('realized',signed(a.realizedPnl));$('realized').className='metric '+cls(a.realizedPnl);
+    set('tradeMeta',(a.wins||0)+' wins · '+(a.losses||0)+' losses · '+(a.totalTrades||0)+' settled');
+    set('floating',signed(a.floatingPnl));$('floating').className='metric '+cls(a.floatingPnl);
+    set('openMeta',(a.openPositions||0)+' open · '+(a.unmarkedPositions||0)+' without a live mark');
+    set('fees',money(a.fees));set('equityMeta',a.floatingPnlComplete?'Marked equity '+money(a.estimatedEquity):'Live equity incomplete');
+    set('windowTitle',w.marketTitle||w.marketSlug||'Waiting for BTC market');
+    set('timeLeft',valid(w.secondsRemaining)?Math.floor(Number(w.secondsRemaining)/60)+':'+String(Number(w.secondsRemaining)%60).padStart(2,'0')+' left':'—');
+    ['UP','DOWN'].forEach(side=>{const x=q[side]||{},id=side.toLowerCase();set(id+'Ask',price(x.bestAsk));set(id+'Quote','Best bid '+price(x.bestBid)+' · age '+(valid(x.ageMs)?Math.floor(Number(x.ageMs)/1000)+'s':'—'))});
+    set('spot',price(feed.latestPrice));set('reference',price(w.openingReference&&w.openingReference.price));
+    set('upModel',(valid(m.sideScores?.UP)?Number(m.sideScores.UP).toFixed(1):'—')+' score · '+(valid(m.upProbability)?(Number(m.upProbability)*100).toFixed(1)+'%':'—'));
+    set('downModel',(valid(m.sideScores?.DOWN)?Number(m.sideScores.DOWN).toFixed(1):'—')+' score · '+(valid(m.downProbability)?(Number(m.downProbability)*100).toFixed(1)+'%':'—'));
+    set('modelReason',m.reason||'Waiting for model inputs.');
+    set('feedStatus','BTC '+(feed.status||'WAITING')+' · 1m history '+(feed.historyStatus||'WAITING')+' ('+(feed.historyCandles||0)+' candles) · CLOB '+((s.marketFeed||{}).status||'WAITING'));
+    set('positionCount',(s.positions||[]).length+' open');renderPositions(s.positions||[]);renderCurve(s.equityCurve||[]);
+    renderShadows(s.shadowModes||[]);renderEntries(w.entries||[]);set('entryCount',(w.entries||[]).length+' attempts');
+    renderTrades(s.trades||[]);set('tradeCount',(s.trades||[]).length+' recent');
+    set('rules',s.strategy?.entryRule+' '+s.strategy?.sizing+' '+s.strategy?.shadowRule);
+    set('migration',s.strategyMigration?'Prior '+(s.strategyMigration.migratedTradeCount||0)+' settled trades and paper balance preserved from the previous strategy.':'Paper history preserved; shadow accounts started at the rollout cash balance.');
+    $('events').innerHTML=(s.events||[]).slice(0,8).map(e=>'<div class="row"><div class="rowtop"><b class="rowtitle">'+esc(String(e.type||'EVENT').replaceAll('_',' '))+'</b><span class="small">'+esc(time(e.at))+'</span></div></div>').join('')||'<div class="empty">No recent events</div>';
+    set('updated','Updated '+new Date(Number(s.now||Date.now())).toLocaleTimeString());
+  }
+  let busy=false;
+  async function load(){if(busy)return;busy=true;try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error('State request failed ('+r.status+')');render(await r.json())}catch(e){set('status',e.message);$('badge').className='badge bad';set('badgeText','API ERROR')}finally{busy=false}}
+  load();setInterval(load,1000);
+})();
+</script>
+</body>
+</html>

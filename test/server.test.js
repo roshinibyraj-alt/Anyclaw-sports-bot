@@ -45,32 +45,26 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard shows the volatility-value model, paper controls, and responsive layout', async (t) => {
+test('dashboard shows the 15-minute indicator, independent shadows, and responsive mobile layout', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC 5-minute value bot/);
-  assert.match(html, /Volatility-adjusted probability/);
+  assert.match(html, /BTC 15-minute indicator/);
+  assert.match(html, /Delayed-entry shadow accounts/);
   assert.match(html, /renderCurve/);
-  assert.match(html, /settlement-probability estimate/);
   assert.match(html, /Chainlink opening reference/);
-  assert.match(html, /one entry at most per window/);
-  assert.match(html, /\$50 total cost including fees/);
-  assert.match(html, /Avg vs signal ask/);
-  assert.match(html, /UP probability · edge/);
-  assert.match(html, /Actual fill prices and fees are recorded/);
-  assert.match(html, /actual taker fees/i);
-  assert.match(html, /Current-window entries/);
-  assert.match(html, /Recent trades/);
-  assert.match(html, /position record\(s\)/);
+  assert.match(html, /Current-window signal attempts/);
+  assert.match(html, /Recent settled trades/);
+  assert.match(html, /Independent ledgers/);
+  assert.match(html, /Binance BTCUSDT is not Chainlink settlement data|BTCUSDT spot proxy/);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);
   assert.match(html, /viewport-fit=cover/);
-  assert.doesNotMatch(html, /rearm|resting limit|recorded at exactly \$0\.30/i);
-  assert.doesNotMatch(html, /Main strategy|Opposite strategy|round recovery target|anti-martingale/i);
+  assert.match(html, /setInterval\(load,1000\)/);
+  assert.doesNotMatch(html, /resting limit|Main strategy|Opposite strategy|round recovery target/i);
 });
 
 test('unknown dashboard paths still return 404', async (t) => {

@@ -43,6 +43,12 @@ const quietSpotFeed = {
     };
   },
 };
+const quietIndicator = {
+  start() {},
+  stop() {},
+  evaluate: () => ({ status: 'WARMUP', reason: 'test feed disabled' }),
+  snapshot: () => ({ status: 'WAITING', historyStatus: 'WAITING' }),
+};
 
 function createBot(now = 60_000) {
   let clock = now;
@@ -498,7 +504,7 @@ test('round recovery target waits for positions in the round to close', () => {
   assert.equal(bot.state.round.id, 2);
 });
 
-test('fresh ledger archives the prior ledger and starts the new strategy at $5,000', async () => {
+test('a legacy ledger file is left untouched and a fresh active ledger starts at $5,000', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-limit-reset-'));
   const previousPath = path.join(directory, PREVIOUS_PAPER_LEDGER_FILENAMES[0]);
   const previous = JSON.stringify({
@@ -518,26 +524,21 @@ test('fresh ledger archives the prior ledger and starts the new strategy at $5,0
       port: 0,
       marketData: quietMarketData,
       spotFeed: quietSpotFeed,
+      indicator: quietIndicator,
       listen: false,
     });
     const state = application.bot.snapshot();
-    assert.equal(state.strategy.id, SNAPBACK_STRATEGY.id);
+    assert.equal(state.strategy.id, require('../btc-15m-indicator-bot').STRATEGY.id);
     assert.equal(state.account.startingCapital, 5000);
     assert.equal(state.account.cash, 5000);
-    assert.equal(state.strategy.maxStakePerWindowUsd, 50);
     assert.equal(state.positions.length, 0);
     assert.equal(state.trades.length, 0);
-    assert.equal(state.historyReset.archived, true);
-    assert.equal(state.historyReset.previousTradeCount, 2);
-    assert.equal(state.historyReset.previousPositionRecordCount, 1);
-    assert.equal(state.historyReset.previousOpenPositionCount, 1);
-    assert.equal(state.historyReset.previousCash, 812.5);
+    assert.equal(state.historyReset.archived, false);
     assert.equal(state.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
     assert.equal(await fs.readFile(previousPath, 'utf8'), previous);
-    assert.equal(await fs.readFile(path.join(directory, state.historyReset.archiveName), 'utf8'), previous);
     const ledgerPath = path.join(directory, PAPER_LEDGER_FILENAME);
     const saved = JSON.parse(await fs.readFile(ledgerPath, 'utf8'));
-    assert.equal(saved.strategyId, SNAPBACK_STRATEGY.id);
+    assert.equal(saved.strategyId, require('../btc-15m-indicator-bot').STRATEGY.id);
     assert.equal(saved.account.startingCapital, 5000);
     assert.equal(saved.account.cash, 5000);
     assert.equal(saved.trades.length, 0);
@@ -547,7 +548,7 @@ test('fresh ledger archives the prior ledger and starts the new strategy at $5,0
   }
 });
 
-test('requested reset archives the active ledger once and starts fresh with $5,000', async () => {
+test('strategy migration preserves the active paper balance and full history across restart', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-active-reset-'));
   const ledgerPath = path.join(directory, PAPER_LEDGER_FILENAME);
   const previous = JSON.stringify({
@@ -555,10 +556,24 @@ test('requested reset archives the active ledger once and starts fresh with $5,0
     strategyId: SNAPBACK_STRATEGY.id,
     historyReset: { requestId: 'anyclaw-btc5m-volatility-value-reset-20261220-v1' },
     account: { startingCapital: 5000, cash: 4631.48, realizedPnl: -368.52, totalFees: 42 },
-    positions: [{ id: 'open-paper-position', status: 'OPEN' }],
+    positions: [{
+      id: 'open-paper-position',
+      status: 'OPEN',
+      side: 'UP',
+      marketId: 'old-market',
+      windowStart: 1_800_000_000_000,
+      windowEnd: 1_800_000_300_000,
+      shares: 10,
+      remainingShares: 10,
+      totalEntryCost: 5,
+      totalEntryFees: 1,
+      remainingCostBasis: 6,
+      averageEntryPrice: 0.5,
+      openedAt: 1_800_000_001_000,
+    }],
     trades: [{ id: 'old-paper-trade-1' }, { id: 'old-paper-trade-2' }],
     orders: [{ id: 'old-paper-order' }],
-    windows: [{ start: 1_800_000_000_000 }],
+    windows: [{ start: 1_800_000_000_000, end: 1_800_000_300_000, status: 'WINDOW_ENDED' }],
     equityCurve: [{ at: 1_800_000_000_000, equity: 4631.48 }],
   });
   await fs.writeFile(ledgerPath, previous);
@@ -570,34 +585,33 @@ test('requested reset archives the active ledger once and starts fresh with $5,0
       port: 0,
       marketData: quietMarketData,
       spotFeed: quietSpotFeed,
+      indicator: quietIndicator,
       listen: false,
     };
     firstApplication = await startApplication(options);
     const firstState = firstApplication.bot.snapshot();
     assert.equal(firstState.account.startingCapital, 5000);
-    assert.equal(firstState.account.cash, 5000);
-    assert.equal(firstState.account.realizedPnl, 0);
-    assert.equal(firstState.account.totalTrades, 0);
-    assert.equal(firstState.positions.length, 0);
-    assert.equal(firstState.orders.length, 0);
-    assert.ok(firstApplication.bot.state.windows.length <= 1);
-    assert.ok(firstApplication.bot.state.windows.every((window) => window.positionIds.length === 0));
-    assert.equal(firstState.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
-    assert.equal(firstState.historyReset.archived, true);
-    assert.equal(firstState.historyReset.previousTradeCount, 2);
-    assert.equal(firstState.historyReset.previousPositionRecordCount, 1);
-    assert.equal(firstState.historyReset.previousCash, 4631.48);
-    assert.equal(await fs.readFile(path.join(directory, firstState.historyReset.archiveName), 'utf8'), previous);
+    assert.equal(firstState.account.cash, 4631.48);
+    assert.equal(firstState.account.realizedPnl, -368.52);
+    assert.equal(firstState.account.totalTrades, 2);
+    assert.equal(firstState.positions.length, 1);
+    assert.equal(firstState.orders.length, 1);
+    assert.ok(firstApplication.bot.state.windows.some((window) =>
+      window.start === 1_800_000_000_000));
+    assert.equal(firstState.historyReset.requestId, 'anyclaw-btc5m-volatility-value-reset-20261220-v1');
+    assert.equal(firstState.strategyMigration.historyPreserved, true);
+    assert.equal(firstState.strategyMigration.balancePreserved, true);
+    assert.equal(await fs.readFile(ledgerPath, 'utf8').then((value) => JSON.parse(value).trades.length), 2);
 
     await firstApplication.bot.stopAndFlush();
     firstApplication = null;
     secondApplication = await startApplication(options);
     const secondState = secondApplication.bot.snapshot();
-    assert.equal(secondState.account.cash, 5000);
-    assert.equal(secondState.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
-    assert.equal(secondState.historyReset.previousTradeCount, 2);
-    assert.equal(secondState.trades.length, 0);
-    assert.equal(await fs.readFile(path.join(directory, secondState.historyReset.archiveName), 'utf8'), previous);
+    assert.equal(secondState.account.cash, 4631.48);
+    assert.equal(secondState.historyReset.requestId, 'anyclaw-btc5m-volatility-value-reset-20261220-v1');
+    assert.equal(secondState.trades.length, 2);
+    assert.deepEqual(secondState.shadowModes.map((mode) => mode.delayMinutes), [2, 3, 4, 5, 6]);
+    assert.equal(await fs.readFile(ledgerPath, 'utf8').then((value) => JSON.parse(value).trades.length), 2);
   } finally {
     if (firstApplication) await firstApplication.bot.stopAndFlush();
     if (secondApplication) await secondApplication.bot.stopAndFlush();

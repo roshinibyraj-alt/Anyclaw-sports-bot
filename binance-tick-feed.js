@@ -9,6 +9,7 @@ const CANDLE_REQUESTS = Object.freeze({
   '1h': { interval: '1h', limit: 3 },
 });
 const WINDOW_MS = 5 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
 
 class BinanceTickFeed {
   constructor({
@@ -26,6 +27,9 @@ class BinanceTickFeed {
     this.price = null;
     this.tickAt = null;
     this.currentCandle = null;
+    this.currentMinuteCandle = null;
+    this.priceHistory = [];
+    this.tickListeners = new Set();
     this.candles = [];
     this.candleSets = { '5m': [], '15m': [], '1h': [] };
     this.includeTradeFlow = includeTradeFlow;
@@ -60,6 +64,12 @@ class BinanceTickFeed {
     this.status = 'STOPPED';
   }
 
+  onTick(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this.tickListeners.add(listener);
+    return () => this.tickListeners.delete(listener);
+  }
+
   async refreshHistory() {
     if (typeof this.fetchImpl !== 'function') {
       this.historyStatus = 'ERROR';
@@ -81,7 +91,7 @@ class BinanceTickFeed {
         });
         if (!response.ok) throw new Error(`Binance ${timeframe} candle request failed (${response.status}).`);
         const rows = await response.json();
-        const closed = rows.map((row) => ({
+        const parsed = rows.map((row) => ({
           start: Number(row[0]),
           open: Number(row[1]),
           high: Number(row[2]),
@@ -90,40 +100,45 @@ class BinanceTickFeed {
           closeAt: Number(row[6]),
         })).filter((candle) => Number.isFinite(candle.start)
           && Number.isFinite(candle.closeAt)
-          && candle.closeAt < now
           && candle.open > 0
-          && candle.close > 0)
+          && candle.close > 0);
+        const closed = parsed.filter((candle) => candle.closeAt < now)
           .slice(-CANDLE_LOOKBACKS[timeframe]);
-        return { timeframe, candles: closed, error: null };
+        return { timeframe, candles: closed, parsed, error: null };
       } catch (error) {
-        return { timeframe, candles: null, error };
+        return { timeframe, candles: null, parsed: null, error };
       }
     }));
 
     const errors = [];
     for (const result of results) {
-      if (result.candles) this.candleSets[result.timeframe] = result.candles;
-      else errors.push(result.error);
+      if (result.candles) {
+        this.candleSets[result.timeframe] = result.candles;
+        if (result.timeframe === '5m') {
+          const currentStart = Math.floor(now / WINDOW_MS) * WINDOW_MS;
+          const live = result.parsed.find((candle) => candle.start === currentStart
+            && candle.closeAt >= now);
+          if (live) {
+            const current = this.currentCandle?.start === currentStart ? this.currentCandle : null;
+            this.currentCandle = {
+              start: live.start,
+              open: live.open,
+              high: Math.max(live.high, current?.high ?? -Infinity),
+              low: Math.min(live.low, current?.low ?? Infinity),
+              close: current?.close ?? live.close,
+              openSource: 'BINANCE_KLINE',
+            };
+            if (this.price == null) this.price = live.close;
+          }
+        }
+      } else {
+        errors.push(result.error);
+      }
     }
     this.candles = this.candleSets['5m'];
     const ready = Object.entries(CANDLE_LOOKBACKS).every(([timeframe, count]) =>
       this.candleSets[timeframe].length >= count);
     try {
-      const currentStart = Math.floor(now / WINDOW_MS) * WINDOW_MS;
-      const live = this.candleSets['5m'].find((candle) => candle.start === currentStart);
-      if (live && (!this.currentCandle
-        || this.currentCandle.start !== currentStart
-        || this.currentCandle.openSource !== 'BINANCE_KLINE')) {
-        this.currentCandle = {
-          start: live.start,
-          open: live.open,
-          high: Math.max(live.high, this.currentCandle?.start === currentStart ? this.currentCandle.high : live.high),
-          low: Math.min(live.low, this.currentCandle?.start === currentStart ? this.currentCandle.low : live.low),
-          close: this.currentCandle?.start === currentStart ? this.currentCandle.close : live.close,
-          openSource: 'BINANCE_KLINE',
-        };
-        if (this.price == null) this.price = live.close;
-      }
       this.historyStatus = ready ? 'READY' : errors.length ? 'ERROR' : 'WAITING';
       this.error = errors.length
         ? errors.map((error) => error?.message || String(error)).join(' · ')
@@ -170,12 +185,28 @@ class BinanceTickFeed {
 
   handleMessage(raw) {
     try {
-      const message = typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(String(raw));
+      const frame = raw?.data ?? raw;
+      const text = typeof frame === 'string'
+        ? frame
+        : Buffer.isBuffer(frame)
+          ? frame.toString('utf8')
+          : ArrayBuffer.isView(frame)
+            ? Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength).toString('utf8')
+            : String(frame);
+      const message = JSON.parse(text);
       const price = Number(message.p);
       const tickAt = Number(message.T || message.E || this.now());
       if (!(price > 0) || !Number.isFinite(tickAt)) return;
       this.price = price;
       this.tickAt = tickAt;
+      this.priceHistory.push({ at: tickAt, price });
+      const historyCutoff = tickAt - 60_000;
+      while (this.priceHistory.length && this.priceHistory[0].at < historyCutoff) {
+        this.priceHistory.shift();
+      }
+      if (this.priceHistory.length > 25_000) {
+        this.priceHistory = this.priceHistory.filter((_, index) => index % 2 === 0);
+      }
       const quantity = Number(message.q);
       if (this.includeTradeFlow && quantity > 0 && typeof message.m === 'boolean') {
         this.recentTrades.push({
@@ -205,6 +236,30 @@ class BinanceTickFeed {
       this.currentCandle.high = Math.max(this.currentCandle.high, price);
       this.currentCandle.low = Math.min(this.currentCandle.low, price);
       this.currentCandle.close = price;
+      const minuteStart = Math.floor(tickAt / MINUTE_MS) * MINUTE_MS;
+      if (!this.currentMinuteCandle || this.currentMinuteCandle.start !== minuteStart) {
+        this.currentMinuteCandle = {
+          start: minuteStart,
+          open: price,
+          high: price,
+          low: price,
+          close: price,
+          updatedAt: tickAt,
+          openSource: 'FIRST_STREAM_TRADE',
+        };
+      } else {
+        this.currentMinuteCandle.high = Math.max(this.currentMinuteCandle.high, price);
+        this.currentMinuteCandle.low = Math.min(this.currentMinuteCandle.low, price);
+        this.currentMinuteCandle.close = price;
+        this.currentMinuteCandle.updatedAt = tickAt;
+      }
+      for (const listener of this.tickListeners) {
+        try {
+          listener({ price, at: tickAt, quantity });
+        } catch (error) {
+          this.setError(error);
+        }
+      }
     } catch (error) {
       this.setError(error);
     }
@@ -260,6 +315,8 @@ class BinanceTickFeed {
       tickAt: this.tickAt,
       tickAgeMs,
       currentCandle: this.currentCandle ? { ...this.currentCandle } : null,
+      currentMinuteCandle: this.currentMinuteCandle ? { ...this.currentMinuteCandle } : null,
+      priceHistory: this.priceHistory.map((point) => ({ ...point })),
       candles: this.candles.map((candle) => ({ ...candle })),
       candleSets: Object.fromEntries(Object.entries(this.candleSets)
         .map(([timeframe, candles]) => [timeframe, candles.map((candle) => ({ ...candle }))])),

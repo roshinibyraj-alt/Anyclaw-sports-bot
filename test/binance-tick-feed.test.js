@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const BinanceTickFeed = require('../binance-tick-feed');
+const CANDLE_LOOKBACKS_FOR_TEST = { '5m': 6, '15m': 4, '1h': 2 };
 
 function klineRows(now, intervalMs, closedCount) {
   const currentStart = Math.floor(now / intervalMs) * intervalMs;
@@ -83,4 +84,32 @@ test('the decision-model feed keeps live price ticks but skips all buy/sell flow
   assert.equal(snapshot.price, 62_000.5);
   assert.equal(Object.hasOwn(snapshot, 'tradeFlow'), false);
   assert.equal(feed.recentTrades, null);
+});
+
+test('the feed preserves a Binance kline open and exposes recent tick history for 15-minute reference checks', async () => {
+  const now = 1_800_000_100_000;
+  const fiveMinutes = 5 * 60_000;
+  const feed = new BinanceTickFeed({
+    now: () => now,
+    includeTradeFlow: false,
+    fetchImpl: async (url) => {
+      const timeframe = new URL(url).searchParams.get('interval');
+      const intervalMs = timeframe === '5m' ? fiveMinutes : timeframe === '15m' ? 15 * 60_000 : 60 * 60_000;
+      return {
+        ok: true,
+        json: async () => klineRows(now, intervalMs, CANDLE_LOOKBACKS_FOR_TEST[timeframe]),
+      };
+    },
+  });
+  await feed.refreshHistory();
+  const windowStart = Math.floor(now / fiveMinutes) * fiveMinutes;
+  assert.equal(feed.currentCandle.start, windowStart);
+  assert.equal(feed.currentCandle.openSource, 'BINANCE_KLINE');
+  const klineOpen = feed.currentCandle.open;
+  feed.handleMessage(JSON.stringify({
+    e: 'aggTrade', p: '62010.5', q: '0.2', m: false, T: now,
+  }));
+  assert.equal(feed.currentCandle.open, klineOpen);
+  assert.equal(feed.currentMinuteCandle.updatedAt, now);
+  assert.ok(feed.priceHistory.length > 0);
 });

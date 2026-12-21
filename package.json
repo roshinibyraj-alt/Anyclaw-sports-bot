@@ -1,8 +1,8 @@
 {
-  "name": "anyclaw-polymarket-btc-volatility-value-paper",
+  "name": "anyclaw-polymarket-btc-15m-indicator-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute volatility-adjusted value strategy with fee-aware CLOB execution.",
+  "description": "Paper-only BTC 15-minute directional indicator with five isolated delayed-entry shadow accounts.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

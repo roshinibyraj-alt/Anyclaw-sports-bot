@@ -108,6 +108,78 @@ test('first paper entry compounds 1% equity into $100 notional at 10x', async ()
   assert.equal(bot.state.account.startingCapital, 1000);
 });
 
+test('closed exit rows report full-position net while retaining the exit-leg result', async () => {
+  const bot = createBot();
+  const position = {
+    id: 'position-close-test',
+    instrumentId: 6,
+    symbol: 'BTC-USD',
+    direction: 'LONG',
+    status: 'OPEN',
+    quantity: 1,
+    entryPrice: 100,
+    entryNotional: 100,
+    entryFees: 0.05,
+    exitFees: 0,
+    fundingPnl: 0.02,
+    realizedPnl: 0,
+    marginAtEntry: 10,
+    leverage: 10,
+    openedAt: now - 1000,
+    lastMark: 100,
+  };
+  bot.state.positions.unshift(position);
+
+  await bot.closePosition(position, 'TRAILING_TAKE_PROFIT', now);
+
+  const trade = bot.state.trades[0];
+  assert.equal(position.status, 'CLOSED');
+  assert.equal(trade.pnlScope, 'FULL_POSITION');
+  assert.equal(trade.netPnl, position.netPnl);
+  assert.equal(trade.positionNetPnl, position.netPnl);
+  assert.equal(trade.exitLegNetPnl, trade.grossRealizedPnl - trade.fee);
+  assert.notEqual(trade.netPnl, trade.exitLegNetPnl);
+});
+
+test('snapshot corrects legacy close rows and does not call partial exits final P&L', () => {
+  const bot = createBot();
+  bot.state.positions = [
+    { id: 'legacy-closed', status: 'CLOSED', netPnl: -0.31 },
+    {
+      id: 'partial-open',
+      instrumentId: 6,
+      status: 'OPEN',
+      direction: 'LONG',
+      quantity: 1,
+      entryPrice: 100,
+      lastMark: 100,
+    },
+  ];
+  bot.state.trades = [
+    {
+      id: 'legacy-close',
+      positionId: 'legacy-closed',
+      action: 'CLOSE',
+      netPnl: -0.26,
+    },
+    {
+      id: 'partial-close',
+      positionId: 'partial-open',
+      action: 'CLOSE',
+      netPnl: 0.12,
+    },
+  ];
+
+  const [closed, partial] = bot.snapshot().recentTrades;
+  assert.equal(closed.pnlScope, 'FULL_POSITION');
+  assert.equal(closed.netPnl, -0.31);
+  assert.equal(closed.positionNetPnl, -0.31);
+  assert.equal(closed.exitLegNetPnl, -0.26);
+  assert.equal(partial.pnlScope, 'EXIT_LEG');
+  assert.equal(partial.netPnl, null);
+  assert.equal(partial.exitLegNetPnl, 0.12);
+});
+
 test('a 15-minute candle is accepted only after full-window snapshot coverage', () => {
   const bot = createBot();
   const row = bot.instrumentById.get('6');

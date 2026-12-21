@@ -1043,7 +1043,7 @@ class PerpsExhaustionBot {
     this.state.account.cash += gross - exitFee;
     this.state.account.realizedPnl += gross;
     this.state.account.fees += exitFee;
-    this.state.trades.unshift({
+    const closeTrade = {
       id: `trade-${this.state.counters.opened + this.state.counters.closed + this.state.trades.length + 1}-close`,
       positionId: position.id,
       at: this.clock(),
@@ -1058,10 +1058,13 @@ class PerpsExhaustionBot {
       grossRealizedPnl: gross,
       fee: exitFee,
       feeSource: fee.source,
-      netPnl: gross - exitFee,
+      netPnl: null,
+      exitLegNetPnl: gross - exitFee,
+      pnlScope: 'EXIT_LEG',
       fillStatus: fill.complete ? 'FULL' : 'PARTIAL',
       slippageCapPrice: fill.slippageCapPrice,
-    });
+    };
+    this.state.trades.unshift(closeTrade);
     this.state.trades = this.state.trades.slice(0, MAX_TRADES);
     if (position.quantity <= 10 ** -instrument.quantityDecimals / 2) {
       position.quantity = 0;
@@ -1071,6 +1074,9 @@ class PerpsExhaustionBot {
       position.netPnl = position.realizedPnl - position.entryFees - position.exitFees
         + position.fundingPnl;
       position.exitAveragePrice = position.exitNotional / Math.max(EPSILON, position.entryNotional / position.entryPrice);
+      closeTrade.netPnl = position.netPnl;
+      closeTrade.positionNetPnl = position.netPnl;
+      closeTrade.pnlScope = 'FULL_POSITION';
       this.state.counters.closed += 1;
       this.log('POSITION_CLOSED', `${position.symbol} ${position.direction} closed by ${reason}; net P&L ${position.netPnl >= 0 ? '+' : ''}$${position.netPnl.toFixed(4)}.`);
     } else {
@@ -1140,6 +1146,28 @@ class PerpsExhaustionBot {
 
   snapshot(now = this.clock()) {
     const account = this.account();
+    const positionById = new Map(this.state.positions.map((position) => [
+      String(position.id),
+      position,
+    ]));
+    const recentTrades = this.state.trades.slice(0, 100).map((trade) => {
+      if (trade.action !== 'CLOSE') return trade;
+      const position = positionById.get(String(trade.positionId));
+      const exitLegNetPnl = trade.exitLegNetPnl ?? trade.netPnl ?? null;
+      const storedPositionNetPnl = position?.status === 'CLOSED'
+        ? position.netPnl : trade.pnlScope === 'FULL_POSITION'
+          ? trade.positionNetPnl ?? trade.netPnl : null;
+      const positionNetPnl = storedPositionNetPnl == null
+        ? null : Number(storedPositionNetPnl);
+      const isFullyClosed = Number.isFinite(positionNetPnl);
+      return {
+        ...trade,
+        exitLegNetPnl,
+        netPnl: isFullyClosed ? positionNetPnl : null,
+        positionNetPnl: isFullyClosed ? positionNetPnl : null,
+        pnlScope: isFullyClosed ? 'FULL_POSITION' : 'EXIT_LEG',
+      };
+    });
     const markets = this.state.universe.map((instrument) => {
       const ticker = this.state.tickers[String(instrument.id)] || null;
       const candles = this.state.candles[String(instrument.id)] || [];
@@ -1206,7 +1234,7 @@ class PerpsExhaustionBot {
       markets,
       openPositions: this.state.positions.filter((position) => position.status === 'OPEN'),
       recentPositions: this.state.positions.slice(0, 50),
-      recentTrades: this.state.trades.slice(0, 100),
+      recentTrades,
       recentSignals: this.state.signals.slice(0, 100),
       equityCurve: this.state.equityCurve.slice(-500),
       events: this.state.events.slice(0, 40),

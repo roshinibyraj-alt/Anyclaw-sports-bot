@@ -126,7 +126,11 @@
     }).join('')||'<div class="empty">No pairs match these filters</div>';
   }
   function renderActivity(data) {
-    const rows=(data.recentTrades||[]).slice(0,15).map(t=>({at:t.at,title:`${t.symbol} ${t.action} · ${t.direction}`,detail:`${num(t.quantity,5)} @ ${num(t.averagePrice,6)} · fee ${money(t.fee)}`,value:t.netPnl}));
+    const rows=(data.recentTrades||[]).slice(0,15).map(t=>{
+      const isClose=t.action==='CLOSE',fullPosition=isClose&&t.pnlScope==='FULL_POSITION';
+      const detail=`${num(t.quantity,5)} @ ${num(t.averagePrice,6)} · fee ${money(t.fee)}${fullPosition?' · whole-position net (entry/exit fees + funding included)':isClose?' · partial exit leg only; final P&L pending':''}`;
+      return {at:t.at,title:`${t.symbol} ${t.action} · ${t.direction}`,detail,value:fullPosition?t.netPnl:isClose?t.exitLegNetPnl:t.netPnl};
+    });
     const events=(data.events||[]).slice(0,10).map(e=>({at:e.at,title:e.type,detail:e.message,value:null}));
     const combined=[...rows,...events].sort((a,b)=>Number(b.at)-Number(a.at)).slice(0,15);
     $('activity').innerHTML=combined.map(r=>`<div class="trade"><div><b>${esc(r.title)}</b><small>${esc(r.detail)} · ${time(r.at)}</small></div><b class="${Number(r.value)>0?'green':Number(r.value)<0?'red':''}">${r.value==null?'':money(r.value)}</b></div>`).join('')||'<div class="empty">No signals or trades yet</div>';

@@ -108,9 +108,15 @@ function evaluateDirectionalIndicator({
   }
 
   const currentCandle = feed.currentCandle;
-  const binanceWindowOpen = Number(currentCandle?.open);
-  if (Number(currentCandle?.start) !== start || !(binanceWindowOpen > 0)
-    || currentCandle?.openSource !== 'BINANCE_KLINE') {
+  const cachedWindowOpen = feed.windowOpens?.[String(start)];
+  const liveWindowOpen = Number(currentCandle?.start) === start
+    && currentCandle?.openSource === 'BINANCE_KLINE'
+    ? currentCandle.open
+    : null;
+  const binanceWindowOpen = Number(cachedWindowOpen?.open ?? liveWindowOpen);
+  const windowOpenSource = cachedWindowOpen?.source
+    ?? (liveWindowOpen == null ? null : currentCandle?.openSource);
+  if (!(binanceWindowOpen > 0) || windowOpenSource !== 'BINANCE_KLINE') {
     return blocked('WAITING_FOR_WINDOW_OPEN', 'Waiting for the matching Binance window-start candle open.', {
       spot,
       tickAgeMs,

@@ -113,3 +113,38 @@ test('the feed preserves a Binance kline open and exposes recent tick history fo
   assert.equal(feed.currentMinuteCandle.updatedAt, now);
   assert.ok(feed.priceHistory.length > 0);
 });
+
+test('the 15-minute window opening Kline stays available after Binance rolls into the next 5m candle', async () => {
+  let now = 1_800_000_000_000;
+  const fiveMinutes = 5 * 60_000;
+  const windowStart = Math.floor(now / (15 * fiveMinutes)) * (15 * fiveMinutes);
+  now = windowStart + 60_000;
+  const feed = new BinanceTickFeed({
+    now: () => now,
+    includeTradeFlow: false,
+    fetchImpl: async (url) => {
+      const timeframe = new URL(url).searchParams.get('interval');
+      const intervalMs = timeframe === '5m' ? fiveMinutes : timeframe === '15m' ? 15 * fiveMinutes : 60 * 60_000;
+      const count = CANDLE_LOOKBACKS_FOR_TEST[timeframe];
+      return {
+        ok: true,
+        json: async () => klineRows(now, intervalMs, count).map((row) => {
+          const open = 60_000 + Number(row[0]) / 1000;
+          return [row[0], String(open), String(open + 20), String(open - 20), String(open + 5), ...row.slice(5)];
+        }),
+      };
+    },
+  });
+
+  await feed.refreshHistory();
+  const opening = feed.snapshot().windowOpens[String(windowStart)];
+  assert.ok(opening?.open > 0);
+  assert.equal(opening.source, 'BINANCE_KLINE');
+
+  now = windowStart + 6 * 60_000;
+  await feed.refreshHistory();
+  assert.equal(feed.currentCandle.start, windowStart + fiveMinutes);
+  const retained = feed.snapshot().windowOpens[String(windowStart)];
+  assert.equal(retained.open, opening.open);
+  assert.equal(retained.source, 'BINANCE_KLINE');
+});

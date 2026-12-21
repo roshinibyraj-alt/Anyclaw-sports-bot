@@ -28,6 +28,7 @@ class BinanceTickFeed {
     this.tickAt = null;
     this.currentCandle = null;
     this.currentMinuteCandle = null;
+    this.windowOpens = new Map();
     this.priceHistory = [];
     this.tickListeners = new Set();
     this.candles = [];
@@ -102,6 +103,18 @@ class BinanceTickFeed {
           && Number.isFinite(candle.closeAt)
           && candle.open > 0
           && candle.close > 0);
+        if (timeframe === '5m') {
+          for (const candle of parsed) {
+            this.windowOpens.set(candle.start, {
+              open: candle.open,
+              source: 'BINANCE_KLINE',
+              observedAt: now,
+            });
+          }
+          for (const start of this.windowOpens.keys()) {
+            if (start < now - 60 * 60 * 1000) this.windowOpens.delete(start);
+          }
+        }
         const closed = parsed.filter((candle) => candle.closeAt < now)
           .slice(-CANDLE_LOOKBACKS[timeframe]);
         return { timeframe, candles: closed, parsed, error: null };
@@ -316,6 +329,8 @@ class BinanceTickFeed {
       tickAgeMs,
       currentCandle: this.currentCandle ? { ...this.currentCandle } : null,
       currentMinuteCandle: this.currentMinuteCandle ? { ...this.currentMinuteCandle } : null,
+      windowOpens: Object.fromEntries([...this.windowOpens.entries()]
+        .map(([start, value]) => [String(start), { ...value }])),
       priceHistory: this.priceHistory.map((point) => ({ ...point })),
       candles: this.candles.map((candle) => ({ ...candle })),
       candleSets: Object.fromEntries(Object.entries(this.candleSets)

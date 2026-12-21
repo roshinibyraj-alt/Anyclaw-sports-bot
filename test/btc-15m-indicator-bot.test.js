@@ -90,23 +90,26 @@ test('15-minute configuration keeps paper-only entry, sizing, and risk rules exp
 });
 
 test('the indicator uses exact 15-minute Chainlink reference and Binance proxy data', () => {
-  const now = start + 60_000;
+  const now = start + 8 * minute;
   const minuteCandles = Array.from({ length: 30 }, (_, index) => {
     const close = 100_000 + index * 12;
     return {
-      start: start - (30 - index) * minute,
+      start: start - (22 - index) * minute,
       open: close - 8,
       high: close + 20,
       low: close - 20,
       close,
-      closeAt: start - (29 - index) * minute - 1,
+      closeAt: start - (21 - index) * minute - 1,
     };
   });
   const feed = {
     status: 'CONNECTED',
     price: 100_100,
     tickAt: now,
-    currentCandle: { start, open: 100_000, openSource: 'BINANCE_KLINE' },
+    currentCandle: { start: start + 5 * minute, open: 100_400, openSource: 'BINANCE_KLINE' },
+    windowOpens: {
+      [String(start)]: { open: 100_000, source: 'BINANCE_KLINE' },
+    },
     currentMinuteCandle: { updatedAt: now },
     priceHistory: [-25_000, -20_000, -10_000, -5_000, 0].map((delta, index) => ({
       at: now + delta,

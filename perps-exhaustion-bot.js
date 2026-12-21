@@ -16,6 +16,15 @@ const MAX_CANDLES_PER_MARKET = 64;
 const MAX_TRADES = 3000;
 const MAX_EVENTS = 250;
 const FUNDING_INTERVAL_MS = 60 * 60_000;
+const EXIT_PROFILE = Object.freeze({
+  version: 'wider-15m-v2',
+  stopAtr: 2,
+  stopEntryPercent: 0.0075,
+  profitActivationAtr: 1.5,
+  profitActivationEntryPercent: 0.006,
+  profitTrailAtr: 1,
+  profitTrailEntryPercent: 0.0045,
+});
 const STRATEGY = Object.freeze({
   id: 'anyclaw-polymarket-perps-15m-exhaustion-paper-v1',
   name: 'Polymarket perps 15-minute exhaustion model · paper',
@@ -33,7 +42,7 @@ const STRATEGY = Object.freeze({
   liveTradingEnabled: false,
   entryRule: 'Use Binance 15-minute spot candles when an active USDT pair exists; otherwise build 15-minute candles from Polymarket Perps marks. Score mean-reversion exhaustion after a directional flush, extension, and reversal evidence.',
   sizingRule: 'Each new position uses 1% of realized paper equity as margin, compounded after realized outcomes, then applies 10× leverage. A portfolio-wide gross-exposure cap blocks additional entries.',
-  exitRule: 'Volatility-adjusted protective trailing stop plus a separately armed trailing-profit exit. Fills use visible Perps order-book depth and estimated taker fees.',
+  exitRule: 'Wider 15-minute volatility exits: protective stop is max(2× ATR, 0.75% of entry); trailing profit arms at max(1.5× ATR, 0.60%) and trails by max(1× ATR, 0.45%). The 10% portfolio drawdown and cross-margin safety guards remain unchanged.',
   warning: 'This is an interpretable heuristic, not a trained or proven profitable model. Binance spot candles are signal proxies; Perps marks, books, execution simulation, and funding remain Polymarket data. Pairs without a Binance USDT spot market need live mark warm-up.',
 });
 
@@ -104,6 +113,20 @@ function initialState(now = Date.now()) {
 function safeNumber(value, fallback = null) {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
+}
+
+function exitDistances(entryPrice, atr) {
+  return {
+    stopDistance: Math.max(atr * EXIT_PROFILE.stopAtr, entryPrice * EXIT_PROFILE.stopEntryPercent),
+    profitActivation: Math.max(
+      atr * EXIT_PROFILE.profitActivationAtr,
+      entryPrice * EXIT_PROFILE.profitActivationEntryPercent,
+    ),
+    profitTrailDistance: Math.max(
+      atr * EXIT_PROFILE.profitTrailAtr,
+      entryPrice * EXIT_PROFILE.profitTrailEntryPercent,
+    ),
+  };
 }
 
 function instrumentLeverageAt(instrument, notional) {
@@ -282,9 +305,51 @@ class PerpsExhaustionBot {
       this.state.status = 'starting';
       this.state.statusMessage = 'Restored paper positions and 15-minute candle history; reconnecting to Perps data.';
     }
+    this.refreshOpenPositionExitProfile();
     this.state.persistence.enabled = Boolean(this.store);
     await this.persist();
     return this;
+  }
+
+  refreshOpenPositionExitProfile() {
+    const now = this.clock();
+    let updated = 0;
+    for (const position of this.state.positions) {
+      if (position.status !== 'OPEN' || position.exitProfileVersion === EXIT_PROFILE.version) continue;
+      const entryPrice = Number(position.entryPrice);
+      const storedAtr = Number(position.atrAtEntry);
+      const legacyStop = Number(position.stopDistance);
+      const atr = Number.isFinite(storedAtr) && storedAtr > 0
+        ? storedAtr
+        : Number.isFinite(legacyStop) && legacyStop > 0 ? legacyStop / 1.25 : null;
+      if (!(entryPrice > 0) || !(atr > 0)) continue;
+
+      Object.assign(position, exitDistances(entryPrice, atr));
+      const sign = directionSign(position.direction);
+      const bestFavorableMark = Number(position.bestFavorableMark) || entryPrice;
+      position.trailingProfitArmed = sign * (bestFavorableMark - entryPrice)
+        >= position.profitActivation;
+      position.activeStopPrice = sign > 0
+        ? Math.max(
+          entryPrice - position.stopDistance,
+          bestFavorableMark - position.stopDistance,
+        )
+        : Math.min(
+          entryPrice + position.stopDistance,
+          bestFavorableMark + position.stopDistance,
+        );
+      position.exitProfileVersion = EXIT_PROFILE.version;
+      position.exitProfileUpdatedAt = now;
+      updated += 1;
+    }
+    if (updated > 0) {
+      this.log(
+        'EXIT_PROFILE_UPDATED',
+        `Widened exit distances on ${updated} open paper position${updated === 1 ? '' : 's'}; history and account balance were preserved.`,
+        { count: updated, version: EXIT_PROFILE.version },
+      );
+    }
+    return updated;
   }
 
   log(type, message, data = null) {
@@ -822,9 +887,8 @@ class PerpsExhaustionBot {
       this.blockSignal(signal, 'The actual sweep exceeded the pair margin or portfolio exposure budget.');
       return;
     }
-    const stopDistance = Math.max(model.atr * 1.25, fill.averagePrice * 0.004);
-    const profitActivation = Math.max(model.atr * 0.9, fill.averagePrice * 0.004);
-    const profitTrailDistance = Math.max(model.atr * 0.6, fill.averagePrice * 0.003);
+    const distances = exitDistances(fill.averagePrice, model.atr);
+    const { stopDistance, profitActivation, profitTrailDistance } = distances;
     const position = {
       id: `position-${instrument.id}-${signal.candleStart}`,
       strategyId: STRATEGY.id,
@@ -853,6 +917,7 @@ class PerpsExhaustionBot {
       stopDistance,
       profitActivation,
       profitTrailDistance,
+      exitProfileVersion: EXIT_PROFILE.version,
       trailingProfitArmed: false,
       activeStopPrice: signal.direction === 'LONG'
         ? fill.averagePrice - stopDistance : fill.averagePrice + stopDistance,

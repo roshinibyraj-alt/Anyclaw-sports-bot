@@ -104,8 +104,101 @@ test('first paper entry compounds 1% equity into $100 notional at 10x', async ()
   assert.equal(position.marginAtEntry, 10);
   assert.ok(Math.abs(position.entryNotional - 100) < 0.001);
   assert.equal(position.leverage, 10);
+  assert.equal(position.stopDistance, 2);
+  assert.equal(position.profitActivation, 1.5);
+  assert.equal(position.profitTrailDistance, 1);
+  assert.equal(position.exitProfileVersion, 'wider-15m-v2');
   assert.ok(bot.state.account.cash < 1000);
   assert.equal(bot.state.account.startingCapital, 1000);
+});
+
+test('startup widens open-position exits without resetting the ledger', async () => {
+  const sourceBot = createBot();
+  sourceBot.state.account.cash = 987.65;
+  sourceBot.state.account.realizedPnl = -12.35;
+  sourceBot.state.positions = [
+    {
+      id: 'open-legacy',
+      instrumentId: 6,
+      symbol: 'BTC-USD',
+      direction: 'LONG',
+      status: 'OPEN',
+      quantity: 1,
+      entryPrice: 100,
+      entryNotional: 100,
+      atrAtEntry: 1,
+      stopDistance: 1.25,
+      profitActivation: 0.9,
+      profitTrailDistance: 0.6,
+      bestFavorableMark: 101,
+      trailingProfitArmed: true,
+    },
+    {
+      id: 'open-short-legacy',
+      instrumentId: 6,
+      symbol: 'BTC-USD',
+      direction: 'SHORT',
+      status: 'OPEN',
+      quantity: 1,
+      entryPrice: 100,
+      entryNotional: 100,
+      atrAtEntry: 1,
+      stopDistance: 1.25,
+      profitActivation: 0.9,
+      profitTrailDistance: 0.6,
+      bestFavorableMark: 98,
+      trailingProfitArmed: true,
+    },
+    {
+      id: 'closed-history',
+      status: 'CLOSED',
+      netPnl: -3.21,
+      exitReason: 'TRAILING_STOP_LOSS',
+    },
+  ];
+  const saved = structuredClone(sourceBot.state);
+  let persisted = null;
+  const restored = new PerpsExhaustionBot({
+    api: {},
+    store: {
+      load: async () => structuredClone(saved),
+      save: async (state) => { persisted = structuredClone(state); },
+    },
+    clock: () => now,
+  });
+
+  await restored.initialize();
+
+  const [open, short, closed] = restored.state.positions;
+  assert.equal(open.stopDistance, 2);
+  assert.equal(open.profitActivation, 1.5);
+  assert.equal(open.profitTrailDistance, 1);
+  assert.equal(open.trailingProfitArmed, false);
+  assert.equal(open.activeStopPrice, 99);
+  assert.equal(open.exitProfileVersion, 'wider-15m-v2');
+  assert.equal(short.stopDistance, 2);
+  assert.equal(short.trailingProfitArmed, true);
+  assert.equal(short.activeStopPrice, 100);
+  assert.equal(closed.netPnl, -3.21);
+  assert.equal(restored.state.account.cash, 987.65);
+  assert.equal(restored.state.account.realizedPnl, -12.35);
+  assert.equal(persisted.account.cash, 987.65);
+  assert.equal(persisted.events[0].type, 'EXIT_PROFILE_UPDATED');
+  assert.equal(persisted.events[0].data.count, 2);
+
+  const secondRestore = new PerpsExhaustionBot({
+    api: {},
+    store: {
+      load: async () => structuredClone(persisted),
+      save: async (state) => { persisted = structuredClone(state); },
+    },
+    clock: () => now,
+  });
+  await secondRestore.initialize();
+  assert.equal(
+    secondRestore.state.events.filter((event) => event.type === 'EXIT_PROFILE_UPDATED').length,
+    1,
+  );
 });
 
 test('closed exit rows report full-position net while retaining the exit-leg result', async () => {

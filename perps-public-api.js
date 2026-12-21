@@ -48,8 +48,8 @@ class PerpsPublicApi {
     return this.get('/v1/info/instruments');
   }
 
-  book(instrumentId) {
-    return this.get(`/v1/info/book?instrument_id=${encodeURIComponent(instrumentId)}&depth=100`);
+  book(instrumentId, depth = 100) {
+    return this.get(`/v1/info/book?instrument_id=${encodeURIComponent(instrumentId)}&depth=${encodeURIComponent(depth)}`);
   }
 
   fees() {

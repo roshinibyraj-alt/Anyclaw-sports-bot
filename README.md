@@ -1,29 +1,39 @@
-# Anyclaw BTC 15-Minute Indicator Paper Bot
+# Anyclaw Polymarket Perps 15-Minute Exhaustion Model
 
-This service runs a paper-only weighted BTC directional indicator on Polymarket's 15-minute UP/DOWN markets. The main account keeps the existing Anyclaw ledger. Five isolated shadow accounts apply entry delays of two through six minutes.
+This service paper-trades cross-margin Polymarket perpetuals. It does not sign transactions or submit live orders.
 
-## Main strategy
+## Strategy
 
-- Use the exact Polymarket Chainlink BTC/USD opening reference for each 15-minute market. Block entries if that reference is absent, stale, or does not match the market start.
-- Use public Binance BTCUSDT aggregate trades and one-minute candles as spot and technical-indicator proxies. Binance is not the Chainlink settlement feed.
-- Score six inputs: intrabar momentum (25), probability acceleration (25), volume pressure (20), trend alignment (15), RSI momentum (10), and breakout confirmation (5).
-- Require the weighted indicator side to agree with modeled settlement probability above 50%. The probability model is an approximation, not a calibrated win rate.
-- A fresh signal is the first qualified side or a change to the opposite side. Persistent same-side ticks do not create duplicate entries; an opposite-side signal may create another entry within that window.
-- Subtract a five-point uncertainty haircut. Sweep visible asks only where conservative probability exceeds the ask plus actual taker fees, and where ask price is no higher than `$0.99`.
-- Budget 1% of that account's available paper cash per fresh signal, including fees. Limit each account's unresolved exposure to `$250`. Respect visible depth and cancel any unfilled remainder.
-- Hold filled positions until official market resolution. The service does not place live orders.
+- Discover perpetual instruments dynamically from Polymarket's public Perps instrument endpoint. The scanner displays all perpetuals and only considers contracts that support cross margin, are not close-only or post-only, and support 10× at the planned notional.
+- Poll the public Perps tickers endpoint every two seconds and construct 15-minute candles from mark-price snapshots. The API routes used here do not provide verified historical 15-minute candles, so the model waits for nine complete candles before it can signal.
+- Score an opposite-direction setup from a directional flush, ATR-normalized extension, rejection wick or reversal close, momentum slowdown, RSI, open-interest change, and funding context. A signal requires at least 70/100 plus both a 1.5 ATR directional move and reversal evidence. The score is a transparent heuristic, not a trained probability or proven profitable strategy.
+- Enter at the next available evaluation after a completed candle. Hold one position per pair; do not pyramid or reverse while that position remains open.
+- Allocate 1% of realized paper equity as margin for each new pair, compound that allocation from realized results, and apply 10× leverage. The default portfolio gross-notional cap is 2× equity; a 10% peak-to-trough drawdown halts new entries and tries to flatten open positions.
+- Use Polymarket order-book depth for paper fills, with a 25-basis-point execution cap and the public taker-fee schedule. When a category has no live fee row, the dashboard labels the tier-zero fee estimate. Funding is estimated from public ticker rates and settlement times.
+- Use an ATR-based protective trailing stop and a separately armed trailing-profit exit. The public mark triggers the exit; visible order-book depth determines the simulated fill. Partial exits remain open and retry on later fresh books.
 
-## Shadow accounts and history
+## Account and history
 
-Each shadow uses the same indicator, probability gate, fee-aware execution model, and sizing rules as the main strategy. It skips signals in the first 2, 3, 4, 5, or 6 minutes of each market, respectively. Signals skipped during a delay are not queued. Each shadow ledger starts with the main account's available cash at rollout and remains independent from the main account and other shadows.
+The new paper account starts at $1,000. Each position starts with a $10 margin allocation and about $100 notional at 10×, before fees and slippage. The allocation increases or decreases with realized account equity; unrealized P&L does not change the next entry allocation.
 
-The main paper balance, positions, trades, equity history, and reset marker are preserved during strategy migration. Unknown live position marks are recorded as gaps rather than zero values.
+The new strategy uses `anyclaw-perps-exhaustion-15m-ledger-v1.json` on the persistent data volume. It does not overwrite or import the previous BTC binary-market ledger. Existing binary paper positions remain in that old ledger and are not resolved by the perps scanner.
+
+## Data and limitations
+
+- Public instrument metadata provides category, margin eligibility, leverage tiers, minimum notional, quantity precision, and funding information.
+- Public tickers provide the live mark, open interest, long/short counts, funding rate, and next funding time.
+- Public order books are fetched only for new entries and triggered exits; there is no live order submission.
+- The current fee endpoint may omit some categories. Unsupported fee categories block entry unless an explicitly documented fallback is available.
+- Because the service cannot backfill perps 15-minute OHLC history through the endpoints used, every pair needs about 2¼ hours of complete live candle data before its first eligible signal. Gaps reset that pair's warm-up.
+- The cross-margin maintenance calculation is an estimate, not Polymarket's guaranteed liquidation formula. Paper results do not predict future returns.
 
 ## Dashboard and operation
 
-The mobile-first dashboard shows the active 15-minute market, CLOB prices, Binance proxy freshness, Chainlink opening reference, the indicator output, open positions, main P&L, and all five shadow-account summaries. It refreshes from `/api/state` every second. `/api/healthz` reports service health.
+The mobile-first dashboard shows equity, realized and floating P&L, open positions, stops, trailing-profit status, market eligibility, model scores, feed freshness, and recent activity.
 
 - `npm start` starts the service.
-- `npm test` runs the tests.
+- `npm test` runs the full test suite.
+- `/api/state` and `/api/snapshot` expose read-only paper state.
+- `/api/healthz` reports application and feed health.
 
-Public data only; no wallet credentials or signing keys are used.
+No API keys, wallet credentials, or private signing secrets are required.

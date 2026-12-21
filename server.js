@@ -4,7 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'btc-15m-indicator-dashboard.html'));
+const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'perps-exhaustion-dashboard.html'));
 
 function sendJson(response, status, body) {
   response.writeHead(status, {
@@ -18,22 +18,25 @@ function sendJson(response, status, body) {
 function startServer(bot, port, { listen = true } = {}) {
   const server = http.createServer((request, response) => {
     const pathname = new URL(request.url, 'http://localhost').pathname;
-    if (pathname === '/api/healthz') {
+    if (request.method === 'GET' && ['/api/health', '/api/healthz'].includes(pathname)) {
       const state = bot.snapshot();
-      const healthy = ['running', 'running_with_warnings'].includes(state.status);
+      const healthy = state.status !== 'error';
       sendJson(response, healthy ? 200 : 503, {
         ok: healthy,
-        mode: state.mode,
+        mode: 'PAPER ONLY',
         status: state.status,
         now: state.now,
+        strategyId: state.strategy?.id,
+        feedStatus: state.feed?.status,
+        liveOrderSubmission: false,
       });
       return;
     }
-    if (pathname === '/api/state') {
+    if (request.method === 'GET' && ['/api/state', '/api/snapshot'].includes(pathname)) {
       sendJson(response, 200, bot.snapshot());
       return;
     }
-    if (pathname === '/' || pathname === '/index.html') {
+    if (request.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
       response.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -41,6 +44,10 @@ function startServer(bot, port, { listen = true } = {}) {
         'Referrer-Policy': 'no-referrer',
       });
       response.end(INDEX_HTML);
+      return;
+    }
+    if (pathname.startsWith('/api/')) {
+      sendJson(response, 405, { error: 'Only read-only paper status endpoints are available.' });
       return;
     }
     response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });

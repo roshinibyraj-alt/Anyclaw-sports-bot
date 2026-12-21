@@ -1,0 +1,162 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const PerpsExhaustionBot = require('../perps-exhaustion-bot');
+
+const now = 1_800_000_000_000;
+
+function instrument(overrides = {}) {
+  return {
+    id: 6,
+    symbol: 'BTC-USD',
+    baseAsset: 'BTC',
+    category: 'crypto',
+    instrumentType: 'perpetual',
+    closeOnly: false,
+    postOnly: false,
+    isolatedOnly: false,
+    minNotional: 10,
+    maxMarketNotional: 1_000_000,
+    maxLeverage: 50,
+    riskTiers: [{ lower_bound: '0', max_leverage: 50 }],
+    quantityDecimals: 5,
+    priceDecimals: 1,
+    fundingInterval: '1h',
+    fundingMultiplier: 1,
+    liquidationFee: 0.01,
+    feeOverride: null,
+    unsupportedReason: null,
+    ...overrides,
+  };
+}
+
+function createBot() {
+  const api = {
+    book: async (instrumentId) => ({
+      instrument_id: instrumentId,
+      timestamp: now,
+      sequence: 1,
+      bids: [[99.9, 10]],
+      asks: [[100, 10]],
+    }),
+  };
+  const bot = new PerpsExhaustionBot({ api, clock: () => now });
+  const row = instrument();
+  bot.instrumentById.set(String(row.id), row);
+  bot.state.universe = [{
+    ...row,
+    eligible: true,
+    liveStatus: 'LIVE',
+  }];
+  bot.state.tickers['6'] = {
+    instrumentId: 6,
+    symbol: 'BTC-USD',
+    mark: 100,
+    indexPrice: 100,
+    openInterest: 10,
+    fundingRate: 0,
+    nextFundingAt: now + 3_600_000,
+    at: now,
+    receivedAt: now,
+    stale: false,
+  };
+  bot.state.fees.schedules = [{
+    instrument_type: 'perpetual',
+    category: 'crypto',
+    taker_fee_rate: '0.0005',
+    tiers: [{ min_volume_30d: '0', taker_fee_rate: '0.0005' }],
+  }];
+  return bot;
+}
+
+test('only cross-margin contracts with 10x support are eligible', () => {
+  const crossEligible = instrument();
+  assert.equal(PerpsExhaustionBot.isCrossTradable(crossEligible), null);
+  assert.match(PerpsExhaustionBot.isCrossTradable(instrument({ isolatedOnly: true })), /isolated margin/);
+  assert.match(PerpsExhaustionBot.isCrossTradable(instrument({
+    maxLeverage: 5,
+    riskTiers: [{ lower_bound: '0', max_leverage: 5 }],
+  })), /does not support 10×/);
+});
+
+test('first paper entry compounds 1% equity into $100 notional at 10x', async () => {
+  const bot = createBot();
+  const signal = {
+    id: 'signal-6-1',
+    symbol: 'BTC-USD',
+    instrumentId: 6,
+    direction: 'LONG',
+    candleStart: 1,
+    score: 75,
+    reason: 'Test exhaustion signal',
+    status: 'SIGNAL',
+  };
+  await bot.openPosition({
+    instrument: bot.instrumentById.get('6'),
+    signal,
+    ticker: bot.state.tickers['6'],
+    model: { atr: 1 },
+  }, now);
+  const position = bot.state.positions[0];
+  assert.equal(signal.status, 'ENTERED');
+  assert.equal(position.direction, 'LONG');
+  assert.equal(position.marginAtEntry, 10);
+  assert.ok(Math.abs(position.entryNotional - 100) < 0.001);
+  assert.equal(position.leverage, 10);
+  assert.ok(bot.state.account.cash < 1000);
+  assert.equal(bot.state.account.startingCapital, 1000);
+});
+
+test('a 15-minute candle is accepted only after full-window snapshot coverage', () => {
+  const bot = createBot();
+  const row = bot.instrumentById.get('6');
+  const start = 1_800_000_000_000;
+  let closed = null;
+  for (let index = 0; index < 37; index += 1) {
+    const at = start + 1000 + index * 24_900;
+    closed = bot.ingestTicker(row, {
+      instrumentId: row.id,
+      mark: 100 + index / 100,
+      openInterest: 10,
+      fundingRate: 0,
+      at,
+    }) || closed;
+  }
+  assert.equal(closed, null);
+  closed = bot.ingestTicker(row, {
+    instrumentId: row.id,
+    mark: 101,
+    openInterest: 10,
+    fundingRate: 0,
+    at: start + 15 * 60_000 + 1000,
+  });
+  assert.ok(closed);
+  assert.equal(closed.complete, true);
+  assert.equal(bot.state.candles['6'].length, 1);
+});
+
+test('entry is blocked when public fee data does not cover a category', async () => {
+  const bot = createBot();
+  const row = instrument({ category: 'pre_ipo' });
+  bot.instrumentById.set(String(row.id), row);
+  bot.state.universe[0] = { ...row, eligible: true, liveStatus: 'LIVE' };
+  const signal = {
+    id: 'signal-preipo',
+    symbol: row.symbol,
+    instrumentId: row.id,
+    direction: 'LONG',
+    candleStart: 2,
+    score: 80,
+    reason: 'Test',
+    status: 'SIGNAL',
+  };
+  await bot.openPosition({
+    instrument: row,
+    signal,
+    ticker: { ...bot.state.tickers['6'], instrumentId: row.id },
+    model: { atr: 1 },
+  }, now);
+  assert.equal(signal.status, 'BLOCKED');
+  assert.match(signal.blockReason, /fee estimate/);
+});

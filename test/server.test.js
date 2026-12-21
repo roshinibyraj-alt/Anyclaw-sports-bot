@@ -7,7 +7,7 @@ const startServer = require('../server');
 test('state endpoint returns the current paper strategy without caching', async (t) => {
   const expected = {
     mode: 'PAPER ONLY',
-    strategy: { id: 'polymarket-btc-5m-limit-70-tp-99-flat-200-v1' },
+    strategy: { id: 'polymarket-perps-15m-exhaustion-paper-v1' },
     status: 'running',
   };
   const server = startServer({ snapshot: () => expected }, 0);
@@ -21,50 +21,71 @@ test('state endpoint returns the current paper strategy without caching', async 
 
 test('health endpoint reports a running paper service without secrets', async (t) => {
   const server = startServer({
-    snapshot: () => ({ mode: 'PAPER ONLY', status: 'running', now: 123 }),
+    snapshot: () => ({
+      mode: 'PAPER ONLY',
+      status: 'running',
+      now: 123,
+      strategy: { id: 'polymarket-perps-15m-exhaustion-paper-v1' },
+      feed: { status: 'connected' },
+    }),
   }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/healthz`);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
-    ok: true, mode: 'PAPER ONLY', status: 'running', now: 123,
+    ok: true,
+    mode: 'PAPER ONLY',
+    status: 'running',
+    now: 123,
+    strategyId: 'polymarket-perps-15m-exhaustion-paper-v1',
+    feedStatus: 'connected',
+    liveOrderSubmission: false,
   });
 });
 
-test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
+test('health endpoint treats normal paper warm-up as healthy', async (t) => {
   const server = startServer({
-    snapshot: () => ({ mode: 'PAPER ONLY', status: 'waiting', now: 123 }),
+    snapshot: () => ({
+      mode: 'PAPER ONLY',
+      status: 'waiting',
+      now: 123,
+      strategy: { id: 'polymarket-perps-15m-exhaustion-paper-v1' },
+      feed: { status: 'warming' },
+    }),
   }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/healthz`);
-  assert.equal(response.status, 503);
+  assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
-    ok: false, mode: 'PAPER ONLY', status: 'waiting', now: 123,
+    ok: true,
+    mode: 'PAPER ONLY',
+    status: 'waiting',
+    now: 123,
+    strategyId: 'polymarket-perps-15m-exhaustion-paper-v1',
+    feedStatus: 'warming',
+    liveOrderSubmission: false,
   });
 });
 
-test('dashboard shows the 15-minute indicator, independent shadows, and responsive mobile layout', async (t) => {
+test('dashboard shows perps paper strategy, risk details, and mobile layout', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC 15-minute indicator/);
-  assert.match(html, /Delayed-entry shadow accounts/);
-  assert.match(html, /renderCurve/);
-  assert.match(html, /Chainlink opening reference/);
-  assert.match(html, /Current-window signal attempts/);
-  assert.match(html, /Recent settled trades/);
-  assert.match(html, /Independent ledgers/);
-  assert.match(html, /Binance BTCUSDT is not Chainlink settlement data|BTCUSDT spot proxy/);
-  assert.match(html, /PAPER ONLY/);
+  assert.match(html, /Perps exhaustion model/);
+  assert.match(html, /1% of realized equity as margin/);
+  assert.match(html, /10× leverage/);
+  assert.match(html, /trailing-profit state/);
+  assert.match(html, /builds candles from public live Polymarket mark snapshots/);
+  assert.match(html, /open paper positions are not migrated or settled/);
   assert.match(html, /api\/state/);
-  assert.match(html, /viewport-fit=cover/);
-  assert.match(html, /setInterval\(load,1000\)/);
-  assert.doesNotMatch(html, /resting limit|Main strategy|Opposite strategy|round recovery target/i);
+  assert.match(html, /viewport/);
+  assert.match(html, /setInterval\(poll,2000\)/);
+  assert.doesNotMatch(html, /order signing|connect wallet|live trading/i);
 });
 
 test('unknown dashboard paths still return 404', async (t) => {

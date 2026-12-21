@@ -3,100 +3,66 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
-const {
-  Btc15mIndicatorBot,
-  STRATEGY,
-  HISTORY_RESET_REQUEST_ID,
-  PAPER_LEDGER_FILENAME,
-} = require('./btc-15m-indicator-bot');
+const { PerpsPublicApi } = require('./perps-public-api');
+const PerpsExhaustionBot = require('./perps-exhaustion-bot');
 const startServer = require('./server');
 
-async function archivePreviousLedger(previousPath, requestId = HISTORY_RESET_REQUEST_ID) {
-  try {
-    const contents = await fs.promises.readFile(previousPath, 'utf8');
-    const saved = JSON.parse(contents);
-    const oldState = saved?.state || saved;
-    const previousPositions = Array.isArray(oldState?.positions) ? oldState.positions : [];
-    const archivePath = `${previousPath}.archive-${requestId}`;
-    try {
-      await fs.promises.copyFile(previousPath, archivePath, fs.constants.COPYFILE_EXCL);
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-    }
-    return {
-      requestId,
-      archived: true,
-      archiveName: path.basename(archivePath),
-      previousStrategyId: oldState?.strategyId || null,
-      previousTradeCount: Array.isArray(oldState?.trades) ? oldState.trades.length : 0,
-      previousTradeCounter: Number(oldState?.tradeCounter) || 0,
-      previousPositionRecordCount: previousPositions.length,
-      previousOpenPositionCount: previousPositions.length,
-      previousCash: Number(oldState?.account?.cash) || 0,
-      at: Date.now(),
-    };
-  } catch (error) {
-    if (error.code === 'ENOENT') {
-      return {
-        requestId,
-        archived: false,
-        archiveName: null,
-        previousStrategyId: null,
-        previousTradeCount: 0,
-        previousTradeCounter: 0,
-        previousPositionRecordCount: 0,
-        previousOpenPositionCount: 0,
-        previousCash: null,
-        at: Date.now(),
-        note: 'No legacy ledger was present at reset time.',
-      };
-    }
-    throw new Error(`Could not archive the previous paper ledger: ${error.message || String(error)}`);
-  }
+async function archivePreviousLedger(sourcePath, requestId = 'paper-ledger-archive') {
+  const resolvedPath = path.resolve(sourcePath);
+  const previous = JSON.parse(await fs.promises.readFile(resolvedPath, 'utf8'));
+  const state = previous.state || previous;
+  const trades = Array.isArray(state.trades) ? state.trades : [];
+  const positions = Array.isArray(state.positions) ? state.positions : [];
+  const archiveName = `${path.basename(resolvedPath)}.archive-${String(requestId).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  const archivePath = path.join(path.dirname(resolvedPath), archiveName);
+  await fs.promises.copyFile(resolvedPath, archivePath, fs.constants.COPYFILE_EXCL);
+  return {
+    archived: true,
+    archiveName,
+    previousTradeCount: trades.length,
+    previousOpenPositionCount: positions.length,
+    previousPositionRecordCount: positions.length,
+    previousCash: Number(state.account?.cash) || 0,
+    requestId,
+  };
 }
 
 async function startApplication({
   env = process.env,
   port = Number(env.PORT || 8080),
+  api = null,
   store = null,
   bot = null,
-  marketData = null,
-  indicator = null,
-  binanceFeed = null,
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
-    throw new Error('Safety stop: the BTC binary strategy is paper-only; LIVE_TRADING must not be enabled.');
+    throw new Error('Safety stop: paper-only; LIVE_TRADING must not be enabled.');
   }
-
   const railwayRuntime = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID);
-  const configuredPath = env.PAPER_LEDGER_PATH || env.PERPS_COPY_LEDGER_PATH;
-  const stateDir = railwayRuntime
-    ? '/data'
-    : (configuredPath ? path.dirname(configuredPath) : (env.BOT_STATE_DIR || path.join(__dirname, '.data')));
-  const resolvedStore = store || new PaperLedgerStore(
-    path.join(stateDir, PAPER_LEDGER_FILENAME),
-  );
-  if (railwayRuntime && !fs.existsSync(stateDir)) {
-    throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
-  }
-
-  const resolvedBot = bot || new Btc15mIndicatorBot({
-    marketData: marketData || undefined,
-    indicator: indicator || undefined,
-    binanceFeed: binanceFeed || undefined,
-    store: resolvedStore,
+  const stateDir = path.resolve(env.DATA_DIR || (railwayRuntime
+    ? '/data' : (env.BOT_STATE_DIR || path.join(__dirname, '.data'))));
+  await fs.promises.mkdir(stateDir, { recursive: true });
+  const ledgerPath = path.resolve(env.PERPS_EXHAUSTION_LEDGER_PATH
+    || path.join(stateDir, 'anyclaw-perps-exhaustion-15m-ledger-v1.json'));
+  const resolvedStore = store || new PaperLedgerStore(ledgerPath);
+  const resolvedApi = api || new PerpsPublicApi({
+    baseUrl: env.POLYMARKET_PERPS_API_URL || undefined,
   });
-  await resolvedBot.initialize();
-  resolvedBot.start();
-  const server = startServer(resolvedBot, port, { listen });
+  const resolvedBot = bot || new PerpsExhaustionBot({
+    api: resolvedApi,
+    store: resolvedStore,
+    pollIntervalMs: Number(env.PERPS_SCAN_INTERVAL_MS || 2000),
+  });
 
-  console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
-  console.log(`[paper-state] preserving and extending the paper ledger ${resolvedStore.filePath}`);
+  await resolvedBot.initialize();
+  const server = startServer(resolvedBot, port, { listen });
+  resolvedBot.start();
+  console.log(`MODE: PAPER ONLY — ${PerpsExhaustionBot.STRATEGY.name}; no live order submission.`);
+  console.log(`[paper-state] dedicated ledger ${ledgerPath}; existing binary-market history remains separate.`);
 
   const shutdown = async () => {
     try {
-      await resolvedBot.stopAndFlush();
+      await resolvedBot.stop();
     } catch (error) {
       console.error(`[paper-state] final save failed: ${error.message || String(error)}`);
     }
@@ -110,9 +76,9 @@ async function startApplication({
 
 if (require.main === module) {
   startApplication().catch((error) => {
-    console.error('Fatal startup error:', error);
+    console.error('Fatal perps exhaustion startup error:', error);
     process.exit(1);
   });
 }
 
-module.exports = { startApplication, archivePreviousLedger };
+module.exports = { archivePreviousLedger, startApplication };

@@ -1,8 +1,8 @@
 {
-  "name": "anyclaw-polymarket-btc-15m-indicator-paper",
+  "name": "anyclaw-polymarket-perps-15m-exhaustion-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 15-minute directional indicator with five isolated delayed-entry shadow accounts.",
+  "description": "Paper-only all-market Polymarket perpetuals 15-minute exhaustion model.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

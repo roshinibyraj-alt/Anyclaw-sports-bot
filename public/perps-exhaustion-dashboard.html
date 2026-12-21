@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1018">
+  <title>Polymarket Perps Exhaustion Model</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b1018;--panel:#121a25;--panel2:#172231;--line:#263446;--text:#edf3fb;--muted:#94a4b8;--green:#4ee0aa;--red:#ff7585;--amber:#ffc66e;--blue:#83baff}
+    *{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#0b1018 0,#0d1420 45%,#0b1018 100%);color:var(--text);font:14px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    main{width:min(1100px,100%);margin:auto;padding:18px 14px 42px}.top{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin:6px 0 18px}
+    h1{font-size:22px;line-height:1.15;letter-spacing:-.035em;margin:0 0 7px}.sub,.muted{color:var(--muted)}.sub{font-size:12px}.badge{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel2);padding:6px 9px;border-radius:99px;font-size:11px;font-weight:700;white-space:nowrap}
+    .dot{width:7px;height:7px;border-radius:50%;background:var(--amber)}.dot.good{background:var(--green)}.dot.bad{background:var(--red)}
+    .notice{border:1px solid #27415e;background:#101e2e;border-radius:13px;padding:12px 14px;margin-bottom:14px;color:#c5d8ee;font-size:12px}.notice strong{color:#fff}
+    .risk{border-color:#654f29;background:#241d12;color:#ffe1a9}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+    .card,.section{background:linear-gradient(160deg,rgba(23,34,49,.96),rgba(17,25,37,.96));border:1px solid var(--line);border-radius:15px}
+    .metric{padding:14px}.metric label{display:block;color:var(--muted);font-size:11px;margin-bottom:8px}.metric strong{display:block;font-variant-numeric:tabular-nums;font-size:20px;letter-spacing:-.025em}.metric small{display:block;color:var(--muted);font-size:10px;margin-top:5px}
+    .green{color:var(--green)!important}.red{color:var(--red)!important}.amber{color:var(--amber)!important}
+    .section{padding:15px;margin:12px 0}.sectionHead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}.sectionHead h2{font-size:15px;margin:0 0 3px}.sectionHead p{font-size:11px;color:var(--muted);margin:0}
+    .positionList{display:grid;gap:9px}.position,.market{border:1px solid var(--line);background:rgba(8,13,20,.45);border-radius:12px;padding:12px}
+    .positionTop,.marketTop{display:flex;align-items:center;justify-content:space-between;gap:12px}.symbol{font-size:14px;font-weight:800;letter-spacing:.01em}.side{font-size:10px;font-weight:800;padding:4px 7px;border-radius:7px;background:#19382f;color:var(--green)}.side.short{background:#3e2029;color:var(--red)}
+    .positionStats,.marketStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:10px}.stat span{display:block;font-size:9px;color:var(--muted);margin-bottom:3px}.stat b{font-size:11px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+    .toolbar{display:flex;gap:8px;align-items:center;margin:10px 0}.toolbar input,.toolbar select{min-width:0;border:1px solid var(--line);background:#0c131d;color:var(--text);border-radius:9px;padding:9px 10px;font:inherit;font-size:12px}.toolbar input{flex:1}
+    .marketList{display:grid;gap:8px}.market{padding:11px}.marketTop{align-items:flex-start}.score{font-size:11px;font-weight:800;color:var(--blue);white-space:nowrap}.signal{font-size:10px;color:var(--muted);margin-top:3px}
+    .progress{height:4px;background:#273447;border-radius:5px;overflow:hidden;margin-top:10px}.progress i{display:block;height:100%;background:linear-gradient(90deg,#548ee8,#56ddb0);border-radius:5px}
+    .barWrap{height:145px;position:relative}.barWrap canvas{width:100%;height:100%}.empty{padding:16px;text-align:center;color:var(--muted);font-size:12px;border:1px dashed var(--line);border-radius:11px}
+    .list{display:grid;gap:7px}.trade{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid rgba(38,52,70,.7)}.trade:last-child{border:0}.trade b{font-size:11px}.trade small{display:block;color:var(--muted);font-size:10px;margin-top:2px}
+    .foot{font-size:10px;color:var(--muted);line-height:1.5}.hidden{display:none!important}
+    @media(max-width:720px){main{padding:14px 11px 34px}.top{margin-top:2px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.metric{padding:12px}.metric strong{font-size:18px}.positionStats,.marketStats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.section{padding:12px;margin:10px 0}.toolbar{flex-wrap:wrap}.toolbar input{flex-basis:100%}.toolbar select{flex:1}.badge{font-size:10px}.barWrap{height:125px}}
+    @media(max-width:380px){h1{font-size:20px}.metric strong{font-size:16px}.positionStats,.marketStats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  </style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div><h1>Perps exhaustion model</h1><div id="updated" class="sub">Connecting to Polymarket Perps…</div></div>
+    <div id="statusBadge" class="badge"><i class="dot"></i><span>Starting</span></div>
+  </header>
+  <div class="notice"><strong>Paper simulation only.</strong> Each pair uses 1% of realized equity as margin, then 10× leverage. Starting demo equity is $1,000. No wallet, signing key, or live order route is used.</div>
+  <div class="notice">The previous BTC binary-market ledger remains separate on the data volume. Its open paper positions are not migrated or settled by this perps strategy.</div>
+  <div id="haltNotice" class="notice risk hidden"></div>
+  <section class="grid">
+    <article class="card metric"><label>Paper equity</label><strong id="equity">—</strong><small id="equityNote">Waiting for fresh marks</small></article>
+    <article class="card metric"><label>Net realized P&amp;L</label><strong id="realized">—</strong><small id="fees">Fees and funding included</small></article>
+    <article class="card metric"><label>Open positions</label><strong id="openCount">0</strong><small id="exposure">Gross exposure —</small></article>
+    <article class="card metric"><label>15-minute markets</label><strong id="eligibleCount">—</strong><small id="universeNote">Loading eligible pairs</small></article>
+  </section>
+  <section class="section">
+    <div class="sectionHead"><div><h2>Open positions</h2><p>Mark-to-market P&amp;L, stop level, and trailing-profit state</p></div></div>
+    <div id="positions" class="positionList"><div class="empty">No open positions</div></div>
+  </section>
+  <section class="section">
+    <div class="sectionHead"><div><h2>Paper equity curve</h2><p>Realized account balance plus available mark-to-market updates</p></div><span id="drawdown" class="badge">Drawdown —</span></div>
+    <div class="barWrap"><canvas id="equityChart" aria-label="Paper equity curve"></canvas></div>
+  </section>
+  <section class="section">
+    <div class="sectionHead"><div><h2>Perpetual market scan</h2><p id="scanSummary">Model is building complete 15-minute mark candles</p></div></div>
+    <div class="toolbar">
+      <input id="search" type="search" placeholder="Find a pair" aria-label="Find a pair">
+      <select id="category" aria-label="Filter market category"><option value="all">All categories</option></select>
+      <select id="eligibility" aria-label="Filter market eligibility"><option value="eligible">Cross 10× eligible</option><option value="all">All perpetuals</option></select>
+    </div>
+    <div id="markets" class="marketList"><div class="empty">Waiting for market data</div></div>
+  </section>
+  <section class="section">
+    <div class="sectionHead"><div><h2>Recent activity</h2><p>Signals, paper fills, exits, and risk blocks</p></div></div>
+    <div id="activity" class="list"><div class="empty">No activity yet</div></div>
+  </section>
+  <section class="section foot">
+    <strong>Model and data limits</strong><br>
+    The exhaustion score is a transparent heuristic, not a trained probability or a promise of profit. The service builds candles from public live Polymarket mark snapshots; it cannot backfill verified historical 15-minute candles from the endpoints currently used. Each pair must complete 9 candles before it can signal, so the initial paper warm-up takes about 2¼ hours. Pairs that require isolated margin or do not support 10× are shown as ineligible. Fee rates missing from the live category schedule use an explicitly labeled estimate.
+  </section>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const money = value => value == null || !Number.isFinite(Number(value)) ? '—'
+    : `${Number(value)<0?'−':''}$${Math.abs(Number(value)).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  const pct = value => value == null || !Number.isFinite(Number(value)) ? '—' : `${(Number(value)*100).toFixed(2)}%`;
+  const num = (value, digits=2) => value == null || !Number.isFinite(Number(value)) ? '—'
+    : Number(value).toLocaleString(undefined,{maximumFractionDigits:digits});
+  const time = value => value ? new Date(Number(value)).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}) : '—';
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  let state = null;
+  function metricClass(node,value){node.classList.toggle('green',Number(value)>0);node.classList.toggle('red',Number(value)<0)}
+  function positionHtml(p) {
+    const mark = p.lastMark;
+    const floating = mark == null ? null : (p.direction === 'LONG' ? 1 : -1) * p.quantity * (mark-p.entryPrice);
+    return `<article class="position"><div class="positionTop"><div><span class="symbol">${esc(p.symbol)}</span> <span class="side ${p.direction==='SHORT'?'short':''}">${esc(p.direction)}</span></div><b class="${Number(floating)>=0?'green':'red'}">${money(floating)}</b></div><div class="positionStats">
+      <div class="stat"><span>Entry / mark</span><b>${num(p.entryPrice,6)} / ${num(mark,6)}</b></div>
+      <div class="stat"><span>Size / margin</span><b>${num(p.quantity,5)} / ${money(p.marginAtEntry)}</b></div>
+      <div class="stat"><span>Trailing stop</span><b>${num(p.activeStopPrice,6)}</b></div>
+      <div class="stat"><span>Profit trail</span><b>${p.trailingProfitArmed?'Armed':'Waiting'}</b></div>
+    </div></article>`;
+  }
+  function drawEquity(points) {
+    const canvas=$('equityChart'), rect=canvas.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
+    if(!rect.width||!rect.height)return;
+    canvas.width=Math.round(rect.width*dpr);canvas.height=Math.round(rect.height*dpr);
+    const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);ctx.clearRect(0,0,rect.width,rect.height);
+    const rows=(points||[]).filter(p=>Number.isFinite(Number(p.equity))).slice(-240);
+    if(rows.length<2){ctx.fillStyle='#94a4b8';ctx.font='12px system-ui';ctx.fillText('Waiting for complete equity samples',8,22);return}
+    const vals=rows.map(p=>Number(p.equity)),min=Math.min(...vals),max=Math.max(...vals),pad=8,w=rect.width-pad*2,h=rect.height-pad*2;
+    const y=v=>pad+h-(max===min?.5:(v-min)/(max-min))*h;
+    ctx.strokeStyle='#263446';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(pad,y(min));ctx.lineTo(rect.width-pad,y(min));ctx.stroke();
+    ctx.beginPath();rows.forEach((p,i)=>{const x=pad+i*w/(rows.length-1);i?ctx.lineTo(x,y(Number(p.equity))):ctx.moveTo(x,y(Number(p.equity)))});
+    ctx.strokeStyle=vals.at(-1)>=vals[0]?'#4ee0aa':'#ff7585';ctx.lineWidth=2;ctx.stroke();
+  }
+  function categoryOptions(markets) {
+    const select=$('category'),selected=select.value;
+    const values=[...new Set(markets.map(m=>m.category).filter(Boolean))].sort();
+    select.innerHTML='<option value="all">All categories</option>'+values.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');
+    if(values.includes(selected))select.value=selected;
+  }
+  function renderMarkets(markets) {
+    const search=$('search').value.trim().toUpperCase(),category=$('category').value,onlyEligible=$('eligibility').value==='eligible';
+    const rows=(markets||[]).filter(m=>(!onlyEligible||m.eligible)&&(!search||m.symbol.toUpperCase().includes(search))&&(category==='all'||m.category===category));
+    $('markets').innerHTML=rows.slice(0,100).map(m=>{
+      const sig=m.latestSignal,score=Number(sig?.score)||0,holding=m.openPosition;
+      const status=holding?`${holding.direction} open`:sig?`${sig.direction||'No trade'} · ${sig.status}`:`${m.candleCount}/${m.warmupRequired} candles`;
+      const sigTone=sig?.direction==='LONG'?'green':sig?.direction==='SHORT'?'red':'muted';
+      return `<article class="market"><div class="marketTop"><div><div class="symbol">${esc(m.symbol)} <span class="muted">· ${esc(m.category)}</span></div><div class="signal ${sigTone}">${esc(status)}${m.unsupportedReason?` · ${esc(m.unsupportedReason)}`:''}</div></div><div class="score">${m.eligible&&m.candleCount>=m.warmupRequired?`${score}/100`:'WARM-UP'}</div></div>
+       <div class="marketStats"><div class="stat"><span>Mark</span><b>${num(m.mark,6)}</b></div><div class="stat"><span>Funding</span><b>${pct(m.fundingRate)}</b></div><div class="stat"><span>Open interest</span><b>${num(m.openInterest,3)}</b></div><div class="stat"><span>Mark age</span><b>${m.tickAgeMs==null?'—':`${Math.round(m.tickAgeMs/1000)}s`}</b></div></div>
+       <div class="progress"><i style="width:${Math.min(100,m.eligible?m.candleCount/m.warmupRequired*100:0)}%"></i></div></article>`;
+    }).join('')||'<div class="empty">No pairs match these filters</div>';
+  }
+  function renderActivity(data) {
+    const rows=(data.recentTrades||[]).slice(0,15).map(t=>({at:t.at,title:`${t.symbol} ${t.action} · ${t.direction}`,detail:`${num(t.quantity,5)} @ ${num(t.averagePrice,6)} · fee ${money(t.fee)}`,value:t.netPnl}));
+    const events=(data.events||[]).slice(0,10).map(e=>({at:e.at,title:e.type,detail:e.message,value:null}));
+    const combined=[...rows,...events].sort((a,b)=>Number(b.at)-Number(a.at)).slice(0,15);
+    $('activity').innerHTML=combined.map(r=>`<div class="trade"><div><b>${esc(r.title)}</b><small>${esc(r.detail)} · ${time(r.at)}</small></div><b class="${Number(r.value)>0?'green':Number(r.value)<0?'red':''}">${r.value==null?'':money(r.value)}</b></div>`).join('')||'<div class="empty">No signals or trades yet</div>';
+  }
+  function render(data) {
+    state=data;
+    const account=data.account||{},feed=data.feed||{},universe=data.universe||{};
+    $('updated').textContent=`Updated ${time(data.now)} · ${feed.status||'feed waiting'}${feed.tickerAgeMs!=null?` · ${Math.round(feed.tickerAgeMs/1000)}s feed age`:''}`;
+    const status=$('statusBadge'),dot=status.querySelector('.dot'),label=status.querySelector('span');
+    label.textContent=data.status||'unknown';dot.className='dot '+(data.status==='running'?'good':data.status==='halted'?'bad':'');
+    $('equity').textContent=money(account.equity);$('equityNote').textContent=account.equityKnown?`Cash ${money(account.cash)} · floating ${money(account.floatingPnl)}`:`${account.unmarkedPositions||0} position marks unavailable`;
+    $('realized').textContent=money(account.netRealizedPnl);metricClass($('realized'),account.netRealizedPnl);
+    $('fees').textContent=`Fees ${money(account.fees)} · funding ${money(account.fundingPnl)}`;
+    $('openCount').textContent=String(account.openPositions??0);$('exposure').textContent=`Gross ${money(account.openNotional)} · ${num(account.grossLeverage,2)}×`;
+    $('eligibleCount').textContent=String(universe.eligibleForCross10x??0);$('universeNote').textContent=`${universe.totalPerpetuals??0} perpetuals · ${universe.unsupported??0} excluded · ${universe.stale??0} stale`;
+    $('scanSummary').textContent=data.statusMessage||'Scanning markets';
+    $('drawdown').textContent=`Drawdown ${pct(account.drawdownPercent)}`;
+    const halt=$('haltNotice');halt.textContent=data.halted?`Trading halted: ${data.haltedReason||'risk limit reached'}`:'';halt.classList.toggle('hidden',!data.halted);
+    $('positions').innerHTML=(data.openPositions||[]).length?(data.openPositions||[]).map(positionHtml).join(''):'<div class="empty">No open positions</div>';
+    categoryOptions(data.markets||[]);renderMarkets(data.markets||[]);renderActivity(data);drawEquity(data.equityCurve||[]);
+  }
+  async function poll(){try{const res=await fetch('/api/state',{cache:'no-store'});if(!res.ok)throw new Error(`API HTTP ${res.status}`);render(await res.json())}catch(err){$('updated').textContent=`Connection problem: ${err.message}`}}
+  for(const id of ['search','category','eligibility'])$(id).addEventListener('input',()=>state&&renderMarkets(state.markets||[]));
+  window.addEventListener('resize',()=>state&&drawEquity(state.equityCurve||[]));
+  poll();setInterval(poll,2000);
+})();
+</script>
+</body>
+</html>

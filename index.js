@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
 const { PerpsPublicApi } = require('./perps-public-api');
+const BinancePerps15mFeed = require('./binance-perps-15m-feed');
 const PerpsExhaustionBot = require('./perps-exhaustion-bot');
 const startServer = require('./server');
 
@@ -31,6 +32,7 @@ async function startApplication({
   env = process.env,
   port = Number(env.PORT || 8080),
   api = null,
+  binanceFeed = null,
   store = null,
   bot = null,
   listen = true,
@@ -48,8 +50,10 @@ async function startApplication({
   const resolvedApi = api || new PerpsPublicApi({
     baseUrl: env.POLYMARKET_PERPS_API_URL || undefined,
   });
+  const resolvedBinanceFeed = binanceFeed || new BinancePerps15mFeed();
   const resolvedBot = bot || new PerpsExhaustionBot({
     api: resolvedApi,
+    binanceFeed: resolvedBinanceFeed,
     store: resolvedStore,
     pollIntervalMs: Number(env.PERPS_SCAN_INTERVAL_MS || 2000),
   });

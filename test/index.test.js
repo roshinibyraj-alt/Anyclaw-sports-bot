@@ -19,6 +19,28 @@ const quietPerpsApi = {
   fees: async () => [],
   book: async () => ({ instrument_id: 0, timestamp: Date.now(), bids: [], asks: [] }),
 };
+const quietBinanceFeed = {
+  prepare: async (instruments) => ({
+    mappings: new Map(instruments.filter((item) => item.eligible).map((item) => [
+      String(item.id),
+      {
+        type: 'POLYMARKET_MARK',
+        status: 'FALLBACK_NO_BINANCE_PAIR',
+        baseAsset: item.baseAsset,
+        binanceSymbol: null,
+        reason: 'No test Binance pair.',
+      },
+    ])),
+    candlesByInstrument: new Map(),
+    mappedPairCount: 0,
+    loadedHistoryCount: 0,
+    historyStatus: 'NO_BINANCE_PAIRS',
+    symbols: [],
+  }),
+  start() {},
+  stop() {},
+  snapshot: () => ({ status: 'NO_BINANCE_PAIRS', historyStatus: 'NO_BINANCE_PAIRS' }),
+};
 
 const quietMarketData = {
   getBtcMarket: async () => null,
@@ -525,6 +547,7 @@ test('a legacy BTC binary ledger is left untouched and a fresh perps ledger star
       env: { BOT_STATE_DIR: directory },
       port: 0,
       api: quietPerpsApi,
+      binanceFeed: quietBinanceFeed,
       listen: false,
     });
     const state = application.bot.snapshot();
@@ -556,6 +579,7 @@ test('the dedicated perps ledger preserves balance and trade history across rest
       env: { BOT_STATE_DIR: directory },
       port: 0,
       api: quietPerpsApi,
+      binanceFeed: quietBinanceFeed,
       listen: false,
     };
     firstApplication = await startApplication(options);

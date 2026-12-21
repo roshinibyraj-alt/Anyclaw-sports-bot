@@ -136,6 +136,56 @@ test('a 15-minute candle is accepted only after full-window snapshot coverage', 
   assert.equal(bot.state.candles['6'].length, 1);
 });
 
+test('Binance backfill replaces mark candles only for matched pairs and queues the latest fresh candle', async () => {
+  const start = Math.floor(now / 900_000) * 900_000 - 9 * 900_000;
+  const history = Array.from({ length: 9 }, (_, index) => ({
+    start: start + index * 900_000,
+    end: start + (index + 1) * 900_000,
+    open: 100 + index,
+    high: 101 + index,
+    low: 99 + index,
+    close: 100.5 + index,
+    complete: true,
+    source: 'BINANCE_SPOT_15M',
+  }));
+  const feed = {
+    prepare: async () => ({
+      mappings: new Map([
+        ['6', { type: 'BINANCE_SPOT_15M', status: 'READY', binanceSymbol: 'BTCUSDT' }],
+        ['7', { type: 'POLYMARKET_MARK', status: 'FALLBACK_NO_BINANCE_PAIR', binanceSymbol: null }],
+      ]),
+      candlesByInstrument: new Map([['6', history]]),
+      mappedPairCount: 1,
+      loadedHistoryCount: history.length,
+      historyStatus: 'READY',
+      symbols: ['BTCUSDT'],
+    }),
+    start({ onClosedCandle }) { this.onClosedCandle = onClosedCandle; },
+    stop() {},
+    snapshot: () => ({ status: 'CONNECTED', historyStatus: 'READY', symbolCount: 1 }),
+  };
+  const bot = new PerpsExhaustionBot({ api: {}, binanceFeed: feed, clock: () => now });
+  bot.state.universe = [
+    { ...instrument(), eligible: true, liveStatus: 'LIVE' },
+    { ...instrument({ id: 7, symbol: 'ALT-USD', baseAsset: 'ALT' }), eligible: true, liveStatus: 'LIVE' },
+  ];
+  bot.state.currentCandles['6'] = { start: 1, end: 2, samples: 1 };
+  bot.state.currentCandles['7'] = { start: 1, end: 2, samples: 1 };
+  await bot.prepareSignalSources(now);
+  assert.equal(bot.state.signalSourcesByInstrument['6'].type, 'BINANCE_SPOT_15M');
+  assert.equal(bot.state.candles['6'].length, 9);
+  assert.equal(bot.state.candles['6'][0].source, 'BINANCE_SPOT_15M');
+  assert.equal(bot.state.currentCandles['6'], undefined);
+  assert.equal(bot.state.signalSourcesByInstrument['7'].type, 'POLYMARKET_MARK');
+  assert.ok(bot.state.currentCandles['7']);
+  assert.equal(bot.state.pendingClosedCandles.length, 1);
+  const backfilled = bot.consumePendingClosedCandles(now);
+  assert.equal(backfilled.length, 1);
+  assert.equal(bot.buildCandidates(backfilled).length, 0);
+  assert.equal(bot.state.signals.length, 1);
+  assert.equal(bot.state.lastEvaluatedCandleByInstrument['6'], history.at(-1).start);
+});
+
 test('entry is blocked when public fee data does not cover a category', async () => {
   const bot = createBot();
   const row = instrument({ category: 'pre_ipo' });

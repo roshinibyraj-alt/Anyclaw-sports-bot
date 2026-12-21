@@ -19,7 +19,7 @@
     .section{padding:15px;margin:12px 0}.sectionHead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}.sectionHead h2{font-size:15px;margin:0 0 3px}.sectionHead p{font-size:11px;color:var(--muted);margin:0}
     .positionList{display:grid;gap:9px}.position,.market{border:1px solid var(--line);background:rgba(8,13,20,.45);border-radius:12px;padding:12px}
     .positionTop,.marketTop{display:flex;align-items:center;justify-content:space-between;gap:12px}.symbol{font-size:14px;font-weight:800;letter-spacing:.01em}.side{font-size:10px;font-weight:800;padding:4px 7px;border-radius:7px;background:#19382f;color:var(--green)}.side.short{background:#3e2029;color:var(--red)}
-    .positionStats,.marketStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:10px}.stat span{display:block;font-size:9px;color:var(--muted);margin-bottom:3px}.stat b{font-size:11px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+    .positionStats,.marketStats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;margin-top:10px}.stat span{display:block;font-size:9px;color:var(--muted);margin-bottom:3px}.stat b{font-size:11px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
     .toolbar{display:flex;gap:8px;align-items:center;margin:10px 0}.toolbar input,.toolbar select{min-width:0;border:1px solid var(--line);background:#0c131d;color:var(--text);border-radius:9px;padding:9px 10px;font:inherit;font-size:12px}.toolbar input{flex:1}
     .marketList{display:grid;gap:8px}.market{padding:11px}.marketTop{align-items:flex-start}.score{font-size:11px;font-weight:800;color:var(--blue);white-space:nowrap}.signal{font-size:10px;color:var(--muted);margin-top:3px}
     .progress{height:4px;background:#273447;border-radius:5px;overflow:hidden;margin-top:10px}.progress i{display:block;height:100%;background:linear-gradient(90deg,#548ee8,#56ddb0);border-radius:5px}
@@ -68,7 +68,7 @@
   </section>
   <section class="section foot">
     <strong>Model and data limits</strong><br>
-    The exhaustion score is a transparent heuristic, not a trained probability or a promise of profit. The service builds candles from public live Polymarket mark snapshots; it cannot backfill verified historical 15-minute candles from the endpoints currently used. Each pair must complete 9 candles before it can signal, so the initial paper warm-up takes about 2¼ hours. Pairs that require isolated margin or do not support 10× are shown as ineligible. Fee rates missing from the live category schedule use an explicitly labeled estimate.
+    The exhaustion score is a transparent heuristic, not a trained probability or a promise of profit. Binance-listed pairs use Binance 15-minute spot candles for both historical lookback and ongoing signal updates; Polymarket Perps still supplies marks, books, funding, and paper execution. Binance-backed scores omit historical Perps open-interest change because the Binance spot candles do not contain it; current Perps funding remains available. Pairs without an active Binance stablecoin-quoted spot market use Polymarket mark candles and need 9 complete candles before they can signal, about 2¼ hours. Pairs that require isolated margin or do not support 10× are shown as ineligible. Fee rates missing from the live category schedule use an explicitly labeled estimate.
   </section>
 </main>
 <script>
@@ -120,7 +120,8 @@
       const status=holding?`${holding.direction} open`:sig?`${sig.direction||'No trade'} · ${sig.status}`:`${m.candleCount}/${m.warmupRequired} candles`;
       const sigTone=sig?.direction==='LONG'?'green':sig?.direction==='SHORT'?'red':'muted';
       return `<article class="market"><div class="marketTop"><div><div class="symbol">${esc(m.symbol)} <span class="muted">· ${esc(m.category)}</span></div><div class="signal ${sigTone}">${esc(status)}${m.unsupportedReason?` · ${esc(m.unsupportedReason)}`:''}</div></div><div class="score">${m.eligible&&m.candleCount>=m.warmupRequired?`${score}/100`:'WARM-UP'}</div></div>
-       <div class="marketStats"><div class="stat"><span>Mark</span><b>${num(m.mark,6)}</b></div><div class="stat"><span>Funding</span><b>${pct(m.fundingRate)}</b></div><div class="stat"><span>Open interest</span><b>${num(m.openInterest,3)}</b></div><div class="stat"><span>Mark age</span><b>${m.tickAgeMs==null?'—':`${Math.round(m.tickAgeMs/1000)}s`}</b></div></div>
+       <div class="marketStats"><div class="stat"><span>Mark</span><b>${num(m.mark,6)}</b></div><div class="stat"><span>Funding</span><b>${pct(m.fundingRate)}</b></div><div class="stat"><span>Open interest</span><b>${num(m.openInterest,3)}</b></div><div class="stat"><span>Mark age</span><b>${m.tickAgeMs==null?'—':`${Math.round(m.tickAgeMs/1000)}s`}</b></div><div class="stat"><span>Signal candles</span><b>${esc(m.candleSource)} · ${esc(m.sourceStatus)}</b></div></div>
+       ${m.sourceReason?`<div class="signal amber">${esc(m.sourceReason)}</div>`:''}
        <div class="progress"><i style="width:${Math.min(100,m.eligible?m.candleCount/m.warmupRequired*100:0)}%"></i></div></article>`;
     }).join('')||'<div class="empty">No pairs match these filters</div>';
   }
@@ -133,7 +134,8 @@
   function render(data) {
     state=data;
     const account=data.account||{},feed=data.feed||{},universe=data.universe||{};
-    $('updated').textContent=`Updated ${time(data.now)} · ${feed.status||'feed waiting'}${feed.tickerAgeMs!=null?` · ${Math.round(feed.tickerAgeMs/1000)}s feed age`:''}`;
+    const binance=data.binance||{};
+    $('updated').textContent=`Updated ${time(data.now)} · Perps ${feed.status||'waiting'}${feed.tickerAgeMs!=null?` ${Math.round(feed.tickerAgeMs/1000)}s`:''} · Binance ${binance.status||'waiting'} (${binance.symbolCount??0} pairs)`;
     const status=$('statusBadge'),dot=status.querySelector('.dot'),label=status.querySelector('span');
     label.textContent=data.status||'unknown';dot.className='dot '+(data.status==='running'?'good':data.status==='halted'?'bad':'');
     $('equity').textContent=money(account.equity);$('equityNote').textContent=account.equityKnown?`Cash ${money(account.cash)} · floating ${money(account.floatingPnl)}`:`${account.unmarkedPositions||0} position marks unavailable`;

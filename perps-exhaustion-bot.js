@@ -31,10 +31,10 @@ const STRATEGY = Object.freeze({
   minimumWarmupCandles: MODEL.minimumClosedCandles,
   maximumSlippageBps: MAX_SLIPPAGE_BPS,
   liveTradingEnabled: false,
-  entryRule: 'At each completed 15-minute mark candle, score mean-reversion exhaustion after a directional flush, price extension, and reversal evidence. Enter the opposite side only when the score clears the minimum.',
+  entryRule: 'Use Binance 15-minute spot candles when an active USDT pair exists; otherwise build 15-minute candles from Polymarket Perps marks. Score mean-reversion exhaustion after a directional flush, extension, and reversal evidence.',
   sizingRule: 'Each new position uses 1% of realized paper equity as margin, compounded after realized outcomes, then applies 10× leverage. A portfolio-wide gross-exposure cap blocks additional entries.',
   exitRule: 'Volatility-adjusted protective trailing stop plus a separately armed trailing-profit exit. Fills use visible Perps order-book depth and estimated taker fees.',
-  warning: 'This is an interpretable heuristic, not a trained or proven profitable model. Polymarket Perps exposes current marks but no verified historical 15-minute candles through the endpoints used here; the service builds candles from live mark snapshots and waits for warm-up.',
+  warning: 'This is an interpretable heuristic, not a trained or proven profitable model. Binance spot candles are signal proxies; Perps marks, books, execution simulation, and funding remain Polymarket data. Pairs without a Binance USDT spot market need live mark warm-up.',
 });
 
 function initialState(now = Date.now()) {
@@ -60,6 +60,9 @@ function initialState(now = Date.now()) {
     tickers: {},
     candles: {},
     currentCandles: {},
+    signalSourcesByInstrument: {},
+    pendingClosedCandles: [],
+    lastEvaluatedCandleByInstrument: {},
     signals: [],
     positions: [],
     trades: [],
@@ -75,6 +78,14 @@ function initialState(now = Date.now()) {
       marketCount: 0,
       eligibleCount: 0,
       staleCount: 0,
+    },
+    binance: {
+      status: 'WAITING',
+      historyStatus: 'WAITING',
+      error: null,
+      mappedPairCount: 0,
+      symbolCount: 0,
+      preparedAt: null,
     },
     fees: {
       schedules: [],
@@ -223,10 +234,11 @@ function directionSign(direction) {
 }
 
 class PerpsExhaustionBot {
-  constructor({ api, store, clock = Date.now, pollIntervalMs = 2000 } = {}) {
+  constructor({ api, store, binanceFeed = null, clock = Date.now, pollIntervalMs = 2000 } = {}) {
     if (!api) throw new Error('Polymarket Perps public API is required.');
     this.api = api;
     this.store = store || null;
+    this.binanceFeed = binanceFeed;
     this.clock = clock;
     this.pollIntervalMs = Math.max(1000, Number(pollIntervalMs) || 2000);
     this.state = initialState(this.clock());
@@ -236,6 +248,7 @@ class PerpsExhaustionBot {
     this.busy = false;
     this.timer = null;
     this.saveChain = Promise.resolve();
+    this.nextBinancePrepareAt = 0;
   }
 
   async initialize() {
@@ -252,6 +265,9 @@ class PerpsExhaustionBot {
       this.state.feed ||= initialState(this.clock()).feed;
       this.state.candles ||= {};
       this.state.currentCandles ||= {};
+      this.state.signalSourcesByInstrument ||= {};
+      this.state.pendingClosedCandles ||= [];
+      this.state.lastEvaluatedCandleByInstrument ||= {};
       this.state.tickers ||= {};
       this.state.lastSignalByInstrument ||= {};
       this.state.lastFundingByInstrument ||= {};
@@ -262,6 +278,7 @@ class PerpsExhaustionBot {
       this.state.equityCurve ||= [];
       this.state.counters ||= { opened: 0, closed: 0, blocked: 0, skippedUnsupported: 0 };
       this.state.fees ||= { schedules: [], estimates: {}, updatedAt: null };
+      this.state.binance ||= initialState(this.clock()).binance;
       this.state.status = 'starting';
       this.state.statusMessage = 'Restored paper positions and 15-minute candle history; reconnecting to Perps data.';
     }
@@ -353,6 +370,7 @@ class PerpsExhaustionBot {
     this.running = false;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.binanceFeed?.stop?.();
     await this.persist();
   }
 
@@ -362,6 +380,9 @@ class PerpsExhaustionBot {
     try {
       if (!this.instrumentById.size || now >= this.state.nextInstrumentRefreshAt) {
         await this.refreshUniverse();
+      }
+      if (this.binanceFeed && now >= this.nextBinancePrepareAt) {
+        await this.prepareSignalSources(now);
       }
       const rawTickers = await this.api.tickers();
       if (!Array.isArray(rawTickers)) throw new Error('Perps ticker response is not an array.');
@@ -385,9 +406,12 @@ class PerpsExhaustionBot {
         instrument.liveStatus = 'LIVE';
         const previousTicker = this.state.tickers[String(instrument.id)];
         this.state.tickers[String(instrument.id)] = ticker;
-        const closed = this.ingestTicker(instrument, ticker, previousTicker);
+        const source = this.state.signalSourcesByInstrument[String(instrument.id)];
+        const closed = !source || source.type === 'POLYMARKET_MARK'
+          ? this.ingestTicker(instrument, ticker, previousTicker) : null;
         if (closed) closedBars.push({ instrument, candle: closed });
       }
+      closedBars.push(...this.consumePendingClosedCandles(now));
       this.state.feed.staleCount = this.state.universe.filter((row) =>
         row.eligible && row.liveStatus !== 'LIVE').length;
       const newestTickerAt = Math.max(0, ...[...tickerById.values()].map((row) => row.at));
@@ -473,19 +497,169 @@ class PerpsExhaustionBot {
     return null;
   }
 
+  async prepareSignalSources(now = this.clock()) {
+    this.nextBinancePrepareAt = now + 30 * 60_000;
+    try {
+      const result = await this.binanceFeed.prepare(this.state.universe);
+      if (result?.busy) return;
+      for (const instrument of this.state.universe) {
+        if (!instrument.eligible) continue;
+        const key = String(instrument.id);
+        const mapping = result.mappings?.get(key);
+        if (!mapping) continue;
+        const previous = this.state.signalSourcesByInstrument[key];
+        const switchedSource = previous
+          ? previous.type !== mapping.type || previous.binanceSymbol !== mapping.binanceSymbol
+          : mapping.type === 'BINANCE_SPOT_15M';
+        if (switchedSource) {
+          this.state.candles[key] = [];
+          delete this.state.currentCandles[key];
+          delete this.state.lastEvaluatedCandleByInstrument[key];
+        }
+        this.state.signalSourcesByInstrument[key] = mapping;
+        const history = result.candlesByInstrument?.get(key) || [];
+        if (mapping.type === 'BINANCE_SPOT_15M' && history.length) {
+          const merged = new Map((this.state.candles[key] || []).map((candle) => [candle.start, candle]));
+          for (const candle of history) merged.set(candle.start, candle);
+          this.state.candles[key] = [...merged.values()]
+            .sort((a, b) => a.start - b.start).slice(-MAX_CANDLES_PER_MARKET);
+          delete this.state.currentCandles[key];
+        }
+        if (mapping.type === 'BINANCE_SPOT_15M') {
+          const latest = this.state.candles[key]?.at(-1);
+          if (latest && now - latest.end < MODEL.timeframeMs
+            && this.state.lastEvaluatedCandleByInstrument[key] !== latest.start) {
+            this.queueClosedCandle(instrument.id, latest);
+          }
+        }
+      }
+      const symbols = result.symbols || [];
+      this.binanceFeed.start({
+        symbols,
+        onClosedCandle: (event) => this.ingestBinanceCandle(event),
+      });
+      this.state.binance = {
+        ...this.state.binance,
+        status: this.binanceFeed.snapshot().status,
+        historyStatus: result.historyStatus,
+        error: result.error,
+        mappedPairCount: result.mappedPairCount,
+        symbolCount: symbols.length,
+        preparedAt: now,
+      };
+      this.log('SIGNAL_DATA_SOURCES_READY',
+        `Loaded Binance 15-minute history for ${result.mappedPairCount} eligible Perps pairs; remaining pairs use live Perps marks.`);
+    } catch (error) {
+      this.nextBinancePrepareAt = now + 60_000;
+      this.state.binance = {
+        ...(this.state.binance || {}),
+        status: 'MAPPING_ERROR',
+        error: error?.message || String(error),
+        preparedAt: now,
+      };
+      for (const instrument of this.state.universe) {
+        if (!instrument.eligible) continue;
+        const key = String(instrument.id);
+        const known = this.state.signalSourcesByInstrument[key];
+        if (known) {
+          known.status = 'BINANCE_MAPPING_ERROR';
+          known.reason = `Keeping the previously verified signal source; Binance mapping refresh failed. ${this.state.binance.error}`;
+        } else {
+          this.state.signalSourcesByInstrument[key] = {
+            type: 'SOURCE_PENDING',
+            status: 'BINANCE_MAPPING_ERROR',
+            baseAsset: instrument.baseAsset,
+            binanceSymbol: null,
+            reason: `Waiting for Binance mapping before selecting a signal-price source. ${this.state.binance.error}`,
+          };
+        }
+      }
+      this.log('BINANCE_MAPPING_WARNING',
+        `Binance symbol lookup failed; unconfirmed pairs are blocked until mapping recovers. ${this.state.binance.error}`);
+    }
+  }
+
+  queueClosedCandle(instrumentId, candle) {
+    const key = `${instrumentId}:${candle.start}`;
+    if (this.state.pendingClosedCandles.some((item) => item.key === key)) return;
+    this.state.pendingClosedCandles.push({
+      key,
+      instrumentId: Number(instrumentId),
+      candle,
+      source: candle.source || 'BINANCE_SPOT_15M',
+    });
+    this.state.pendingClosedCandles = this.state.pendingClosedCandles.slice(-200);
+  }
+
+  ingestBinanceCandle({ symbol, candle }) {
+    if (!candle?.complete) return;
+    const matching = this.state.universe.filter((instrument) => instrument.eligible
+      && this.state.signalSourcesByInstrument[String(instrument.id)]?.binanceSymbol === symbol);
+    for (const instrument of matching) {
+      const key = String(instrument.id);
+      const candles = this.state.candles[key] || [];
+      const existing = candles.find((item) => item.start === candle.start);
+      if (existing) continue;
+      const next = [...candles, candle].sort((a, b) => a.start - b.start)
+        .slice(-MAX_CANDLES_PER_MARKET);
+      this.state.candles[key] = next;
+      const hasGap = next.some((item, index) =>
+        index > 0 && Number(next[index - 1].end) !== Number(item.start));
+      if (hasGap) {
+        this.state.signalSourcesByInstrument[key].status = 'CANDLE_GAP';
+        this.log('BINANCE_CANDLE_GAP', `${instrument.symbol}: Binance candle gap detected; waiting for REST history reconciliation.`);
+      } else if (this.state.signalSourcesByInstrument[key].status === 'CANDLE_GAP') {
+        this.state.signalSourcesByInstrument[key].status = 'READY';
+      }
+      const latest = next.at(-1);
+      if (!hasGap && latest && this.clock() - latest.end < MODEL.timeframeMs
+        && this.state.lastEvaluatedCandleByInstrument[key] !== latest.start) {
+        this.queueClosedCandle(instrument.id, latest);
+      }
+    }
+  }
+
+  consumePendingClosedCandles(now = this.clock()) {
+    const pending = this.state.pendingClosedCandles || [];
+    this.state.pendingClosedCandles = [];
+    const byId = new Map(this.state.universe.map((instrument) => [Number(instrument.id), instrument]));
+    const results = [];
+    for (const item of pending) {
+      const instrument = byId.get(Number(item.instrumentId));
+      const end = Number(item.candle?.end);
+      if (!instrument?.eligible || !Number.isFinite(end) || end > now
+        || now - end > MODEL.timeframeMs) continue;
+      results.push({ instrument, candle: item.candle });
+    }
+    return results;
+  }
+
   buildCandidates(closedBars) {
     const candidates = [];
     for (const { instrument, candle } of closedBars) {
       const key = String(instrument.id);
       const candles = this.state.candles[key] || [];
+      const source = this.state.signalSourcesByInstrument[key]?.type || 'POLYMARKET_MARK';
+      if (source === 'SOURCE_PENDING') continue;
+      if (this.state.lastEvaluatedCandleByInstrument[key] === candle.start) continue;
+      if (candles.length > 1 && candles.some((item, index) =>
+        index > 0 && Number(candles[index - 1].end) !== Number(item.start))) {
+        this.state.signalSourcesByInstrument[key] ||= { type: 'POLYMARKET_MARK' };
+        this.state.signalSourcesByInstrument[key].status = 'CANDLE_GAP';
+        this.log('CANDLE_GAP_BLOCK', `${instrument.symbol}: model is waiting for contiguous 15-minute candles.`);
+        continue;
+      }
+      this.state.lastEvaluatedCandleByInstrument[key] = candle.start;
       const previousIndex = Math.max(0, candles.length - 4);
       const olderOi = safeNumber(candles[previousIndex]?.openInterestOpen);
       const newestOi = safeNumber(candles.at(-1)?.openInterestClose);
       const oiChangePct = olderOi > 0 && newestOi != null
         ? (newestOi / olderOi - 1) * 100 : null;
+      const ticker = this.state.tickers[key];
       const model = evaluateExhaustion(candles, {
-        openInterestChangePct: oiChangePct,
-        fundingRate: safeNumber(candles.at(-1)?.fundingRateClose),
+        openInterestChangePct: source === 'BINANCE_SPOT_15M' ? null : oiChangePct,
+        fundingRate: source === 'BINANCE_SPOT_15M'
+          ? safeNumber(ticker?.fundingRate) : safeNumber(candles.at(-1)?.fundingRateClose),
       });
       const signal = {
         id: `signal-${instrument.id}-${candle.start}`,
@@ -503,7 +677,7 @@ class PerpsExhaustionBot {
       };
       this.state.signals.unshift(signal);
       this.state.signals = this.state.signals.slice(0, 1000);
-      if (signal.direction) candidates.push({ instrument, signal, model, ticker: this.state.tickers[key] });
+      if (signal.direction) candidates.push({ instrument, signal, model, ticker });
     }
     return candidates.sort((a, b) => b.signal.score - a.signal.score);
   }
@@ -938,8 +1112,16 @@ class PerpsExhaustionBot {
     const eligible = this.state.universe.filter((row) => row.eligible);
     const warm = eligible.filter((row) => (this.state.candles[String(row.id)] || []).length
       < MODEL.minimumClosedCandles).length;
-    if (warm) return `Building complete 15-minute mark candles; ${warm} eligible pairs are still warming up.`;
-    return `Scanning ${eligible.length} cross-margin perpetual pairs for 15-minute exhaustion signals.`;
+    const binanceCount = eligible.filter((row) =>
+      this.state.signalSourcesByInstrument[String(row.id)]?.type === 'BINANCE_SPOT_15M').length;
+    const markCount = eligible.filter((row) =>
+      this.state.signalSourcesByInstrument[String(row.id)]?.type === 'POLYMARKET_MARK').length;
+    const pendingCount = eligible.length - binanceCount - markCount;
+    if (warm) {
+      return `Scanning ${binanceCount} Binance-backed and ${markCount} Perps-mark pairs; ${pendingCount} pair sources are pending and ${warm} pairs are warming up.`;
+    }
+    if (pendingCount) return `Scanning ${binanceCount} Binance-backed and ${markCount} Perps-mark pairs; ${pendingCount} eligible pair sources are waiting for Binance mapping.`;
+    return `Scanning ${eligible.length} cross-margin pairs with Binance 15-minute candles where available and Perps marks otherwise.`;
   }
 
   async persist() {
@@ -980,6 +1162,12 @@ class PerpsExhaustionBot {
         tickAgeMs: ticker ? Math.max(0, now - ticker.at) : null,
         candleCount: candles.length,
         warmupRequired: MODEL.minimumClosedCandles,
+        candleSource: this.state.signalSourcesByInstrument[String(instrument.id)]?.type === 'BINANCE_SPOT_15M'
+          ? `Binance ${this.state.signalSourcesByInstrument[String(instrument.id)].binanceSymbol} 15m`
+          : this.state.signalSourcesByInstrument[String(instrument.id)]?.type === 'POLYMARKET_MARK'
+            ? 'Polymarket Perps mark 15m' : 'Waiting for source map',
+        sourceStatus: this.state.signalSourcesByInstrument[String(instrument.id)]?.status || 'WAITING_FOR_SOURCE',
+        sourceReason: this.state.signalSourcesByInstrument[String(instrument.id)]?.reason || null,
         latestSignal,
         openPosition: openPosition ? {
           id: openPosition.id,
@@ -1007,6 +1195,7 @@ class PerpsExhaustionBot {
       strategy: STRATEGY,
       account,
       feed: { ...this.state.feed },
+      binance: this.binanceFeed?.snapshot?.() || { ...this.state.binance },
       fees: { ...this.state.fees },
       universe: {
         totalPerpetuals: this.state.feed.marketCount,

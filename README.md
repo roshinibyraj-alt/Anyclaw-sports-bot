@@ -5,7 +5,9 @@ This service paper-trades cross-margin Polymarket perpetuals. It does not sign t
 ## Strategy
 
 - Discover perpetual instruments dynamically from Polymarket's public Perps instrument endpoint. The scanner displays all perpetuals and only considers contracts that support cross margin, are not close-only or post-only, and support 10× at the planned notional.
-- Poll the public Perps tickers endpoint every two seconds and construct 15-minute candles from mark-price snapshots. The API routes used here do not provide verified historical 15-minute candles, so the model waits for nine complete candles before it can signal.
+- Map each eligible Perps contract to an active Binance stablecoin-quoted spot pair when one exists. Load 64 completed 15-minute Binance candles through the public REST API and continue that same candle series through Binance's public 15-minute kline WebSocket. The model evaluates the latest fresh closed Binance candle immediately after backfill, then each newly closed Binance candle.
+- For Perps contracts without a matching Binance stablecoin-quoted spot pair, poll public Perps tickers every two seconds and construct 15-minute candles from the Polymarket mark snapshots. Those pairs need nine complete candles from the live feed before they can signal.
+- Continue using Polymarket Perps data for each pair's marks, funding, order-book depth, execution estimates, and position exits. Binance OHLC is only the signal-price proxy and may differ from the Perps mark. Binance-backed model scores omit historical open-interest change because Binance spot candles do not contain that Perps metric; current Perps funding remains available.
 - Score an opposite-direction setup from a directional flush, ATR-normalized extension, rejection wick or reversal close, momentum slowdown, RSI, open-interest change, and funding context. A signal requires at least 70/100 plus both a 1.5 ATR directional move and reversal evidence. The score is a transparent heuristic, not a trained probability or proven profitable strategy.
 - Enter at the next available evaluation after a completed candle. Hold one position per pair; do not pyramid or reverse while that position remains open.
 - Allocate 1% of realized paper equity as margin for each new pair, compound that allocation from realized results, and apply 10× leverage. The default portfolio gross-notional cap is 2× equity; a 10% peak-to-trough drawdown halts new entries and tries to flatten open positions.
@@ -24,7 +26,7 @@ The new strategy uses `anyclaw-perps-exhaustion-15m-ledger-v1.json` on the persi
 - Public tickers provide the live mark, open interest, long/short counts, funding rate, and next funding time.
 - Public order books are fetched only for new entries and triggered exits; there is no live order submission.
 - The current fee endpoint may omit some categories. Unsupported fee categories block entry unless an explicitly documented fallback is available.
-- Because the service cannot backfill perps 15-minute OHLC history through the endpoints used, every pair needs about 2¼ hours of complete live candle data before its first eligible signal. Gaps reset that pair's warm-up.
+- Binance pair mapping uses active Binance stablecoin-quoted spot symbols, prioritized as USDT, USDC, FDUSD, BUSD, TUSD, then USDP. Contracts without a match use the current Polymarket mark warm-up strategy and need nine complete live candles (about 2¼ hours). Binance history is refreshed periodically to reconcile missed WebSocket candles; signal evaluation skips non-contiguous candle sequences.
 - The cross-margin maintenance calculation is an estimate, not Polymarket's guaranteed liquidation formula. Paper results do not predict future returns.
 
 ## Dashboard and operation

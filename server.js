@@ -28,6 +28,7 @@ function startServer(bot, port, { listen = true } = {}) {
         now: state.now,
         strategyId: state.strategy?.id,
         feedStatus: state.feed?.status,
+        binanceStatus: state.binance?.status,
         liveOrderSubmission: false,
       });
       return;

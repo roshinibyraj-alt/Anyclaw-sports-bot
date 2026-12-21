@@ -243,6 +243,30 @@ test('ledger migration retains balance, resolved history, open positions, and re
   await bot.stopAndFlush();
 });
 
+test('15-minute windows do not reuse same-start legacy 5-minute window records', async () => {
+  const { bot } = setupBot();
+  await bot.initialize();
+  const legacyWindow = {
+    start,
+    end: start + 5 * minute,
+    timeframe: '5m',
+    status: 'WINDOW_ENDED',
+    marketId: 'legacy-5m-market',
+  };
+  bot.state.windows.push(legacyWindow);
+  bot.state.currentWindowStart = start;
+  const current = bot.getOrCreateWindow(start, start + 7 * minute);
+  assert.notEqual(current, legacyWindow);
+  assert.equal(current.timeframe, '15m');
+  assert.equal(current.end, start + interval);
+  assert.equal(bot.currentWindow, current);
+  await bot.finishExpiredWindows(start + 7 * minute);
+  assert.equal(legacyWindow.closedAt, start + 7 * minute);
+  assert.equal(current.closedAt, null);
+  assert.equal(bot.currentWindow, current);
+  await bot.stopAndFlush();
+});
+
 test('each account respects its independent $250 unresolved-exposure cap', async () => {
   const { bot } = setupBot();
   await bot.initialize();

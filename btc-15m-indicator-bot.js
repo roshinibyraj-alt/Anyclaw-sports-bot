@@ -233,9 +233,12 @@ class Btc15mIndicatorBot extends BtcVolatilityValueBot {
   }
 
   getOrCreateWindow(start, now) {
-    let window = this.state.windows.find((item) => Number(item.start) === Number(start));
+    let window = this.state.windows.find((item) => Number(item.start) === Number(start)
+      && (item.timeframe === '15m' || item.strategyId === STRATEGY.id));
     if (!window) {
       window = {
+        strategyId: STRATEGY.id,
+        timeframe: '15m',
         start,
         end: start + STRATEGY.windowMs,
         marketId: null,
@@ -261,6 +264,12 @@ class Btc15mIndicatorBot extends BtcVolatilityValueBot {
     }
     this.state.currentWindowStart = start;
     return window;
+  }
+
+  get currentWindow() {
+    const start = Number(this.state.currentWindowStart);
+    return this.state.windows.find((window) => Number(window.start) === start
+      && (window.timeframe === '15m' || window.strategyId === STRATEGY.id)) || null;
   }
 
   freshQuote(side, now = this.now()) {

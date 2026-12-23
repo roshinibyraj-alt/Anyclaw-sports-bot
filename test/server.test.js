@@ -79,7 +79,10 @@ test('dashboard shows perps paper strategy, risk details, and mobile layout', as
   assert.match(html, /Perps exhaustion model/);
   assert.match(html, /1% of realized equity as margin/);
   assert.match(html, /10× leverage/);
-  assert.match(html, /trailing-profit state/);
+  assert.match(html, /net after fees\/funding/);
+  assert.match(html, /−\$2\.50/);
+  assert.match(html, /\+\$5\.00/);
+  assert.doesNotMatch(html, /trailing/i);
   assert.match(html, /Binance 15-minute spot candles for both historical lookback and ongoing signal updates/);
   assert.match(html, /open paper positions are not migrated or settled/);
   assert.match(html, /api\/state/);

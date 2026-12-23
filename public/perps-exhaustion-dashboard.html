@@ -37,6 +37,7 @@
     <div id="statusBadge" class="badge"><i class="dot"></i><span>Starting</span></div>
   </header>
   <div class="notice"><strong>Paper simulation only.</strong> Each pair uses 1% of realized equity as margin, then 10× leverage. Starting demo equity is $1,000. No wallet, signing key, or live order route is used.</div>
+  <div class="notice"><strong>Exit rule, per position:</strong> stop-loss at −$2.50 or lower, take-profit at +$5.00 or higher, on estimated net P&amp;L after fees/funding (entry fees, estimated exit fees, accrued funding) at the executable order-book price. These are triggers, not guaranteed fills; a price gap can realize a different result.</div>
   <div class="notice">The previous BTC binary-market ledger remains separate on the data volume. Its open paper positions are not migrated or settled by this perps strategy.</div>
   <div id="haltNotice" class="notice risk hidden"></div>
   <section class="grid">
@@ -46,7 +47,7 @@
     <article class="card metric"><label>15-minute markets</label><strong id="eligibleCount">—</strong><small id="universeNote">Loading eligible pairs</small></article>
   </section>
   <section class="section">
-    <div class="sectionHead"><div><h2>Open positions</h2><p>Mark-to-market P&amp;L, stop level, and trailing-profit state</p></div></div>
+    <div class="sectionHead"><div><h2>Open positions</h2><p>Mark-to-market P&amp;L, plus estimated net P&amp;L after fees/funding against the −$2.50 stop-loss and +$5.00 take-profit</p></div></div>
     <div id="positions" class="positionList"><div class="empty">No open positions</div></div>
   </section>
   <section class="section">
@@ -89,8 +90,8 @@
     return `<article class="position"><div class="positionTop"><div><span class="symbol">${esc(p.symbol)}</span> <span class="side ${p.direction==='SHORT'?'short':''}">${esc(p.direction)}</span></div><b class="${Number(floating)>=0?'green':'red'}">${money(floating)}</b></div><div class="positionStats">
       <div class="stat"><span>Entry / mark</span><b>${num(p.entryPrice,6)} / ${num(mark,6)}</b></div>
       <div class="stat"><span>Size / margin</span><b>${num(p.quantity,5)} / ${money(p.marginAtEntry)}</b></div>
-      <div class="stat"><span>Trailing stop</span><b>${num(p.activeStopPrice,6)}</b></div>
-      <div class="stat"><span>Profit trail</span><b>${p.trailingProfitArmed?'Armed':'Waiting'}</b></div>
+      <div class="stat"><span>Est. net after fees/funding</span><b>${money(p.estimatedNetPnl)}</b></div>
+      <div class="stat"><span>Stop-loss / take-profit (net after fees/funding)</span><b>−$2.50 / +$5.00</b></div>
     </div></article>`;
   }
   function drawEquity(points) {

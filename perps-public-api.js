@@ -14,10 +14,10 @@ class PerpsPublicApi {
     this.timeoutMs = timeoutMs;
   }
 
-  async get(path) {
+  async get(path, { timeoutMs = this.timeoutMs } = {}) {
     const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
       headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await response.text();
     let body;
@@ -48,8 +48,8 @@ class PerpsPublicApi {
     return this.get('/v1/info/instruments');
   }
 
-  book(instrumentId, depth = 100) {
-    return this.get(`/v1/info/book?instrument_id=${encodeURIComponent(instrumentId)}&depth=${encodeURIComponent(depth)}`);
+  book(instrumentId, depth = 100, options) {
+    return this.get(`/v1/info/book?instrument_id=${encodeURIComponent(instrumentId)}&depth=${encodeURIComponent(depth)}`, options);
   }
 
   fees() {

@@ -639,3 +639,133 @@ test('archivePreviousLedger preserves prior records in a separate archive file',
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+
+const LEDGER = 'anyclaw-perps-exhaustion-15m-ledger-v1.json';
+
+async function withSavedLedger(run) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'perps-reset-'));
+  const ledgerPath = path.join(directory, LEDGER);
+  const btcPath = path.join(directory, 'btc-5m-volatility-value-paper-v1.json');
+  const btc = JSON.stringify({ state: { trades: [{ id: 'btc-trade' }] } });
+  const saved = PerpsExhaustionBot.initialState(1000);
+  saved.account.cash = 982.26;
+  saved.account.fees = 23.17;
+  saved.positions = Array.from({ length: 20 }, (_, index) => ({
+    id: `open-${index}`, instrumentId: index, status: 'OPEN', direction: 'LONG',
+    quantity: 1, entryPrice: 1000,
+  }));
+  saved.trades = [{ id: 'old-trade' }];
+  saved.equityCurve.push({ at: 2000, equity: 990 });
+  saved.counters.opened = 253;
+  await fs.writeFile(ledgerPath, JSON.stringify(saved));
+  await fs.writeFile(btcPath, btc);
+  let bookCalls = 0;
+  const api = { ...quietPerpsApi, book: async () => { bookCalls += 1; throw new Error('unused'); } };
+  const start = async (env = {}, extra = {}) => {
+    const application = await startApplication({
+      env: { BOT_STATE_DIR: directory, ...env },
+      port: 0, api, binanceFeed: quietBinanceFeed, listen: false, ...extra,
+    });
+    await application.bot.stop();
+    // stop() does not wait for the in-flight first scan and its final write.
+    while (application.bot.busy) await new Promise((resolve) => setImmediate(resolve));
+    await application.bot.saveChain;
+    return application.bot;
+  };
+  const read = async () => JSON.parse(await fs.readFile(ledgerPath, 'utf8'));
+  try {
+    await run({ directory, start, read, saved, bookCalls: () => bookCalls });
+    assert.equal(await fs.readFile(btcPath, 'utf8'), btc);
+    // No archive or other copy of the perps ledger is created.
+    assert.deepEqual((await fs.readdir(directory)).sort(), [LEDGER, path.basename(btcPath)].sort());
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+}
+
+test('one-time reset replaces the perps ledger with a fresh $1,000 account before management', async () => {
+  await withSavedLedger(async ({ start, read, bookCalls }) => {
+    const bot = await start({ PERPS_EXHAUSTION_RESET_ID: 'reset-1' });
+    await bot.update();
+    assert.equal(bookCalls(), 0);
+    const state = await read();
+    assert.equal(state.account.startingCapital, 1000);
+    assert.equal(state.account.cash, 1000);
+    assert.equal(state.account.fees, 0);
+    assert.equal(state.account.realizedPnl, 0);
+    assert.deepEqual(state.positions, []);
+    assert.deepEqual(state.trades, []);
+    assert.deepEqual(state.signals, []);
+    assert.equal(state.counters.opened, 0);
+    assert.ok(state.equityCurve.every((point) => point.equity === 1000));
+    assert.equal(state.historyReset.requestId, 'reset-1');
+    assert.ok(state.historyReset.at > 0);
+    assert.equal(bot.snapshot().historyReset.requestId, 'reset-1');
+  });
+});
+
+test('a processed reset ID never resets again, including after a later ID', async () => {
+  await withSavedLedger(async ({ start, read }) => {
+    const first = await start({ PERPS_EXHAUSTION_RESET_ID: 'reset-1' });
+    const marker = (await read()).historyReset;
+    first.state.trades.push({ id: 'after-reset' });
+    first.state.account.cash = 990;
+    await first.persist();
+
+    for (let restart = 0; restart < 2; restart += 1) {
+      await start({ PERPS_EXHAUSTION_RESET_ID: 'reset-1' });
+      const state = await read();
+      assert.equal(state.account.cash, 990);
+      assert.equal(state.trades.length, 1);
+      assert.deepEqual(state.historyReset, marker);
+    }
+    await start();
+    assert.deepEqual((await read()).historyReset, marker);
+
+    const second = await start({ PERPS_EXHAUSTION_RESET_ID: 'reset-2' });
+    second.state.account.cash = 995;
+    await second.persist();
+    await start({ PERPS_EXHAUSTION_RESET_ID: 'reset-1' });
+    assert.equal((await read()).account.cash, 995);
+  });
+});
+
+test('no reset without the new ID, and the old startup variable is ignored', async () => {
+  for (const env of [{}, { PERPS_EXHAUSTION_RESET_ID: '  ' }, { PERPS_STARTUP_RESET_ID: 'old' }]) {
+    await withSavedLedger(async ({ start, read, saved }) => {
+      await start(env);
+      const state = await read();
+      // Unmarked positions only gain a null estimate field.
+      assert.deepEqual(state.positions.map(({ estimatedNetPnl, ...rest }) => rest), saved.positions);
+      assert.deepEqual(state.trades, saved.trades);
+      assert.equal(state.account.cash, 982.26);
+      assert.equal(state.historyReset, undefined);
+    });
+  }
+});
+
+test('startup stops before any scan if the reset cannot be saved', async () => {
+  let scanned = false;
+  const bot = new PerpsExhaustionBot({
+    api: { instruments: async () => { scanned = true; return []; } },
+    store: {
+      load: async () => null,
+      save: async () => { throw new Error('disk full'); },
+    },
+    resetId: 'reset-1',
+  });
+  await assert.rejects(startApplication({
+    env: { BOT_STATE_DIR: os.tmpdir() }, bot, listen: false,
+  }), /disk full/);
+  assert.equal(bot.running, false);
+  assert.equal(scanned, false);
+});
+
+test('reset refuses to overwrite a ledger that belongs to another strategy', async () => {
+  await withSavedLedger(async ({ directory, start, read, saved }) => {
+    const other = { ...saved, strategyId: 'another-strategy' };
+    await fs.writeFile(path.join(directory, LEDGER), JSON.stringify(other));
+    await assert.rejects(start({ PERPS_EXHAUSTION_RESET_ID: 'reset-1' }), /not overwritten/);
+    assert.deepEqual(await read(), other);
+  });
+});

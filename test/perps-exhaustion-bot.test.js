@@ -104,101 +104,143 @@ test('first paper entry compounds 1% equity into $100 notional at 10x', async ()
   assert.equal(position.marginAtEntry, 10);
   assert.ok(Math.abs(position.entryNotional - 100) < 0.001);
   assert.equal(position.leverage, 10);
-  assert.equal(position.stopDistance, 2);
-  assert.equal(position.profitActivation, 1.5);
-  assert.equal(position.profitTrailDistance, 1);
-  assert.equal(position.exitProfileVersion, 'wider-15m-v2');
   assert.ok(bot.state.account.cash < 1000);
   assert.equal(bot.state.account.startingCapital, 1000);
 });
 
-test('startup widens open-position exits without resetting the ledger', async () => {
+test('startup leaves saved positions, history and balances untouched', async () => {
   const sourceBot = createBot();
   sourceBot.state.account.cash = 987.65;
-  sourceBot.state.account.realizedPnl = -12.35;
-  sourceBot.state.positions = [
-    {
-      id: 'open-legacy',
-      instrumentId: 6,
-      symbol: 'BTC-USD',
-      direction: 'LONG',
-      status: 'OPEN',
-      quantity: 1,
-      entryPrice: 100,
-      entryNotional: 100,
-      atrAtEntry: 1,
-      stopDistance: 1.25,
-      profitActivation: 0.9,
-      profitTrailDistance: 0.6,
-      bestFavorableMark: 101,
-      trailingProfitArmed: true,
-    },
-    {
-      id: 'open-short-legacy',
-      instrumentId: 6,
-      symbol: 'BTC-USD',
-      direction: 'SHORT',
-      status: 'OPEN',
-      quantity: 1,
-      entryPrice: 100,
-      entryNotional: 100,
-      atrAtEntry: 1,
-      stopDistance: 1.25,
-      profitActivation: 0.9,
-      profitTrailDistance: 0.6,
-      bestFavorableMark: 98,
-      trailingProfitArmed: true,
-    },
-    {
-      id: 'closed-history',
-      status: 'CLOSED',
-      netPnl: -3.21,
-      exitReason: 'TRAILING_STOP_LOSS',
-    },
-  ];
+  sourceBot.state.positions = [{
+    id: 'open-legacy', instrumentId: 6, direction: 'LONG', status: 'OPEN', quantity: 1,
+    entryPrice: 100, stopDistance: 1.25, exitProfileVersion: 'wider-15m-v2',
+  }];
+  sourceBot.state.trades = [{ id: 'old-trade' }];
   const saved = structuredClone(sourceBot.state);
-  let persisted = null;
   const restored = new PerpsExhaustionBot({
     api: {},
-    store: {
-      load: async () => structuredClone(saved),
-      save: async (state) => { persisted = structuredClone(state); },
-    },
+    store: { load: async () => structuredClone(saved), save: async () => {} },
     clock: () => now,
   });
-
   await restored.initialize();
+  assert.deepEqual(restored.state.positions, saved.positions);
+  assert.deepEqual(restored.state.trades, saved.trades);
+  assert.deepEqual(restored.state.account, saved.account);
+});
 
-  const [open, short, closed] = restored.state.positions;
-  assert.equal(open.stopDistance, 2);
-  assert.equal(open.profitActivation, 1.5);
-  assert.equal(open.profitTrailDistance, 1);
-  assert.equal(open.trailingProfitArmed, false);
-  assert.equal(open.activeStopPrice, 99);
-  assert.equal(open.exitProfileVersion, 'wider-15m-v2');
-  assert.equal(short.stopDistance, 2);
-  assert.equal(short.trailingProfitArmed, true);
-  assert.equal(short.activeStopPrice, 100);
-  assert.equal(closed.netPnl, -3.21);
-  assert.equal(restored.state.account.cash, 987.65);
-  assert.equal(restored.state.account.realizedPnl, -12.35);
-  assert.equal(persisted.account.cash, 987.65);
-  assert.equal(persisted.events[0].type, 'EXIT_PROFILE_UPDATED');
-  assert.equal(persisted.events[0].data.count, 2);
+test('strategy exposes the exact net exit thresholds and basis', () => {
+  const { strategy, mode } = createBot().snapshot();
+  assert.equal(strategy.stopLossNetPnlUsd, -2.5);
+  assert.equal(strategy.takeProfitNetPnlUsd, 5);
+  assert.equal(strategy.exitPnlBasis, 'net after fees/funding');
+  assert.equal(mode, 'PAPER ONLY');
+});
 
-  const secondRestore = new PerpsExhaustionBot({
-    api: {},
-    store: {
-      load: async () => structuredClone(persisted),
-      save: async (state) => { persisted = structuredClone(state); },
-    },
-    clock: () => now,
+// One unit entered at 100 with a $0.05 entry fee and 0.05% exit fee. `exitAt`
+// returns the executable price at which estimated net equals `net`.
+const exitAt = (direction, net, funding = 0) => (direction === 'LONG'
+  ? (net + 100 + 0.05 - funding) / 0.9995
+  : (100 - 0.05 + funding - net) / 1.0005);
+
+async function manage(direction, price, { funding = 0, position: extra = {}, depth = 10 } = {}) {
+  const bot = createBot();
+  // The close side is the bid for longs and the ask for shorts. The other side
+  // is placed away from it so using the wrong side would change the outcome.
+  bot.api.book = async () => ({
+    instrument_id: 6,
+    timestamp: now,
+    bids: [[direction === 'LONG' ? price : price - 0.02, depth]],
+    asks: [[direction === 'LONG' ? price + 0.02 : price, depth]],
   });
-  await secondRestore.initialize();
-  assert.equal(
-    secondRestore.state.events.filter((event) => event.type === 'EXIT_PROFILE_UPDATED').length,
-    1,
-  );
+  const position = {
+    id: 'p', instrumentId: 6, symbol: 'BTC-USD', direction, status: 'OPEN', quantity: 1,
+    entryPrice: 100, entryNotional: 100, entryFees: 0.05, exitFees: 0, fundingPnl: funding,
+    realizedPnl: 0, exitReason: null, exitAttempts: 0, ...extra,
+  };
+  bot.state.positions = [position];
+  await bot.managePositions(now);
+  return { bot, position };
+}
+
+for (const direction of ['LONG', 'SHORT']) {
+  for (const [threshold, reason, past] of [
+    [-2.5, 'STOP_LOSS_NET', -0.001],
+    [5, 'TAKE_PROFIT_NET', 0.001],
+  ]) {
+    test(`${direction} ${reason} fires only at or beyond ${threshold} net`, async () => {
+      const short = await manage(direction, exitAt(direction, threshold - past));
+      assert.equal(short.position.status, 'OPEN');
+      assert.equal(short.bot.state.trades.length, 0);
+      assert.ok(Math.abs(short.position.estimatedNetPnl - (threshold - past)) < 1e-9);
+
+      for (const net of [threshold, threshold + past]) {
+        const { bot, position } = await manage(direction, exitAt(direction, net));
+        assert.equal(position.status, 'CLOSED');
+        // The opposite threshold's reason must not be recorded.
+        assert.equal(position.exitReason, reason);
+        assert.equal(bot.state.trades.length, 1);
+        assert.ok(Math.abs(position.netPnl - net) < 1e-9);
+      }
+    });
+  }
+
+  test(`${direction} stop-loss includes fees and funding at the boundary`, async () => {
+    // Gross alone is short of -2.50; the fees push net past it.
+    const price = exitAt(direction, -2.55);
+    const gross = (direction === 'LONG' ? 1 : -1) * (price - 100);
+    assert.ok(gross > -2.5);
+    assert.equal((await manage(direction, price)).position.exitReason, 'STOP_LOSS_NET');
+    // Funding received keeps the same price inside the stop.
+    assert.equal((await manage(direction, price, { funding: 0.1 })).position.status, 'OPEN');
+    // Funding paid triggers it from an otherwise safe price.
+    const safe = exitAt(direction, -2.45);
+    assert.equal((await manage(direction, safe)).position.status, 'OPEN');
+    assert.equal((await manage(direction, safe, { funding: -0.1 })).position.exitReason, 'STOP_LOSS_NET');
+  });
+
+  test(`${direction} take-profit includes fees and funding at the boundary`, async () => {
+    // Gross is above 5.00 but net after fees is not.
+    const price = exitAt(direction, 4.95);
+    assert.ok((direction === 'LONG' ? 1 : -1) * (price - 100) > 5);
+    assert.equal((await manage(direction, price)).position.status, 'OPEN');
+    assert.equal((await manage(direction, price, { funding: 0.1 })).position.exitReason, 'TAKE_PROFIT_NET');
+    const past = exitAt(direction, 5.05);
+    assert.equal((await manage(direction, past, { funding: -0.1 })).position.status, 'OPEN');
+  });
+}
+
+test('legacy ATR fields no longer trigger an exit', async () => {
+  const { position } = await manage('LONG', 98.5, {
+    position: { stopDistance: 1, activeStopPrice: 99, trailingProfitArmed: true, bestFavorableMark: 103 },
+  });
+  assert.equal(position.status, 'OPEN');
+});
+
+test('a partly filled threshold exit keeps closing the remainder', async () => {
+  const { bot, position } = await manage('LONG', 97, { depth: 0.4 });
+  assert.equal(position.status, 'OPEN');
+  assert.equal(position.exitReason, 'STOP_LOSS_NET');
+  // Price recovers inside the thresholds; the triggered exit still completes.
+  bot.api.book = async () => ({
+    instrument_id: 6, timestamp: now, bids: [[100, 10]], asks: [[100.02, 10]],
+  });
+  await bot.managePositions(now);
+  assert.equal(position.status, 'CLOSED');
+  assert.equal(position.exitReason, 'STOP_LOSS_NET');
+});
+
+test('an unavailable book leaves the position open without an estimate', async () => {
+  const bot = createBot();
+  bot.api.book = async () => { throw new Error('HTTP 429'); };
+  const position = {
+    id: 'p', instrumentId: 6, direction: 'LONG', status: 'OPEN', quantity: 1,
+    entryPrice: 200, exitAttempts: 0,
+  };
+  bot.state.positions = [position];
+  await bot.managePositions(now);
+  assert.equal(position.status, 'OPEN');
+  assert.equal(position.estimatedNetPnl, null);
+  assert.equal(position.lastExitError, 'HTTP 429');
 });
 
 test('closed exit rows report full-position net while retaining the exit-leg result', async () => {
@@ -223,7 +265,7 @@ test('closed exit rows report full-position net while retaining the exit-leg res
   };
   bot.state.positions.unshift(position);
 
-  await bot.closePosition(position, 'TRAILING_TAKE_PROFIT', now);
+  await bot.closePosition(position, 'TAKE_PROFIT_NET', now);
 
   const trade = bot.state.trades[0];
   assert.equal(position.status, 'CLOSED');

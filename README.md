@@ -12,7 +12,7 @@ This service paper-trades cross-margin Polymarket perpetuals. It does not sign t
 - Enter at the next available evaluation after a completed candle. Hold one position per pair; do not pyramid or reverse while that position remains open.
 - Allocate 1% of realized paper equity as margin for each new pair, compound that allocation from realized results, and apply 10× leverage. The default portfolio gross-notional cap is 2× equity; a 10% peak-to-trough drawdown halts new entries and tries to flatten open positions.
 - Use Polymarket order-book depth for paper fills, with a 25-basis-point execution cap and the public taker-fee schedule. When a category has no live fee row, the dashboard labels the tier-zero fee estimate. Funding is estimated from public ticker rates and settlement times.
-- Use an ATR-based protective trailing stop and a separately armed trailing-profit exit. The public mark triggers the exit; visible order-book depth determines the simulated fill. Partial exits remain open and retry on later fresh books.
+- Exit each position on estimated net P&L after fees/funding: stop-loss at -$2.50 or lower, take-profit at +$5.00 or higher. Net includes entry fees, estimated exit fees and accrued funding, priced against the visible order book with the 25-basis-point cap. Every fresh-marked open position has its book checked each scan. These are trigger conditions, not guaranteed fills: gaps and thin depth can realize a different result. Partial exits remain open and retry on later fresh books.
 
 ## Account and history
 
@@ -24,14 +24,14 @@ The new strategy uses `anyclaw-perps-exhaustion-15m-ledger-v1.json` on the persi
 
 - Public instrument metadata provides category, margin eligibility, leverage tiers, minimum notional, quantity precision, and funding information.
 - Public tickers provide the live mark, open interest, long/short counts, funding rate, and next funding time.
-- Public order books are fetched only for new entries and triggered exits; there is no live order submission.
+- Public order books are fetched for new entries and, each scan, for open positions; there is no live order submission.
 - The current fee endpoint may omit some categories. Unsupported fee categories block entry unless an explicitly documented fallback is available.
 - Binance pair mapping uses active Binance stablecoin-quoted spot symbols, prioritized as USDT, USDC, FDUSD, BUSD, TUSD, then USDP. Contracts without a match use the current Polymarket mark warm-up strategy and need nine complete live candles (about 2¼ hours). Binance history is refreshed periodically to reconcile missed WebSocket candles; signal evaluation skips non-contiguous candle sequences.
 - The cross-margin maintenance calculation is an estimate, not Polymarket's guaranteed liquidation formula. Paper results do not predict future returns.
 
 ## Dashboard and operation
 
-The mobile-first dashboard shows equity, realized and floating P&L, open positions, stops, trailing-profit status, market eligibility, model scores, feed freshness, and recent activity.
+The mobile-first dashboard shows equity, realized and floating P&L, open positions, net-P&L exit thresholds, market eligibility, model scores, feed freshness, and recent activity.
 
 - `npm start` starts the service.
 - `npm test` runs the full test suite.

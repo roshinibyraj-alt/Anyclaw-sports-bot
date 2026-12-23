@@ -16,15 +16,9 @@ const MAX_CANDLES_PER_MARKET = 64;
 const MAX_TRADES = 3000;
 const MAX_EVENTS = 250;
 const FUNDING_INTERVAL_MS = 60 * 60_000;
-const EXIT_PROFILE = Object.freeze({
-  version: 'wider-15m-v2',
-  stopAtr: 2,
-  stopEntryPercent: 0.0075,
-  profitActivationAtr: 1.5,
-  profitActivationEntryPercent: 0.006,
-  profitTrailAtr: 1,
-  profitTrailEntryPercent: 0.0045,
-});
+const STOP_LOSS_NET_PNL_USD = -2.5;
+const TAKE_PROFIT_NET_PNL_USD = 5;
+const NET_EXIT_REASONS = Object.freeze(['STOP_LOSS_NET', 'TAKE_PROFIT_NET']);
 const STRATEGY = Object.freeze({
   id: 'anyclaw-polymarket-perps-15m-exhaustion-paper-v1',
   name: 'Polymarket perps 15-minute exhaustion model · paper',
@@ -42,7 +36,10 @@ const STRATEGY = Object.freeze({
   liveTradingEnabled: false,
   entryRule: 'Use Binance 15-minute spot candles when an active USDT pair exists; otherwise build 15-minute candles from Polymarket Perps marks. Score mean-reversion exhaustion after a directional flush, extension, and reversal evidence.',
   sizingRule: 'Each new position uses 1% of realized paper equity as margin, compounded after realized outcomes, then applies 10× leverage. A portfolio-wide gross-exposure cap blocks additional entries.',
-  exitRule: 'Wider 15-minute volatility exits: protective stop is max(2× ATR, 0.75% of entry); trailing profit arms at max(1.5× ATR, 0.60%) and trails by max(1× ATR, 0.45%). The 10% portfolio drawdown and cross-margin safety guards remain unchanged.',
+  stopLossNetPnlUsd: STOP_LOSS_NET_PNL_USD,
+  takeProfitNetPnlUsd: TAKE_PROFIT_NET_PNL_USD,
+  exitPnlBasis: 'net after fees/funding',
+  exitRule: 'Per position, on estimated net P&L after fees/funding (entry fees, estimated exit fees, accrued funding) at the executable order-book close price: stop-loss at -$2.50 or lower, take-profit at +$5.00 or higher. These are trigger thresholds, not guaranteed fills. The 10% portfolio drawdown and cross-margin safety guards remain unchanged.',
   warning: 'This is an interpretable heuristic, not a trained or proven profitable model. Binance spot candles are signal proxies; Perps marks, books, execution simulation, and funding remain Polymarket data. Pairs without a Binance USDT spot market need live mark warm-up.',
 });
 
@@ -113,20 +110,6 @@ function initialState(now = Date.now()) {
 function safeNumber(value, fallback = null) {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
-}
-
-function exitDistances(entryPrice, atr) {
-  return {
-    stopDistance: Math.max(atr * EXIT_PROFILE.stopAtr, entryPrice * EXIT_PROFILE.stopEntryPercent),
-    profitActivation: Math.max(
-      atr * EXIT_PROFILE.profitActivationAtr,
-      entryPrice * EXIT_PROFILE.profitActivationEntryPercent,
-    ),
-    profitTrailDistance: Math.max(
-      atr * EXIT_PROFILE.profitTrailAtr,
-      entryPrice * EXIT_PROFILE.profitTrailEntryPercent,
-    ),
-  };
 }
 
 function instrumentLeverageAt(instrument, notional) {
@@ -305,51 +288,9 @@ class PerpsExhaustionBot {
       this.state.status = 'starting';
       this.state.statusMessage = 'Restored paper positions and 15-minute candle history; reconnecting to Perps data.';
     }
-    this.refreshOpenPositionExitProfile();
     this.state.persistence.enabled = Boolean(this.store);
     await this.persist();
     return this;
-  }
-
-  refreshOpenPositionExitProfile() {
-    const now = this.clock();
-    let updated = 0;
-    for (const position of this.state.positions) {
-      if (position.status !== 'OPEN' || position.exitProfileVersion === EXIT_PROFILE.version) continue;
-      const entryPrice = Number(position.entryPrice);
-      const storedAtr = Number(position.atrAtEntry);
-      const legacyStop = Number(position.stopDistance);
-      const atr = Number.isFinite(storedAtr) && storedAtr > 0
-        ? storedAtr
-        : Number.isFinite(legacyStop) && legacyStop > 0 ? legacyStop / 1.25 : null;
-      if (!(entryPrice > 0) || !(atr > 0)) continue;
-
-      Object.assign(position, exitDistances(entryPrice, atr));
-      const sign = directionSign(position.direction);
-      const bestFavorableMark = Number(position.bestFavorableMark) || entryPrice;
-      position.trailingProfitArmed = sign * (bestFavorableMark - entryPrice)
-        >= position.profitActivation;
-      position.activeStopPrice = sign > 0
-        ? Math.max(
-          entryPrice - position.stopDistance,
-          bestFavorableMark - position.stopDistance,
-        )
-        : Math.min(
-          entryPrice + position.stopDistance,
-          bestFavorableMark + position.stopDistance,
-        );
-      position.exitProfileVersion = EXIT_PROFILE.version;
-      position.exitProfileUpdatedAt = now;
-      updated += 1;
-    }
-    if (updated > 0) {
-      this.log(
-        'EXIT_PROFILE_UPDATED',
-        `Widened exit distances on ${updated} open paper position${updated === 1 ? '' : 's'}; history and account balance were preserved.`,
-        { count: updated, version: EXIT_PROFILE.version },
-      );
-    }
-    return updated;
   }
 
   log(type, message, data = null) {
@@ -887,8 +828,6 @@ class PerpsExhaustionBot {
       this.blockSignal(signal, 'The actual sweep exceeded the pair margin or portfolio exposure budget.');
       return;
     }
-    const distances = exitDistances(fill.averagePrice, model.atr);
-    const { stopDistance, profitActivation, profitTrailDistance } = distances;
     const position = {
       id: `position-${instrument.id}-${signal.candleStart}`,
       strategyId: STRATEGY.id,
@@ -914,13 +853,6 @@ class PerpsExhaustionBot {
       bestFavorableMark: fill.averagePrice,
       worstAdverseMark: fill.averagePrice,
       atrAtEntry: model.atr,
-      stopDistance,
-      profitActivation,
-      profitTrailDistance,
-      exitProfileVersion: EXIT_PROFILE.version,
-      trailingProfitArmed: false,
-      activeStopPrice: signal.direction === 'LONG'
-        ? fill.averagePrice - stopDistance : fill.averagePrice + stopDistance,
       exitReason: null,
       lastFundingAt: ticker.nextFundingAt,
       feeRate: fee.rate,
@@ -1009,43 +941,72 @@ class PerpsExhaustionBot {
     }
   }
 
+  async fetchExitBook(position) {
+    const instrument = this.instrumentById.get(String(position.instrumentId));
+    if (!instrument) return null;
+    try {
+      return freshBook(await this.api.book(instrument.id, 100), instrument, this.clock());
+    } catch (error) {
+      position.lastExitError = error.message;
+      return null;
+    }
+  }
+
+  // Net P&L of the whole position if the remaining quantity closed against this
+  // book now: booked partial exits, entry and exit fees (paid plus estimated)
+  // and accrued funding. If depth inside the slippage cap only covers part of
+  // the position, its average price is applied to the whole remainder.
+  estimateExit(position, book, now = this.clock()) {
+    const instrument = this.instrumentById.get(String(position.instrumentId));
+    if (!instrument || !book) return null;
+    const side = position.direction === 'LONG' ? 'SELL' : 'BUY';
+    const fill = sweepBook(book[side === 'BUY' ? 'asks' : 'bids'], {
+      side,
+      quantity: position.quantity,
+      decimals: instrument.quantityDecimals,
+    });
+    if (!(fill.quantity > 0)) return null;
+    let fee;
+    try {
+      fee = this.feeRate(instrument, now);
+    } catch (error) {
+      position.lastExitError = error.message;
+      return null;
+    }
+    const gross = directionSign(position.direction) * position.quantity
+      * (fill.averagePrice - position.entryPrice);
+    const estimatedExitFee = position.quantity * fill.averagePrice * fee.rate;
+    const netPnl = Number(position.realizedPnl || 0) + gross
+      - Number(position.entryFees || 0) - Number(position.exitFees || 0) - estimatedExitFee
+      + Number(position.fundingPnl || 0);
+    return { netPnl, exitPrice: fill.averagePrice };
+  }
+
   async managePositions(now) {
-    const open = this.state.positions.filter((position) => position.status === 'OPEN'
-      && position.quantity > EPSILON);
-    for (const position of open) {
+    const managed = this.state.positions.filter((position) => {
+      if (position.status !== 'OPEN' || !(position.quantity > EPSILON)) return false;
       const ticker = this.state.tickers[String(position.instrumentId)];
-      if (!ticker || now - ticker.at > MAX_TICK_AGE_MS) continue;
+      const fresh = Boolean(ticker) && now - ticker.at <= MAX_TICK_AGE_MS;
+      if (!fresh) position.estimatedNetPnl = null;
+      return fresh;
+    });
+    const books = await Promise.all(managed.map((position) => this.fetchExitBook(position)));
+    for (const [index, position] of managed.entries()) {
+      const ticker = this.state.tickers[String(position.instrumentId)];
       position.lastMark = ticker.mark;
       position.lastMarkAt = ticker.at;
-      const sign = directionSign(position.direction);
-      if (sign > 0) {
-        position.bestFavorableMark = Math.max(position.bestFavorableMark, ticker.mark);
-        position.worstAdverseMark = Math.min(position.worstAdverseMark, ticker.mark);
-      } else {
-        position.bestFavorableMark = Math.min(position.bestFavorableMark, ticker.mark);
-        position.worstAdverseMark = Math.max(position.worstAdverseMark, ticker.mark);
-      }
-      const favorableMove = sign * (position.bestFavorableMark - position.entryPrice);
-      position.trailingProfitArmed ||= favorableMove >= position.profitActivation;
-      const protectiveStop = sign > 0
-        ? Math.max(position.entryPrice - position.stopDistance,
-          position.bestFavorableMark - position.stopDistance)
-        : Math.min(position.entryPrice + position.stopDistance,
-          position.bestFavorableMark + position.stopDistance);
-      position.activeStopPrice = protectiveStop;
-      const profitStop = sign > 0
-        ? position.bestFavorableMark - position.profitTrailDistance
-        : position.bestFavorableMark + position.profitTrailDistance;
-      let exitReason = null;
-      if (sign > 0 && ticker.mark <= protectiveStop
-        || sign < 0 && ticker.mark >= protectiveStop) {
-        exitReason = 'TRAILING_STOP_LOSS';
-      } else if (position.trailingProfitArmed
-        && (sign > 0 && ticker.mark <= profitStop || sign < 0 && ticker.mark >= profitStop)) {
-        exitReason = 'TRAILING_TAKE_PROFIT';
+      const book = books[index];
+      const estimate = this.estimateExit(position, book, now);
+      position.estimatedNetPnl = estimate?.netPnl ?? null;
+      position.estimatedExitPrice = estimate?.exitPrice ?? null;
+      // A threshold exit that only partly filled keeps closing the remainder.
+      let exitReason = NET_EXIT_REASONS.includes(position.exitReason) ? position.exitReason : null;
+      if (!exitReason && estimate) {
+        if (estimate.netPnl <= STOP_LOSS_NET_PNL_USD + EPSILON) exitReason = 'STOP_LOSS_NET';
+        else if (estimate.netPnl >= TAKE_PROFIT_NET_PNL_USD - EPSILON) exitReason = 'TAKE_PROFIT_NET';
       }
       if (this.state.halted && !exitReason) exitReason = 'PORTFOLIO_DRAWDOWN_LIMIT';
-      if (exitReason) await this.closePosition(position, exitReason, now);
+      if (exitReason) await this.closePosition(position, exitReason, now, book);
     }
     this.updateAccount(now);
     if (!this.state.halted && this.state.account.peakEquity > 0) {
@@ -1074,14 +1035,12 @@ class PerpsExhaustionBot {
     }
   }
 
-  async closePosition(position, reason, now = this.clock()) {
+  async closePosition(position, reason, now = this.clock(), evaluatedBook = null) {
     const instrument = this.instrumentById.get(String(position.instrumentId));
     if (!instrument || !(position.quantity > EPSILON)) return;
-    let book;
-    try {
-      book = freshBook(await this.api.book(instrument.id, 100), instrument, this.clock());
-    } catch (error) {
-      position.lastExitError = error.message;
+    // Fill on the same book that triggered the exit, when one is supplied.
+    const book = evaluatedBook || await this.fetchExitBook(position);
+    if (!book) {
       position.exitAttempts += 1;
       return;
     }
@@ -1270,8 +1229,10 @@ class PerpsExhaustionBot {
           mark: ticker?.mark ?? openPosition.lastMark,
           unrealizedPnl: ticker ? directionSign(openPosition.direction)
             * openPosition.quantity * (ticker.mark - openPosition.entryPrice) : null,
-          activeStopPrice: openPosition.activeStopPrice,
-          trailingProfitArmed: openPosition.trailingProfitArmed,
+          estimatedNetPnl: openPosition.estimatedNetPnl ?? null,
+          stopLossNetPnlUsd: STOP_LOSS_NET_PNL_USD,
+          takeProfitNetPnlUsd: TAKE_PROFIT_NET_PNL_USD,
+          exitPnlBasis: STRATEGY.exitPnlBasis,
           marginAtEntry: openPosition.marginAtEntry,
           openedAt: openPosition.openedAt,
         } : null,

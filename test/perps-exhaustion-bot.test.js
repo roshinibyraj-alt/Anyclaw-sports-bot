@@ -417,3 +417,92 @@ test('entry is blocked when public fee data does not cover a category', async ()
   assert.equal(signal.status, 'BLOCKED');
   assert.match(signal.blockReason, /fee estimate/);
 });
+
+test('exit books are capped at five in flight and a slow one does not delay other exits', async () => {
+  const bot = createBot();
+  let inFlight = 0;
+  let peak = 0;
+  let release;
+  const slow = new Promise((resolve) => { release = resolve; });
+  let calls = 0;
+  bot.api.book = async (instrumentId, depth, options) => {
+    assert.equal(depth, 10);
+    assert.equal(options.timeoutMs, 4000);
+    calls += 1;
+    const isSlow = calls === 1;
+    inFlight += 1;
+    peak = Math.max(peak, inFlight);
+    if (isSlow) await slow;
+    else await new Promise((resolve) => setImmediate(resolve));
+    inFlight -= 1;
+    return { instrument_id: instrumentId, timestamp: now, bids: [[90, 100]], asks: [[90.02, 100]] };
+  };
+  bot.state.positions = Array.from({ length: 20 }, (_, index) => ({
+    id: `p${index}`, instrumentId: 6, symbol: 'BTC-USD', direction: 'LONG', status: 'OPEN',
+    quantity: 1, entryPrice: 100, entryNotional: 100, entryFees: 0.05, exitFees: 0,
+    fundingPnl: 0, realizedPnl: 0, exitAttempts: 0,
+  }));
+  const run = bot.managePositions(now);
+  while (calls < 20 || inFlight > 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(bot.state.positions.filter((position) => position.status === 'CLOSED').length, 19);
+  release();
+  await run;
+  assert.equal(peak, 5);
+  assert.equal(bot.state.positions.filter((position) => position.status === 'CLOSED').length, 20);
+});
+
+function scheduledBot(entryPrices) {
+  const bot = createBot();
+  let clock = now;
+  bot.clock = () => clock;
+  const calls = [];
+  bot.api.book = async () => {
+    calls.push(clock - now);
+    return { instrument_id: 6, timestamp: clock, bids: [[99.99, 100]], asks: [[100.01, 100]] };
+  };
+  bot.state.positions = entryPrices.map((entryPrice, index) => ({
+    id: `p${index}`, instrumentId: 6, direction: 'LONG', status: 'OPEN', quantity: 1,
+    entryPrice, entryNotional: entryPrice, entryFees: 0.05, exitFees: 0, fundingPnl: 0,
+    realizedPnl: 0, exitAttempts: 0,
+  }));
+  const scan = async (elapsed) => {
+    clock = now + elapsed;
+    bot.state.tickers['6'].at = clock;
+    await bot.managePositions(clock);
+  };
+  return { bot, calls, scan };
+}
+
+test('far positions refresh books every 10s; near-threshold positions every scan', async () => {
+  const far = scheduledBot([100]);
+  for (let elapsed = 0; elapsed <= 20_000; elapsed += 2000) await far.scan(elapsed);
+  assert.deepEqual(far.calls, [0, 10_000, 20_000]);
+
+  // Mark-based net is about -1.90: within $1 of the stop, but not through it.
+  const near = scheduledBot([101.8]);
+  for (let elapsed = 0; elapsed <= 6000; elapsed += 2000) await near.scan(elapsed);
+  assert.deepEqual(near.calls, [0, 2000, 4000, 6000]);
+  assert.equal(near.bot.state.positions[0].status, 'OPEN');
+});
+
+test('a far position is checked at once when its mark moves near a threshold', async () => {
+  const { bot, calls, scan } = scheduledBot([100]);
+  await scan(0);
+  bot.state.tickers['6'].mark = 104.5;
+  await scan(2000);
+  assert.deepEqual(calls, [0, 2000]);
+});
+
+test('a rate-limit response pauses exit books for the retry interval', async () => {
+  const { bot, scan } = scheduledBot([101.8]);
+  let calls = 0;
+  bot.api.book = async () => {
+    calls += 1;
+    throw Object.assign(new Error('ip_rate_limited'), { status: 429, retryAfter: 3 });
+  };
+  await scan(0);
+  await scan(2000);
+  assert.equal(calls, 1);
+  await scan(4000);
+  assert.equal(calls, 2);
+});

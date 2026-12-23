@@ -56,6 +56,7 @@ async function startApplication({
     binanceFeed: resolvedBinanceFeed,
     store: resolvedStore,
     pollIntervalMs: Number(env.PERPS_SCAN_INTERVAL_MS || 2000),
+    resetId: env.PERPS_EXHAUSTION_RESET_ID,
   });
 
   await resolvedBot.initialize();

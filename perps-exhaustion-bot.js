@@ -9,6 +9,12 @@ const { normalizeBook, roundDown } = require('./perps-grid-execution');
 const EPSILON = 1e-9;
 const MAX_TICK_AGE_MS = 15_000;
 const MAX_BOOK_AGE_MS = 15_000;
+const EXIT_BOOK_CONCURRENCY = 5;
+const EXIT_BOOK_TIMEOUT_MS = 4000;
+// The public API allows 1,000 weight per minute per IP; a depth-10 book costs 2.
+const EXIT_BOOK_DEPTH = 10;
+const EXIT_BOOK_REFRESH_MS = 10_000;
+const EXIT_URGENT_MARGIN_USD = 1;
 const MAX_SLIPPAGE_BPS = 25;
 const MAX_GROSS_LEVERAGE = 2;
 const MAX_DRAWDOWN_PCT = 0.10;
@@ -240,10 +246,11 @@ function directionSign(direction) {
 }
 
 class PerpsExhaustionBot {
-  constructor({ api, store, binanceFeed = null, clock = Date.now, pollIntervalMs = 2000 } = {}) {
+  constructor({ api, store, binanceFeed = null, clock = Date.now, pollIntervalMs = 2000, resetId = null } = {}) {
     if (!api) throw new Error('Polymarket Perps public API is required.');
     this.api = api;
     this.store = store || null;
+    this.resetId = String(resetId || '').trim() || null;
     this.binanceFeed = binanceFeed;
     this.clock = clock;
     this.pollIntervalMs = Math.max(1000, Number(pollIntervalMs) || 2000);
@@ -255,6 +262,8 @@ class PerpsExhaustionBot {
     this.timer = null;
     this.saveChain = Promise.resolve();
     this.nextBinancePrepareAt = 0;
+    this.exitBookCheckedAt = new Map();
+    this.exitBooksPausedUntil = 0;
   }
 
   async initialize() {
@@ -288,9 +297,28 @@ class PerpsExhaustionBot {
       this.state.status = 'starting';
       this.state.statusMessage = 'Restored paper positions and 15-minute candle history; reconnecting to Perps data.';
     }
+    this.applyOneTimeReset();
     this.state.persistence.enabled = Boolean(this.store);
+    // A failed write rejects here, so nothing is scanned or managed.
     await this.persist();
     return this;
+  }
+
+  // Runs only from initialize(), after the saved ledger passed validation and
+  // before the first scan. Replaces this ledger once per request ID.
+  applyOneTimeReset() {
+    const applied = this.state.historyReset?.appliedRequestIds || [];
+    if (!this.resetId || applied.includes(this.resetId)) return false;
+    if (!this.store?.save) throw new Error('A paper-ledger reset requires a persistent store.');
+    const at = this.clock();
+    this.state = initialState(at);
+    this.state.historyReset = {
+      requestId: this.resetId,
+      at,
+      appliedRequestIds: [...applied, this.resetId],
+    };
+    console.log(`[paper-state] one-time reset ${this.resetId}: perps paper ledger replaced with a fresh $${STRATEGY.startingCapital} account.`);
+    return true;
   }
 
   log(type, message, data = null) {
@@ -943,13 +971,32 @@ class PerpsExhaustionBot {
 
   async fetchExitBook(position) {
     const instrument = this.instrumentById.get(String(position.instrumentId));
-    if (!instrument) return null;
+    if (!instrument || this.clock() < this.exitBooksPausedUntil) return null;
     try {
-      return freshBook(await this.api.book(instrument.id, 100), instrument, this.clock());
+      const raw = await this.api.book(instrument.id, EXIT_BOOK_DEPTH,
+        { timeoutMs: EXIT_BOOK_TIMEOUT_MS });
+      return freshBook(raw, instrument, this.clock());
     } catch (error) {
+      if (error.status === 429) {
+        this.exitBooksPausedUntil = this.clock() + Math.max(1, Number(error.retryAfter) || 0) * 1000;
+      }
       position.lastExitError = error.message;
       return null;
     }
+  }
+
+  // Mark-based screen that only decides how often a book is requested; exits
+  // are still triggered by the executable book price.
+  isExitUrgent(position) {
+    if (this.state.halted || NET_EXIT_REASONS.includes(position.exitReason)) return true;
+    const mark = Number(this.state.tickers[String(position.instrumentId)]?.mark);
+    const net = Number(position.realizedPnl || 0)
+      + directionSign(position.direction) * position.quantity * (mark - position.entryPrice)
+      - Number(position.entryFees || 0) - Number(position.exitFees || 0)
+      - position.quantity * mark * Number(position.feeRate ?? 0.0005)
+      + Number(position.fundingPnl || 0);
+    return net <= STOP_LOSS_NET_PNL_USD + EXIT_URGENT_MARGIN_USD
+      || net >= TAKE_PROFIT_NET_PNL_USD - EXIT_URGENT_MARGIN_USD;
   }
 
   // Net P&L of the whole position if the remaining quantity closed against this
@@ -982,6 +1029,34 @@ class PerpsExhaustionBot {
     return { netPnl, exitPrice: fill.averagePrice };
   }
 
+  async managePosition(position, now) {
+    const ticker = this.state.tickers[String(position.instrumentId)];
+    position.lastMark = ticker.mark;
+    position.lastMarkAt = ticker.at;
+    const long = position.direction === 'LONG';
+    position.bestFavorableMark = (long ? Math.max : Math.min)(
+      position.bestFavorableMark ?? position.entryPrice, ticker.mark);
+    position.worstAdverseMark = (long ? Math.min : Math.max)(
+      position.worstAdverseMark ?? position.entryPrice, ticker.mark);
+    const checkedAt = this.exitBookCheckedAt.get(position.id);
+    // Between refreshes the previous estimate is kept.
+    if (!this.isExitUrgent(position) && checkedAt != null
+      && now - checkedAt < EXIT_BOOK_REFRESH_MS) return;
+    const book = await this.fetchExitBook(position);
+    if (book) this.exitBookCheckedAt.set(position.id, now);
+    const estimate = this.estimateExit(position, book, now);
+    position.estimatedNetPnl = estimate?.netPnl ?? null;
+    position.estimatedExitPrice = estimate?.exitPrice ?? null;
+    // A threshold exit that only partly filled keeps closing the remainder.
+    let exitReason = NET_EXIT_REASONS.includes(position.exitReason) ? position.exitReason : null;
+    if (!exitReason && estimate) {
+      if (estimate.netPnl <= STOP_LOSS_NET_PNL_USD + EPSILON) exitReason = 'STOP_LOSS_NET';
+      else if (estimate.netPnl >= TAKE_PROFIT_NET_PNL_USD - EPSILON) exitReason = 'TAKE_PROFIT_NET';
+    }
+    if (this.state.halted && !exitReason) exitReason = 'PORTFOLIO_DRAWDOWN_LIMIT';
+    if (exitReason) await this.closePosition(position, exitReason, now, book);
+  }
+
   async managePositions(now) {
     const managed = this.state.positions.filter((position) => {
       if (position.status !== 'OPEN' || !(position.quantity > EPSILON)) return false;
@@ -990,29 +1065,23 @@ class PerpsExhaustionBot {
       if (!fresh) position.estimatedNetPnl = null;
       return fresh;
     });
-    const books = await Promise.all(managed.map((position) => this.fetchExitBook(position)));
-    for (const [index, position] of managed.entries()) {
-      const ticker = this.state.tickers[String(position.instrumentId)];
-      position.lastMark = ticker.mark;
-      position.lastMarkAt = ticker.at;
-      const long = position.direction === 'LONG';
-      position.bestFavorableMark = (long ? Math.max : Math.min)(
-        position.bestFavorableMark ?? position.entryPrice, ticker.mark);
-      position.worstAdverseMark = (long ? Math.min : Math.max)(
-        position.worstAdverseMark ?? position.entryPrice, ticker.mark);
-      const book = books[index];
-      const estimate = this.estimateExit(position, book, now);
-      position.estimatedNetPnl = estimate?.netPnl ?? null;
-      position.estimatedExitPrice = estimate?.exitPrice ?? null;
-      // A threshold exit that only partly filled keeps closing the remainder.
-      let exitReason = NET_EXIT_REASONS.includes(position.exitReason) ? position.exitReason : null;
-      if (!exitReason && estimate) {
-        if (estimate.netPnl <= STOP_LOSS_NET_PNL_USD + EPSILON) exitReason = 'STOP_LOSS_NET';
-        else if (estimate.netPnl >= TAKE_PROFIT_NET_PNL_USD - EPSILON) exitReason = 'TAKE_PROFIT_NET';
+    // Positions near a threshold are requested first.
+    managed.sort((a, b) => Number(this.isExitUrgent(b)) - Number(this.isExitUrgent(a)));
+    // A few books at a time. Each position is evaluated as soon as its own book
+    // arrives, so one slow request does not delay or age the others.
+    let next = 0;
+    const worker = async () => {
+      while (next < managed.length) {
+        const position = managed[next];
+        next += 1;
+        await this.managePosition(position, now);
       }
-      if (this.state.halted && !exitReason) exitReason = 'PORTFOLIO_DRAWDOWN_LIMIT';
-      if (exitReason) await this.closePosition(position, exitReason, now, book);
-    }
+    };
+    const results = await Promise.allSettled(Array.from(
+      { length: Math.min(EXIT_BOOK_CONCURRENCY, managed.length) }, worker,
+    ));
+    const failed = results.find((result) => result.status === 'rejected');
+    if (failed) throw failed.reason;
     this.updateAccount(now);
     if (!this.state.halted && this.state.account.peakEquity > 0) {
       const equity = this.account().equity;
@@ -1256,6 +1325,8 @@ class PerpsExhaustionBot {
       feed: { ...this.state.feed },
       binance: this.binanceFeed?.snapshot?.() || { ...this.state.binance },
       fees: { ...this.state.fees },
+      historyReset: this.state.historyReset
+        ? { requestId: this.state.historyReset.requestId, at: this.state.historyReset.at } : null,
       universe: {
         totalPerpetuals: this.state.feed.marketCount,
         eligibleForCross10x: this.state.feed.eligibleCount,

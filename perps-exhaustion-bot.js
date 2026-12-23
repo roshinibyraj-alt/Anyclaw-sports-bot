@@ -995,6 +995,11 @@ class PerpsExhaustionBot {
       const ticker = this.state.tickers[String(position.instrumentId)];
       position.lastMark = ticker.mark;
       position.lastMarkAt = ticker.at;
+      const long = position.direction === 'LONG';
+      position.bestFavorableMark = (long ? Math.max : Math.min)(
+        position.bestFavorableMark ?? position.entryPrice, ticker.mark);
+      position.worstAdverseMark = (long ? Math.min : Math.max)(
+        position.worstAdverseMark ?? position.entryPrice, ticker.mark);
       const book = books[index];
       const estimate = this.estimateExit(position, book, now);
       position.estimatedNetPnl = estimate?.netPnl ?? null;

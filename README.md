@@ -5,7 +5,7 @@ This service runs a paper-only strategy on Polymarket BTC five-minute UP/DOWN ma
 ## Strategy
 
 - Build contiguous 10-second BTCUSDT candles from Binance's public one-second kline feed and calculate Supertrend with ATR length 10 and factor 3.
-- Treat each completed Supertrend BUY or SELL marker as a signal. A BUY marker targets DOWN; a SELL marker targets UP.
+- Keep the latest confirmed Supertrend direction active across five-minute windows until the next confirmed flip. At a new window, carry that direction forward if no fresh flip occurs; a BUY/UP direction targets DOWN, and a SELL/DOWN direction targets UP.
 - Wait at least five seconds after each five-minute market opens. If the targeted contract's best ask is outside $0.20–$0.70, keep waiting for it to enter the band. A newer marker replaces the pending entry side.
 - Use a fixed $150 all-in budget per entry, including taker fees. Fill only when the visible asks inside the band can support the full budget; do not make partial entries.
 - When a confirmed flip arrives while a position is open, sell the old side from visible bids, even outside the entry band. Do not buy the new side until the old position is fully sold. If bid depth is insufficient, retry and keep the next entry blocked.

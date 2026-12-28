@@ -3,23 +3,32 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const BtcSupertrendFlipBot = require('../btc-supertrend-flip-bot');
+const { calculateSupertrend } = require('../supertrend-indicator');
 
 const START = 1_800_000_000_000;
 
 function makeBot(now = START + 10_000) {
   let clock = now;
   let feedFresh = true;
+  let candles = [];
+  const marketStart = Math.floor(now / 300_000) * 300_000;
   const market = {
     id: 'market-5m',
     slug: 'btc-updown-5m-test',
     title: 'Bitcoin Up or Down',
-    start: START,
-    end: START + 300_000,
+    start: marketStart,
+    end: marketStart + 300_000,
     tokens: { UP: 'up-token', DOWN: 'down-token' },
     feesEnabled: false,
   };
   const marketData = {
-    getBtcMarket: async () => market,
+    getBtcMarket: async (start, windowMs) => {
+      market.start = start;
+      market.end = start + windowMs;
+      market.id = `market-${start}`;
+      market.slug = `btc-updown-5m-${start}`;
+      return market;
+    },
     getBook: async (tokenId) => tokenId === 'up-token'
       ? { bids: [{ price: 0.49, size: 1000 }], asks: [{ price: 0.5, size: 1000 }] }
       : { bids: [{ price: 0.49, size: 1000 }], asks: [{ price: 0.5, size: 1000 }] },
@@ -28,7 +37,7 @@ function makeBot(now = START + 10_000) {
     connectMarketStream: () => ({ close() {} }),
   };
   const indicatorFeed = {
-    candles: [],
+    get candles() { return candles; },
     start() {},
     stop() {},
     snapshot() {
@@ -50,7 +59,7 @@ function makeBot(now = START + 10_000) {
     marketData,
     indicatorFeed,
   });
-  const window = bot.getOrCreateWindow(START, now);
+  const window = bot.getOrCreateWindow(marketStart, now);
   window.marketId = market.id;
   window.marketSlug = market.slug;
   window.marketTitle = market.title;
@@ -73,7 +82,37 @@ function makeBot(now = START + 10_000) {
     setBooks,
     setNow(value) { clock = value; },
     setFeedFresh(value) { feedFresh = value; },
+    setCandles(value) { candles = value; },
   };
+}
+
+function candlesForTrend(latestEndAt, desiredTrend) {
+  const closes = [];
+  let close = 100;
+  for (let index = 0; index < 12; index += 1) closes.push(close);
+  for (let index = 0; index < 8; index += 1) {
+    close += 2;
+    closes.push(close);
+  }
+  if (desiredTrend === 'DOWN') {
+    for (let index = 0; index < 12; index += 1) {
+      close -= 2;
+      closes.push(close);
+    }
+  }
+  const finalEnd = Math.floor(latestEndAt / 10_000) * 10_000;
+  return closes.map((value, index) => {
+    const previous = index ? closes[index - 1] : value;
+    const startAt = finalEnd - ((closes.length - index) * 10_000);
+    return {
+      startAt,
+      endAt: startAt + 10_000,
+      open: previous,
+      high: Math.max(previous, value) + 0.3,
+      low: Math.min(previous, value) - 0.3,
+      close: value,
+    };
+  });
 }
 
 function flip(marker, trend, endAt = START + 10_000) {
@@ -114,6 +153,37 @@ test('window leaves the stale-candle state when Binance data becomes fresh', asy
   setBooks(START + 11_000);
   await bot.tick(START + 11_000);
   assert.equal(window.status, 'WATCHING_FOR_SUPERTREND_FLIP');
+});
+
+test('the active Supertrend direction carries into consecutive windows until it changes', async () => {
+  for (const trend of ['UP', 'DOWN']) {
+    const firstWindowNow = START + 300_000 + 10_000;
+    const { bot, setBooks, setNow, setCandles } = makeBot(firstWindowNow);
+    const firstWindowStart = Math.floor(firstWindowNow / 300_000) * 300_000;
+    const entrySide = trend === 'UP' ? 'DOWN' : 'UP';
+
+    for (let windowIndex = 0; windowIndex < 2; windowIndex += 1) {
+      const now = firstWindowNow + windowIndex * 300_000;
+      setNow(now);
+      const candles = candlesForTrend(now, trend);
+      assert.equal(calculateSupertrend(candles).at(-1).trend, trend);
+      setCandles(candles);
+      setBooks(now);
+      bot.state.lastProcessedCandleEndAt = now;
+      await bot.tick(now);
+
+      const windowStart = firstWindowStart + windowIndex * 300_000;
+      const window = bot.state.windows.find((item) => item.start === windowStart);
+      const position = bot.state.positions.find((item) => item.windowStart === windowStart);
+      assert.equal(window.lastSignal.source, 'CARRY_FORWARD');
+      assert.equal(window.lastSignal.signalSide, trend);
+      assert.equal(window.lastSignal.entrySide, entrySide);
+      assert.equal(position.side, entrySide);
+      assert.equal(position.requestedBudgetUsd, 150);
+    }
+    assert.equal(bot.state.positions.length, 2);
+    assert.equal(bot.state.positions.every((position) => position.side === entrySide), true);
+  }
 });
 
 test('each confirmed flip targets the opposite side and a later flip replaces a waiting entry', async () => {

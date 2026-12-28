@@ -15,7 +15,7 @@ const {
 
 const STRATEGY = Object.freeze({
   id: 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1',
-  name: 'BTC 5m · opposite-side Supertrend flips',
+  name: 'BTC 5m · persistent opposite-side Supertrend',
   mode: 'PAPER ONLY',
   market: 'BTC 5-minute UP/DOWN',
   signalSource: 'Binance BTCUSDT 10-second candles',
@@ -29,7 +29,7 @@ const STRATEGY = Object.freeze({
   signalMaxAgeMs: 10_000,
   pollIntervalMs: 500,
   equitySampleMs: 30_000,
-  entryRule: 'On each confirmed Supertrend BUY/SELL flip, queue the opposite Polymarket side. Wait until the side’s best ask is between $0.20 and $0.70, then fill a $150 all-in paper buy from visible asks only. Wait at least 5 seconds after each five-minute window opens.',
+  entryRule: 'Carry the latest confirmed Supertrend direction into each new five-minute window until an opposite confirmed flip occurs. A new flip within a window supersedes the carried direction. Queue the opposite Polymarket side, wait until its best ask is between $0.20 and $0.70, then fill a $150 all-in paper buy from visible asks only. Wait at least 5 seconds after each window opens.',
   reversalRule: 'On a new flip while a position is open, market-sell the previous side using visible bids, including bids outside the entry band. Do not enter the new side until the old position is fully closed. The newest flip replaces the pending entry side.',
   exitRule: 'No stop loss. Hold an unsold position until a later confirmed flip or official five-minute market resolution.',
   paperOnly: true,
@@ -231,6 +231,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
         marketSlug: null,
         marketTitle: null,
         status: 'WAITING_FOR_MARKET',
+        carryForwardPending: true,
         positionIds: [],
         signalCount: 0,
         lastSignal: null,
@@ -246,6 +247,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     } else {
       window.positionIds ||= [];
       window.signalCount = Number(window.signalCount) || 0;
+      window.carryForwardPending ??= false;
       window.pendingSignal ??= null;
       window.pendingExitPositionId ??= null;
       window.exitOrderId ??= null;
@@ -324,6 +326,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
   }
 
   handleSignalFlip(window, candle, now) {
+    window.carryForwardPending = false;
     const signalSide = candle.trend;
     const entrySide = oppositeSide(signalSide);
     if (!entrySide) return;
@@ -372,6 +375,39 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       window.pendingExitPositionId = null;
       window.exitOrderId = null;
     }
+  }
+
+  carryActiveTrendIntoWindow(window, candle, now) {
+    if (!window?.carryForwardPending || !['UP', 'DOWN'].includes(candle?.trend)) return false;
+    window.carryForwardPending = false;
+    const signalSide = candle.trend;
+    const entrySide = oppositeSide(signalSide);
+    const signal = {
+      id: `supertrend-carry-${window.start}-${candle.endAt}-${signalSide}`,
+      indicator: 'SUPERTREND',
+      marker: signalSide === 'UP' ? 'BUY' : 'SELL',
+      source: 'CARRY_FORWARD',
+      signalSide,
+      entrySide,
+      candleStartAt: candle.startAt,
+      candleEndAt: candle.endAt,
+      signalPrice: candle.close,
+      atr: candle.atr,
+      supertrend: candle.supertrend,
+      receivedAt: now,
+    };
+    window.signalCount += 1;
+    window.lastSignal = signal;
+    window.pendingSignal = signal;
+    window.status = 'WAITING_FOR_ENTRY_BAND';
+    this.log('SUPERTREND_SIGNAL_CARRIED_FORWARD', {
+      windowStart: window.start,
+      signalSide,
+      oppositeEntrySide: entrySide,
+      sourceCandleEndAt: candle.endAt,
+      source: 'Latest confirmed trend remains active until the next confirmed flip.',
+    });
+    return true;
   }
 
   async processPendingActions(window, now) {
@@ -737,6 +773,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
           window.status = 'WATCHING_FOR_SUPERTREND_FLIP';
         }
         this.processSignalRows(window, this.lastCandleRows, now);
+        this.carryActiveTrendIntoWindow(window, this.lastCandleRows.at(-1), now);
       } else {
         window.feedStatus = feedSnapshot.status;
       }
@@ -788,7 +825,10 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       position.windowStart === window.start && position.status === 'OPEN'
       && Number(position.remainingShares) > EPSILON);
     if (open) return `Holding ${open.side}; no stop loss. Exit on the next Supertrend flip or official resolution.`;
-    return 'Waiting for the next confirmed 10-second Supertrend flip.';
+    if (window.lastSignal?.source === 'CARRY_FORWARD') {
+      return `Carrying the ${window.lastSignal.signalSide} Supertrend direction into this window; targeting ${window.lastSignal.entrySide}.`;
+    }
+    return 'Watching the active Supertrend direction; it carries into the next five-minute window until a confirmed flip.';
   }
 
   async finishExpiredWindows(now) {

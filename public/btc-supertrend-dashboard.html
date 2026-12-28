@@ -103,7 +103,7 @@
     <div class="topline">
       <div>
         <h1>BTC 5-minute Supertrend</h1>
-        <p class="subtitle">Opposite-side flips · fixed $150 paper entries</p>
+        <p class="subtitle">Persistent Supertrend direction · opposite-side $150 paper entries</p>
       </div>
       <div class="mode">PAPER ONLY</div>
     </div>
@@ -142,7 +142,7 @@
         <div class="panel-head"><div><h2>Window &amp; entry</h2><div class="small" id="windowTitle">Discovering market</div></div><span class="tag" id="windowTimer">—</span></div>
         <div class="statusline" id="statusMessage">Starting paper bot…</div>
         <div class="details" style="margin-top:11px">
-          <div class="detail"><div class="label">Last flip</div><b id="lastFlip">—</b></div>
+          <div class="detail"><div class="label">Active signal</div><b id="lastFlip">—</b></div>
           <div class="detail"><div class="label">Bot entry side</div><b id="entrySide">—</b></div>
           <div class="detail"><div class="label">Entry band</div><b>$0.20–$0.70</b></div>
           <div class="detail"><div class="label">Entry size</div><b>$150 all-in · full depth</b></div>
@@ -235,8 +235,14 @@
       document.getElementById('windowTimer').textContent = window ? `${window.secondsRemaining}s left` : '—';
       document.getElementById('statusMessage').innerHTML = `<strong>${safe(state.status || 'WAITING')}:</strong> ${safe(state.statusMessage || '')}`;
       const flip = window?.lastSignal || window?.pendingSignal;
-      document.getElementById('lastFlip').textContent = flip ? `${flip.marker} · ${time(flip.candleEndAt)}` : 'No flip this window';
-      document.getElementById('entrySide').textContent = flip ? `${flip.entrySide} (opposite of ${flip.signalSide})` : 'Waiting for flip';
+      document.getElementById('lastFlip').textContent = !flip
+        ? 'No active signal'
+        : flip.source === 'CARRY_FORWARD'
+          ? `CARRIED ${flip.signalSide} · ${time(flip.candleEndAt)}`
+          : `${flip.marker} · ${time(flip.candleEndAt)}`;
+      document.getElementById('entrySide').textContent = flip
+        ? `${flip.entrySide} (opposite of ${flip.signalSide})`
+        : 'Waiting for signal';
       const positions = state.positions || [];
       document.getElementById('positions').innerHTML = positions.length
         ? `<div class="table-wrap"><table><thead><tr><th>Side</th><th>Shares</th><th>Entry avg</th><th>Mark</th><th>Unrealized</th><th>State</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>${safe(p.side)}</b></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>${safe(p.status)}</td></tr>`).join('')}</tbody></table></div>`

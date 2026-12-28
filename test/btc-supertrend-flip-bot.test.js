@@ -8,6 +8,7 @@ const START = 1_800_000_000_000;
 
 function makeBot(now = START + 10_000) {
   let clock = now;
+  let feedFresh = true;
   const market = {
     id: 'market-5m',
     slug: 'btc-updown-5m-test',
@@ -33,7 +34,7 @@ function makeBot(now = START + 10_000) {
     snapshot() {
       return {
         status: 'READY',
-        dataFresh: true,
+        dataFresh: feedFresh,
         historyStatus: 'READY',
         currentPrice: 100,
         messageAgeMs: 0,
@@ -71,6 +72,7 @@ function makeBot(now = START + 10_000) {
     window,
     setBooks,
     setNow(value) { clock = value; },
+    setFeedFresh(value) { feedFresh = value; },
   };
 }
 
@@ -99,6 +101,19 @@ test('strategy starts with the agreed paper-only Supertrend settings and $2,000 
   assert.equal(state.strategy.paperOnly, true);
   assert.equal(state.strategy.liveOrderSubmission, false);
   assert.equal(state.account.cash, 2000);
+});
+
+test('window leaves the stale-candle state when Binance data becomes fresh', async () => {
+  const { bot, window, setBooks, setFeedFresh } = makeBot();
+  setFeedFresh(false);
+  window.status = 'WAITING_FOR_BINANCE_CANDLES';
+  await bot.tick(START + 10_000);
+  assert.equal(window.status, 'WAITING_FOR_BINANCE_CANDLES');
+
+  setFeedFresh(true);
+  setBooks(START + 11_000);
+  await bot.tick(START + 11_000);
+  assert.equal(window.status, 'WATCHING_FOR_SUPERTREND_FLIP');
 });
 
 test('each confirmed flip targets the opposite side and a later flip replaces a waiting entry', async () => {

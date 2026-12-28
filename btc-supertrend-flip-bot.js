@@ -732,8 +732,14 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
             .filter(([key]) => key !== 'sourceBars'))
           : null,
       };
-      if (feedSnapshot.dataFresh) this.processSignalRows(window, this.lastCandleRows, now);
-      else window.feedStatus = feedSnapshot.status;
+      if (feedSnapshot.dataFresh) {
+        if (window.status === 'WAITING_FOR_BINANCE_CANDLES') {
+          window.status = 'WATCHING_FOR_SUPERTREND_FLIP';
+        }
+        this.processSignalRows(window, this.lastCandleRows, now);
+      } else {
+        window.feedStatus = feedSnapshot.status;
+      }
 
       if (!this.windowHasLiveMarket(window)) {
         window.status = 'WAITING_FOR_LIVE_MARKET';

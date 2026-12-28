@@ -1,8 +1,8 @@
 {
-  "name": "anyclaw-polymarket-perps-15m-exhaustion-paper",
+  "name": "anyclaw-polymarket-btc5m-supertrend-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only all-market Polymarket perpetuals 15-minute exhaustion model.",
+  "description": "Paper-only Polymarket BTC five-minute Supertrend flip strategy.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

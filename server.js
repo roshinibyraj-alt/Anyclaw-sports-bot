@@ -4,7 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'perps-exhaustion-dashboard.html'));
+const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'btc-supertrend-dashboard.html'));
 
 function sendJson(response, status, body) {
   response.writeHead(status, {
@@ -20,15 +20,17 @@ function startServer(bot, port, { listen = true } = {}) {
     const pathname = new URL(request.url, 'http://localhost').pathname;
     if (request.method === 'GET' && ['/api/health', '/api/healthz'].includes(pathname)) {
       const state = bot.snapshot();
-      const healthy = state.status !== 'error';
+      const healthy = !['error', 'failed', 'stopped'].includes(String(state.status).toLowerCase());
       sendJson(response, healthy ? 200 : 503, {
         ok: healthy,
         mode: 'PAPER ONLY',
         status: state.status,
         now: state.now,
         strategyId: state.strategy?.id,
-        feedStatus: state.feed?.status,
-        binanceStatus: state.binance?.status,
+        feedStatus: state.marketFeed?.status || state.feed?.marketStatus,
+        binanceStatus: state.feed?.status || state.binance?.status,
+        signalTimeframe: state.strategy?.signalSource,
+        currentTrend: state.supertrend?.currentTrend,
         liveOrderSubmission: false,
       });
       return;

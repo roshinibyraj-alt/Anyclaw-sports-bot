@@ -25,8 +25,10 @@ test('health endpoint reports a running paper service without secrets', async (t
       mode: 'PAPER ONLY',
       status: 'running',
       now: 123,
-      strategy: { id: 'polymarket-perps-15m-exhaustion-paper-v1' },
-      feed: { status: 'connected' },
+      strategy: { id: 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1', signalSource: 'Binance BTCUSDT 10-second candles' },
+      marketFeed: { status: 'CONNECTED' },
+      feed: { status: 'READY' },
+      supertrend: { currentTrend: 'UP' },
     }),
   }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -38,8 +40,11 @@ test('health endpoint reports a running paper service without secrets', async (t
     mode: 'PAPER ONLY',
     status: 'running',
     now: 123,
-    strategyId: 'polymarket-perps-15m-exhaustion-paper-v1',
-    feedStatus: 'connected',
+    strategyId: 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1',
+    feedStatus: 'CONNECTED',
+    binanceStatus: 'READY',
+    signalTimeframe: 'Binance BTCUSDT 10-second candles',
+    currentTrend: 'UP',
     liveOrderSubmission: false,
   });
 });
@@ -50,8 +55,9 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
       mode: 'PAPER ONLY',
       status: 'waiting',
       now: 123,
-      strategy: { id: 'polymarket-perps-15m-exhaustion-paper-v1' },
-      feed: { status: 'warming' },
+      strategy: { id: 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1', signalSource: 'Binance BTCUSDT 10-second candles' },
+      marketFeed: { status: 'WAITING' },
+      feed: { status: 'WARMING' },
     }),
   }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -63,31 +69,30 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
     mode: 'PAPER ONLY',
     status: 'waiting',
     now: 123,
-    strategyId: 'polymarket-perps-15m-exhaustion-paper-v1',
-    feedStatus: 'warming',
+    strategyId: 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1',
+    feedStatus: 'WAITING',
+    binanceStatus: 'WARMING',
+    signalTimeframe: 'Binance BTCUSDT 10-second candles',
     liveOrderSubmission: false,
   });
 });
 
-test('dashboard shows perps paper strategy, risk details, and mobile layout', async (t) => {
+test('dashboard shows the BTC Supertrend paper strategy and mobile layout', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /Perps exhaustion model/);
-  assert.match(html, /1% of realized equity as margin/);
-  assert.match(html, /10× leverage/);
-  assert.match(html, /net after fees\/funding/);
-  assert.match(html, /−\$2\.50/);
-  assert.match(html, /\+\$5\.00/);
-  assert.doesNotMatch(html, /trailing/i);
-  assert.match(html, /Binance 15-minute spot candles for both historical lookback and ongoing signal updates/);
-  assert.match(html, /open paper positions are not migrated or settled/);
+  assert.match(html, /BTC 5-minute Supertrend/);
+  assert.match(html, /fixed \$150 paper entries/);
+  assert.match(html, /10-second candles/);
+  assert.match(html, /\$0\.20–\$0\.70/);
+  assert.match(html, /No stop loss/);
+  assert.match(html, /archived separately/);
   assert.match(html, /api\/state/);
   assert.match(html, /viewport/);
-  assert.match(html, /setInterval\(poll,2000\)/);
+  assert.match(html, /setInterval\(refresh, 1000\)/);
   assert.doesNotMatch(html, /order signing|connect wallet|live trading/i);
 });
 

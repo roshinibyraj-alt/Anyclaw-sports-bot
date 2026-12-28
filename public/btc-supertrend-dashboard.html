@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101b35">
+  <title>BTC 5m Supertrend Paper Bot</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17233d;
+      --muted: #6d7890;
+      --line: #e4e9f2;
+      --panel: #fff;
+      --bg: #f3f6fb;
+      --blue: #2e67f8;
+      --green: #008d67;
+      --red: #d84a63;
+      --amber: #a96300;
+      --navy: #101b35;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); }
+    header { background: var(--navy); color: #fff; padding: 22px max(18px, calc((100vw - 1100px) / 2)); }
+    .topline { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+    h1 { font-size: clamp(20px, 4vw, 28px); letter-spacing: -.035em; margin: 0; }
+    .subtitle { color: #b8c3d9; margin: 6px 0 0; font-size: 13px; }
+    .mode { white-space: nowrap; padding: 7px 10px; border-radius: 999px; background: #163d3d; color: #a8f0d0; font-size: 11px; font-weight: 800; letter-spacing: .06em; }
+    .wrap { width: min(1100px, calc(100% - 28px)); margin: 16px auto 40px; }
+    .grid { display: grid; gap: 14px; }
+    .summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .two { grid-template-columns: minmax(0, 1.4fr) minmax(280px, .9fr); margin-top: 14px; }
+    .quotes { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 14px; }
+    .panel, .metric, .quote {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+      box-shadow: 0 5px 18px rgba(22, 41, 80, .045);
+    }
+    .metric { padding: 16px; min-width: 0; }
+    .label { color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+    .value { font-variant-numeric: tabular-nums; font-size: clamp(20px, 3vw, 26px); font-weight: 850; letter-spacing: -.03em; margin-top: 8px; overflow-wrap: anywhere; }
+    .small { color: var(--muted); font-size: 12px; margin-top: 5px; }
+    .panel { padding: 17px; min-width: 0; }
+    .panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+    h2 { font-size: 15px; margin: 0; letter-spacing: -.015em; }
+    .tag { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 6px 9px; background: #eff3fa; color: #51617c; font-size: 11px; font-weight: 750; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #94a0b7; }
+    .dot.live { background: #19aa7b; box-shadow: 0 0 0 3px #e2f7ef; }
+    .dot.warn { background: #e39b2c; }
+    .statusline { padding: 12px 13px; background: #f6f8fc; border-radius: 12px; color: #43516a; font-size: 13px; line-height: 1.5; }
+    .statusline strong { color: var(--ink); }
+    .quote { padding: 16px; overflow: hidden; }
+    .quote.up { border-top: 4px solid #17a779; }
+    .quote.down { border-top: 4px solid #ef8d4a; }
+    .quote-head { display: flex; justify-content: space-between; align-items: center; }
+    .quote-name { font-size: 13px; font-weight: 850; }
+    .quote-price { margin: 14px 0 10px; font-size: 24px; font-variant-numeric: tabular-nums; font-weight: 850; }
+    .quote-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .quote-pair div { padding: 9px; background: #f6f8fc; border-radius: 9px; }
+    .quote-pair span { display: block; color: var(--muted); font-size: 10px; text-transform: uppercase; font-weight: 700; }
+    .quote-pair b { display: block; margin-top: 4px; font-variant-numeric: tabular-nums; font-size: 13px; }
+    .chart { width: 100%; height: 210px; display: block; overflow: visible; }
+    .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; color: var(--muted); font-size: 11px; }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--green); }
+    .legend i.sell { background: var(--red); }
+    .legend i.line { width: 17px; height: 2px; border-radius: 0; background: var(--blue); }
+    .details { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .detail { background: #f7f9fc; border-radius: 11px; padding: 11px; min-width: 0; }
+    .detail b { display: block; font-size: 13px; margin-top: 5px; overflow-wrap: anywhere; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 460px; }
+    th { text-align: left; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; padding: 9px 7px; }
+    td { border-top: 1px solid var(--line); padding: 10px 7px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .positive { color: var(--green); font-weight: 800; }
+    .negative { color: var(--red); font-weight: 800; }
+    .empty { padding: 18px 8px; color: var(--muted); font-size: 13px; }
+    .reset-note { color: var(--muted); font-size: 12px; line-height: 1.6; }
+    .reset-note b { color: var(--ink); }
+    .foot { text-align: center; color: #8791a5; font-size: 11px; padding: 20px; }
+    @media (max-width: 760px) {
+      header { padding: 18px 16px; }
+      .wrap { width: calc(100% - 20px); margin-top: 10px; }
+      .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+      .two { grid-template-columns: 1fr; gap: 10px; margin-top: 10px; }
+      .quotes { gap: 9px; margin-top: 10px; }
+      .metric { padding: 13px; border-radius: 13px; }
+      .panel { padding: 14px; border-radius: 14px; }
+      .quote { padding: 13px; border-radius: 13px; }
+      .quote-price { font-size: 21px; margin: 11px 0 9px; }
+      .chart { height: 185px; }
+      .mode { font-size: 10px; padding: 7px 8px; }
+    }
+    @media (max-width: 370px) {
+      .quotes { grid-template-columns: 1fr; }
+      .topline { align-items: center; }
+      .subtitle { max-width: 210px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topline">
+      <div>
+        <h1>BTC 5-minute Supertrend</h1>
+        <p class="subtitle">Opposite-side flips · fixed $150 paper entries</p>
+      </div>
+      <div class="mode">PAPER ONLY</div>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="grid summary">
+      <div class="metric"><div class="label">Account equity</div><div class="value" id="equity">$2,000.00</div><div class="small" id="equitySub">Fresh paper ledger</div></div>
+      <div class="metric"><div class="label">Realized P&amp;L</div><div class="value" id="realized">$0.00</div><div class="small" id="cash">Cash $2,000.00</div></div>
+      <div class="metric"><div class="label">Current trend</div><div class="value" id="trend">—</div><div class="small" id="trendSub">Supertrend · ATR 10 · factor 3</div></div>
+      <div class="metric"><div class="label">Open positions</div><div class="value" id="openCount">0</div><div class="small" id="tradeCount">0 closed trades</div></div>
+    </section>
+
+    <section class="grid quotes">
+      <div class="quote up">
+        <div class="quote-head"><div class="quote-name">UP contract</div><span class="tag" id="upStatus"><i class="dot"></i>WAITING</span></div>
+        <div class="quote-price" id="upAsk">Ask —</div>
+        <div class="quote-pair"><div><span>Best bid</span><b id="upBid">—</b></div><div><span>Ask size</span><b id="upSize">—</b></div></div>
+      </div>
+      <div class="quote down">
+        <div class="quote-head"><div class="quote-name">DOWN contract</div><span class="tag" id="downStatus"><i class="dot"></i>WAITING</span></div>
+        <div class="quote-price" id="downAsk">Ask —</div>
+        <div class="quote-pair"><div><span>Best bid</span><b id="downBid">—</b></div><div><span>Ask size</span><b id="downSize">—</b></div></div>
+      </div>
+    </section>
+
+    <section class="grid two">
+      <article class="panel">
+        <div class="panel-head">
+          <div><h2>BTC Supertrend · 10-second candles</h2><div class="small" id="btcPrice">Binance BTCUSDT · waiting for feed</div></div>
+          <span class="tag" id="feedStatus"><i class="dot"></i>WARMING</span>
+        </div>
+        <svg class="chart" id="signalChart" viewBox="0 0 800 220" role="img" aria-label="BTC Supertrend chart with BUY and SELL markers"></svg>
+        <div class="legend"><span><i class="line"></i>BTC close</span><span><i></i>BUY marker</span><span><i class="sell"></i>SELL marker</span></div>
+      </article>
+      <article class="panel">
+        <div class="panel-head"><div><h2>Window &amp; entry</h2><div class="small" id="windowTitle">Discovering market</div></div><span class="tag" id="windowTimer">—</span></div>
+        <div class="statusline" id="statusMessage">Starting paper bot…</div>
+        <div class="details" style="margin-top:11px">
+          <div class="detail"><div class="label">Last flip</div><b id="lastFlip">—</b></div>
+          <div class="detail"><div class="label">Bot entry side</div><b id="entrySide">—</b></div>
+          <div class="detail"><div class="label">Entry band</div><b>$0.20–$0.70</b></div>
+          <div class="detail"><div class="label">Entry size</div><b>$150 all-in · full depth</b></div>
+        </div>
+      </article>
+    </section>
+
+    <section class="grid two">
+      <article class="panel">
+        <div class="panel-head"><div><h2>Active positions</h2><div class="small">No stop loss · exit on flip or official resolution</div></div></div>
+        <div id="positions" class="empty">No open paper positions.</div>
+      </article>
+      <article class="panel">
+        <div class="panel-head"><div><h2>Equity curve</h2><div class="small">Cash plus marked open positions</div></div></div>
+        <svg class="chart" id="equityChart" viewBox="0 0 800 220" role="img" aria-label="Paper account equity curve"></svg>
+      </article>
+    </section>
+
+    <section class="panel" style="margin-top:14px">
+      <div class="panel-head"><div><h2>Recent paper trades</h2><div class="small">Flip exits and official market resolutions</div></div></div>
+      <div class="table-wrap" id="tradeTable"></div>
+    </section>
+
+    <section class="panel" style="margin-top:14px">
+      <div class="panel-head"><div><h2>Ledger reset</h2><div class="small">The previous Anyclaw strategy is archived separately.</div></div><span class="tag" id="resetStatus">—</span></div>
+      <div class="reset-note" id="resetInfo">Loading ledger marker…</div>
+    </section>
+    <div class="foot">Paper simulation only. No live orders are submitted.</div>
+  </main>
+  <script>
+    const validNumber = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+    const fmt = (value, digits = 2) => validNumber(value)
+      ? Number(value).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })
+      : '—';
+    const money = (value) => validNumber(value) ? `$${fmt(value)}` : '—';
+    const pct = (value) => validNumber(value) ? `${fmt(value)}%` : '—';
+    const time = (value) => value ? new Date(Number(value)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
+    const safe = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+    function lineChart(svg, points, color, markerRows = []) {
+      const width = 800, height = 220, pad = 24;
+      if (!points || points.length < 2) {
+        svg.innerHTML = '<text x="400" y="110" text-anchor="middle" fill="#8791a5" font-size="13">Waiting for chart data</text>';
+        return;
+      }
+      const values = points.map((item) => Number(item.value)).filter(Number.isFinite);
+      if (values.length < 2) return;
+      let min = Math.min(...values), max = Math.max(...values);
+      if (max - min < 0.000001) { min -= 1; max += 1; }
+      const x = (i) => pad + i * (width - pad * 2) / Math.max(1, points.length - 1);
+      const y = (v) => height - pad - (v - min) * (height - pad * 2) / (max - min);
+      const polyline = points.map((p, i) => `${x(i).toFixed(1)},${y(Number(p.value)).toFixed(1)}`).join(' ');
+      const marks = markerRows.map((m) => {
+        const idx = points.findIndex((p) => p.at === m.at);
+        if (idx < 0) return '';
+        const buy = m.marker === 'BUY';
+        return `<circle cx="${x(idx)}" cy="${y(Number(points[idx].value))}" r="5" fill="${buy ? '#008d67' : '#d84a63'}" stroke="#fff" stroke-width="2"><title>${buy ? 'BUY' : 'SELL'} signal · ${time(m.at)}</title></circle>`;
+      }).join('');
+      const grid = [0, 1, 2, 3].map((i) => {
+        const gy = pad + i * (height - pad * 2) / 3;
+        return `<line x1="${pad}" y1="${gy}" x2="${width - pad}" y2="${gy}" stroke="#edf0f5"/><text x="4" y="${gy + 4}" fill="#8791a5" font-size="10">${safe(fmt(max - i * (max - min) / 3, 1))}</text>`;
+      }).join('');
+      svg.innerHTML = `${grid}<polyline points="${polyline}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>${marks}`;
+    }
+    function render(state) {
+      const account = state.account || {};
+      document.getElementById('equity').textContent = money(account.estimatedEquity ?? account.cash);
+      document.getElementById('equitySub').textContent = account.estimatedEquity == null ? 'Open positions include unmarked value' : 'Cash plus current marked positions';
+      document.getElementById('realized').textContent = money(account.realizedPnl);
+      document.getElementById('realized').className = `value ${Number(account.realizedPnl) >= 0 ? 'positive' : 'negative'}`;
+      document.getElementById('cash').textContent = `Cash ${money(account.cash)} · fees ${money(account.fees)}`;
+      document.getElementById('trend').textContent = state.supertrend?.currentTrend || '—';
+      document.getElementById('trend').style.color = state.supertrend?.currentTrend === 'UP' ? '#008d67' : state.supertrend?.currentTrend === 'DOWN' ? '#d84a63' : '';
+      document.getElementById('trendSub').textContent = state.supertrend?.currentSignal ? `${state.supertrend.currentSignal} marker on latest candle` : 'Supertrend · ATR 10 · factor 3';
+      document.getElementById('openCount').textContent = String(account.openPositions ?? 0);
+      document.getElementById('tradeCount').textContent = `${account.totalTrades ?? 0} closed · ${pct(account.winRate)} profitable`;
+      for (const side of ['UP', 'DOWN']) {
+        const quote = state.currentWindow?.quotes?.[side] || {};
+        const prefix = side.toLowerCase();
+        document.getElementById(`${prefix}Ask`).textContent = `Ask ${money(quote.bestAsk)}`;
+        document.getElementById(`${prefix}Bid`).textContent = money(quote.bestBid);
+        document.getElementById(`${prefix}Size`).textContent = fmt(quote.askSize, 1);
+        const status = document.getElementById(`${prefix}Status`);
+        status.innerHTML = `<i class="dot ${quote.status === 'LIVE' ? 'live' : ''}"></i>${safe(quote.status || 'WAITING')}`;
+      }
+      const feed = state.feed || {};
+      document.getElementById('feedStatus').innerHTML = `<i class="dot ${feed.status === 'READY' ? 'live' : feed.status === 'ERROR' ? 'warn' : ''}"></i>${safe(feed.status || 'WAITING')}`;
+      document.getElementById('btcPrice').textContent = `Binance BTCUSDT · ${money(feed.price)} · feed age ${feed.messageAgeMs == null ? '—' : `${fmt(feed.messageAgeMs / 1000, 1)}s`}`;
+      const window = state.currentWindow;
+      document.getElementById('windowTitle').textContent = window?.marketTitle || window?.marketSlug || 'Discovering market';
+      document.getElementById('windowTimer').textContent = window ? `${window.secondsRemaining}s left` : '—';
+      document.getElementById('statusMessage').innerHTML = `<strong>${safe(state.status || 'WAITING')}:</strong> ${safe(state.statusMessage || '')}`;
+      const flip = window?.lastSignal || window?.pendingSignal;
+      document.getElementById('lastFlip').textContent = flip ? `${flip.marker} · ${time(flip.candleEndAt)}` : 'No flip this window';
+      document.getElementById('entrySide').textContent = flip ? `${flip.entrySide} (opposite of ${flip.signalSide})` : 'Waiting for flip';
+      const positions = state.positions || [];
+      document.getElementById('positions').innerHTML = positions.length
+        ? `<div class="table-wrap"><table><thead><tr><th>Side</th><th>Shares</th><th>Entry avg</th><th>Mark</th><th>Unrealized</th><th>State</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>${safe(p.side)}</b></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>${safe(p.status)}</td></tr>`).join('')}</tbody></table></div>`
+        : '<div class="empty">No open paper positions.</div>';
+      const trades = state.trades || [];
+      document.getElementById('tradeTable').innerHTML = trades.length
+        ? `<table><thead><tr><th>Closed</th><th>Side</th><th>Result</th><th>Shares</th><th>Entry avg</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody>${trades.slice(0, 20).map((t) => `<tr><td>${time(t.closedAt)}</td><td>${safe(t.side)}</td><td>${safe(t.outcome)}</td><td>${fmt(t.entryShares, 3)}</td><td>${money(t.averageEntryPrice)}</td><td>${safe(t.exitReason || t.resolutionWinner || '—')}</td><td class="${Number(t.realizedPnl) >= 0 ? 'positive' : 'negative'}">${money(t.realizedPnl)}</td></tr>`).join('')}</tbody></table>`
+        : '<div class="empty">Fresh ledger. No closed trades yet.</div>';
+      const candles = state.supertrend?.candles || [];
+      const chartPoints = candles.map((c) => ({ at: c.endAt, value: Number(c.close) }));
+      const markerRows = candles.filter((c) => c.marker).map((c) => ({ at: c.endAt, marker: c.marker }));
+      lineChart(document.getElementById('signalChart'), chartPoints, '#2e67f8', markerRows);
+      const equityPoints = (state.equityCurve || []).map((p) => ({ at: p.at, value: Number(p.equity) }));
+      lineChart(document.getElementById('equityChart'), equityPoints, '#8057db');
+      const reset = state.historyReset || {};
+      document.getElementById('resetStatus').textContent = reset.archived ? 'ARCHIVE SAVED' : 'NEW LEDGER';
+      document.getElementById('resetInfo').innerHTML = reset.archived
+        ? `Fresh active ledger starts at <b>${money(account.startingCapital)}</b> with ${account.totalTrades || 0} trades. Archived prior strategy <b>${safe(reset.previousStrategyId || 'unknown')}</b>: <b>${reset.previousTradeCount || 0}</b> closed records, <b>${reset.previousOpenPositionCount || 0}</b> open positions, cash ${money(reset.previousCash)}. Archive file: <b>${safe(reset.archiveName || 'not reported')}</b>.`
+        : `Fresh active ledger starts at <b>${money(account.startingCapital)}</b>. No legacy ledger file was reported at release startup.`;
+    }
+    async function refresh() {
+      try {
+        const response = await fetch('/api/state', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`State request failed (${response.status})`);
+        render(await response.json());
+      } catch (error) {
+        document.getElementById('statusMessage').textContent = error.message || 'Dashboard could not load current state.';
+      }
+    }
+    refresh();
+    setInterval(refresh, 1000);
+  </script>
+</body>
+</html>

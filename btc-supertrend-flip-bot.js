@@ -22,15 +22,15 @@ const STRATEGY = Object.freeze({
   indicator: 'Supertrend, ATR 10, factor 3',
   startingCapital: 2000,
   allInBudgetUsd: 150,
-  entryPriceMin: 0.2,
+  entryPriceMin: 0.35,
   entryPriceMax: 0.7,
   initialWindowDelayMs: 5000,
   windowMs: 5 * 60_000,
   signalMaxAgeMs: 10_000,
   pollIntervalMs: 500,
   equitySampleMs: 30_000,
-  entryRule: 'Carry the latest confirmed Supertrend direction into each new five-minute window until an opposite confirmed flip occurs. A new flip within a window supersedes the carried direction. Queue the opposite Polymarket side, wait until its best ask is between $0.20 and $0.70, then fill a $150 all-in paper buy from visible asks only. Wait at least 5 seconds after each window opens.',
-  reversalRule: 'On a new flip while a position is open, market-sell the previous side using visible bids, including bids outside the entry band. Do not enter the new side until the old position is fully closed. The newest flip replaces the pending entry side.',
+  entryRule: 'Carry the latest confirmed Supertrend direction into each new five-minute window until an opposite confirmed flip occurs. A new flip within a window supersedes the carried direction. Queue the opposite Polymarket side, wait until its best ask is between $0.35 and $0.70, then fill a $150 all-in paper buy from visible asks only. Wait at least 5 seconds after each window opens.',
+  reversalRule: 'On a new flip while a position is open, market-sell the previous side using visible bids at any available price, without an exit price-band restriction. Do not enter the new side until the old position is fully closed. The newest flip replaces the pending entry side.',
   exitRule: 'No stop loss. Hold an unsold position until a later confirmed flip or official five-minute market resolution.',
   paperOnly: true,
   liveOrderSubmission: false,
@@ -611,7 +611,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     const plan = allInBuyPlan(book, STRATEGY.allInBudgetUsd, schedule);
     if (!plan) {
       window.status = 'WAITING_FOR_FULL_DEPTH';
-      window.entryBlockedReason = 'The visible ask depth inside the $0.20–$0.70 band cannot fill the full $150 all-in stake. No partial entry was made.';
+      window.entryBlockedReason = 'The visible ask depth inside the $0.35–$0.70 band cannot fill the full $150 all-in stake. No partial entry was made.';
       return null;
     }
     const executionAt = this.now();
@@ -817,7 +817,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       const price = Number(quote?.bestAsk);
       if (!Number.isFinite(price)) return `Waiting for a fresh ${window.pendingSignal.entrySide} ask.`;
       if (price < STRATEGY.entryPriceMin || price > STRATEGY.entryPriceMax) {
-        return `Waiting for ${window.pendingSignal.entrySide} to enter the $0.20–$0.70 buy band.`;
+        return `Waiting for ${window.pendingSignal.entrySide} to enter the $0.35–$0.70 buy band.`;
       }
       return 'Waiting for full visible depth to fill the $150 all-in entry.';
     }

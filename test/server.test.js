@@ -89,7 +89,7 @@ test('dashboard shows the BTC Supertrend paper strategy and mobile layout', asyn
   assert.match(html, /Active signal/);
   assert.match(html, /CARRIED/);
   assert.match(html, /10-second candles/);
-  assert.match(html, /\$0\.20–\$0\.70/);
+  assert.match(html, /\$0\.35–\$0\.70/);
   assert.match(html, /No stop loss/);
   assert.match(html, /archived separately/);
   assert.match(html, /api\/state/);

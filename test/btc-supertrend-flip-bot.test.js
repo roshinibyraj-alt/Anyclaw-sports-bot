@@ -134,7 +134,7 @@ test('strategy starts with the agreed paper-only Supertrend settings and $2,000 
   assert.equal(state.strategy.id, 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1');
   assert.equal(state.strategy.startingCapital, 2000);
   assert.equal(state.strategy.allInBudgetUsd, 150);
-  assert.equal(state.strategy.entryPriceMin, 0.2);
+  assert.equal(state.strategy.entryPriceMin, 0.35);
   assert.equal(state.strategy.entryPriceMax, 0.7);
   assert.equal(state.strategy.initialWindowDelayMs, 5000);
   assert.equal(state.strategy.paperOnly, true);
@@ -222,6 +222,21 @@ test('entry waits for the five-second window delay and fills the whole $150 all-
   assert.equal(bot.state.positions[0].totalEntryCost, 150);
   assert.equal(bot.state.orders[0].status, 'FILLED_ALL_OR_NONE');
   assert.equal(bot.state.account.cash, 1850);
+});
+
+test('entry waits below $0.35 and fills when the ask reaches the inclusive lower boundary', async () => {
+  const { bot, window, setBooks } = makeBot();
+  setBooks(START + 10_000, { downAsk: 0.34 });
+  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
+  await bot.processPendingActions(window, START + 10_000);
+  assert.equal(bot.state.positions.length, 0);
+  assert.equal(window.status, 'WAITING_FOR_ENTRY_BAND');
+
+  setBooks(START + 11_000, { downAsk: 0.35 });
+  await bot.processPendingActions(window, START + 11_000);
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].side, 'DOWN');
+  assert.equal(bot.state.positions[0].totalEntryCost, 150);
 });
 
 test('a reversal sells the old side outside the entry band before buying the new side', async () => {

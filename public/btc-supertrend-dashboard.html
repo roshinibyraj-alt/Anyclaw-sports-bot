@@ -103,7 +103,7 @@
     <div class="topline">
       <div>
         <h1>BTC 5-minute Supertrend</h1>
-        <p class="subtitle">Persistent Supertrend direction · opposite-side $150 paper entries</p>
+        <p class="subtitle">Persistent Supertrend direction · $0.20 hard stop · entries close at 3:30</p>
       </div>
       <div class="mode">PAPER ONLY</div>
     </div>
@@ -146,13 +146,15 @@
           <div class="detail"><div class="label">Bot entry side</div><b id="entrySide">—</b></div>
           <div class="detail"><div class="label">Entry band</div><b>$0.35–$0.70</b></div>
           <div class="detail"><div class="label">Entry size</div><b>$150 all-in · full depth</b></div>
+          <div class="detail"><div class="label">Entry cutoff</div><b>3:30 after open</b></div>
+          <div class="detail"><div class="label">Hard stop</div><b>Position best bid ≤$0.20</b></div>
         </div>
       </article>
     </section>
 
     <section class="grid two">
       <article class="panel">
-        <div class="panel-head"><div><h2>Active positions</h2><div class="small">No stop loss · exit on flip or official resolution</div></div></div>
+        <div class="panel-head"><div><h2>Active positions</h2><div class="small">Sell on position-side best bid ≤$0.20; otherwise exit on flip or resolution</div></div></div>
         <div id="positions" class="empty">No open paper positions.</div>
       </article>
       <article class="panel">
@@ -162,7 +164,7 @@
     </section>
 
     <section class="panel" style="margin-top:14px">
-      <div class="panel-head"><div><h2>Recent paper trades</h2><div class="small">Flip exits and official market resolutions</div></div></div>
+      <div class="panel-head"><div><h2>Recent paper trades</h2><div class="small">Hard-stop exits, flip exits and official market resolutions</div></div></div>
       <div class="table-wrap" id="tradeTable"></div>
     </section>
 

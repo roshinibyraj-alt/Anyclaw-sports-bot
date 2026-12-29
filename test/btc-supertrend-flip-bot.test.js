@@ -83,11 +83,12 @@ test('strategy is paper-only and exposes the requested independent dip ladder', 
   const { bot } = makeBot();
   const state = bot.snapshot();
   assert.equal(state.mode, 'PAPER ONLY');
-  assert.equal(state.strategy.id, 'anyclaw-btc5m-independent-dip-recovery-settlement-only-paper-v1');
+  assert.equal(state.strategy.id, 'anyclaw-btc5m-opposite-dip-recovery-settlement-only-paper-v1');
   assert.equal(state.strategy.startingCapital, 10_000);
   assert.equal(state.account.cash, 10_000);
   assert.equal(state.strategy.entryBandMinAsk, 0.55);
   assert.equal(state.strategy.entryBandMaxAsk, 0.60);
+  assert.match(state.strategy.sideSelectionMode, /UP trigger buys DOWN; DOWN trigger buys UP/);
   assert.match(state.strategy.exitRule, /No stop loss/);
   assert.match(state.strategy.exitRule, /official market settlement/);
   assert.equal(state.strategy.liveOrderSubmission, false);
@@ -97,18 +98,21 @@ test('strategy is paper-only and exposes the requested independent dip ladder', 
   ]);
 });
 
-test('a strict dip below $0.40 arms 100 shares and buys on recovery inside the band', () => {
+test('an UP dip/recovery trigger buys 100 DOWN shares at the DOWN ask', () => {
   const { bot, window } = makeBot();
   const filledAt = dipAndRecover(bot, window, 'UP', 0.39, 0.56);
   const position = bot.state.positions[0];
-  assert.equal(position.side, 'UP');
+  assert.equal(position.signalSide, 'UP');
+  assert.equal(position.side, 'DOWN');
   assert.equal(position.dipLevel, 'dip-40');
   assert.equal(position.requestedShares, 100);
   assert.equal(position.shares, 100);
-  assert.equal(position.averageEntryPrice, 0.56);
+  assert.equal(position.averageEntryPrice, 0.50);
+  assert.equal(position.entrySignal.observedSignalAsk, 0.56);
+  assert.equal(position.entrySignal.observedEntryAsk, 0.50);
   assert.equal(position.openedAt, filledAt);
   assert.equal(window.dipLevels.UP[0].state, 'FILLED');
-  assert.equal(window.triggerCounts.UP, 1);
+  assert.equal(window.triggerCounts.DOWN, 1);
 });
 
 test('the normal polling tick detects a dip and enters on a later recovery quote', async () => {
@@ -126,7 +130,7 @@ test('the normal polling tick detects a dip and enters on a later recovery quote
   assert.equal(bot.state.positions[0].openedAt, START + 21_000);
 });
 
-test('CLOB book events arm and enter without waiting for the polling tick', () => {
+test('a CLOB UP book recovery enters the opposite DOWN side without waiting for the polling tick', () => {
   const { bot, window, setNow } = makeBot();
   setNow(START + 20_000);
   bot.handleMarketMessage({
@@ -136,6 +140,10 @@ test('CLOB book events arm and enter without waiting for the polling tick', () =
     asks: [{ price: '0.39', size: '1000' }],
   });
   assert.equal(window.dipLevels.UP[0].state, 'ARMED');
+  bot.applyBook('DOWN', {
+    bids: [{ price: '0.49', size: '1000' }],
+    asks: [{ price: '0.50', size: '1000' }],
+  }, START + 20_000);
 
   setNow(START + 21_000);
   bot.handleMarketMessage({
@@ -145,6 +153,8 @@ test('CLOB book events arm and enter without waiting for the polling tick', () =
     asks: [{ price: '0.56', size: '1000' }],
   });
   assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].side, 'DOWN');
+  assert.equal(bot.state.positions[0].signalSide, 'UP');
   assert.equal(bot.state.positions[0].openedAt, START + 21_000);
 });
 
@@ -153,10 +163,10 @@ test('a dip below $0.35 arms both reached levels and enters each once', () => {
   dipAndRecover(bot, window, 'UP', 0.34, 0.56);
   assert.equal(bot.state.positions.length, 2);
   assert.deepEqual(
-    bot.state.positions.map((position) => [position.dipLevel, position.shares]).sort(),
-    [['dip-35', 200], ['dip-40', 100]],
+    bot.state.positions.map((position) => [position.signalSide, position.dipLevel, position.side, position.shares]).sort(),
+    [['UP', 'dip-35', 'DOWN', 200], ['UP', 'dip-40', 'DOWN', 100]],
   );
-  assert.equal(window.triggerCounts.UP, 2);
+  assert.equal(window.triggerCounts.DOWN, 2);
   assert.equal(window.dipLevels.UP[0].state, 'FILLED');
   assert.equal(window.dipLevels.UP[1].state, 'FILLED');
 });
@@ -170,13 +180,30 @@ test('UP and DOWN arm and enter independently in the same window', () => {
   const recoveryAt = dipAt + 1000;
   bot.applyBook('UP', { bids: [{ price: 0.55, size: 2000 }], asks: [{ price: 0.56, size: 2000 }] }, recoveryAt);
   bot.applyBook('DOWN', { bids: [{ price: 0.55, size: 2000 }], asks: [{ price: 0.56, size: 2000 }] }, recoveryAt);
+  bot.now = () => recoveryAt;
   bot.processDipRecoveryEntries(window, recoveryAt);
-  assert.deepEqual(new Set(bot.state.positions.map((position) => position.side)), new Set(['UP', 'DOWN']));
+  assert.deepEqual(
+    new Set(bot.state.positions.map((position) => `${position.signalSide}->${position.side}`)),
+    new Set(['UP->DOWN', 'DOWN->UP']),
+  );
   assert.equal(window.triggerCounts.UP, 1);
   assert.equal(window.triggerCounts.DOWN, 1);
 });
 
-test('entry ask must be strictly above $0.55 and may equal $0.60', () => {
+test('a DOWN dip/recovery trigger buys UP and the opposite ask need not be inside the trigger band', () => {
+  const { bot, window, setBooks } = makeBot();
+  setBooks(START + 20_000, { downAsk: 0.39 });
+  bot.observeDipLevels(window, START + 20_000);
+  setBooks(START + 21_000, { downAsk: 0.56, upAsk: 0.43 });
+  bot.now = () => START + 21_000;
+  bot.processDipRecoveryEntries(window, START + 21_000);
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].signalSide, 'DOWN');
+  assert.equal(bot.state.positions[0].side, 'UP');
+  assert.equal(bot.state.positions[0].averageEntryPrice, 0.43);
+});
+
+test('signal-side recovery ask must be strictly above $0.55 and may equal $0.60', () => {
   const low = makeBot();
   dipAndRecover(low.bot, low.window, 'UP', 0.39, 0.55);
   assert.equal(low.bot.state.positions.length, 0);
@@ -190,26 +217,27 @@ test('entry ask must be strictly above $0.55 and may equal $0.60', () => {
   assert.equal(inclusiveHigh.bot.state.positions.length, 1);
 });
 
-test('a side cannot enter in the recovery band without having dipped below a rung', () => {
+test('a signal side cannot trigger in the recovery band without first dipping below a rung', () => {
   const { bot, window } = makeBot();
   bot.applyBook('UP', { bids: [{ price: 0.55, size: 1000 }], asks: [{ price: 0.56, size: 1000 }] }, START + 20_000);
   bot.processDipRecoveryEntries(window, START + 20_000);
   assert.equal(bot.state.positions.length, 0);
 });
 
-test('all-or-none entry waits for complete depth and retries while still in the band', () => {
+test('all-or-none opposite-side entry waits for complete depth and retries while the signal remains in-band', () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 20_000, { upAsk: 0.39 });
   bot.observeDipLevels(window, START + 20_000);
-  setBooks(START + 21_000, { upAsk: 0.56, upAskSize: 99 });
+  setBooks(START + 21_000, { upAsk: 0.56, downAskSize: 99 });
   bot.processDipRecoveryEntries(window, START + 21_000);
   assert.equal(bot.state.positions.length, 0);
   assert.equal(window.dipLevels.UP[0].state, 'ARMED');
   assert.match(window.dipLevels.UP[0].blockedReason, /Full 100-share depth/);
 
-  setBooks(START + 22_000, { upAsk: 0.56, upAskSize: 100 });
+  setBooks(START + 22_000, { upAsk: 0.56, downAskSize: 100 });
   bot.processDipRecoveryEntries(window, START + 22_000);
   assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].side, 'DOWN');
   assert.equal(bot.state.positions[0].shares, 100);
 });
 
@@ -221,7 +249,7 @@ test('every filled rung is one-time even after a second dip and recovery', () =>
   setBooks(START + 23_000, { upAsk: 0.56 });
   bot.processDipRecoveryEntries(window, START + 23_000);
   assert.equal(bot.state.positions.length, 1);
-  assert.equal(window.triggerCounts.UP, 1);
+  assert.equal(window.triggerCounts.DOWN, 1);
 });
 
 test('positions remain open through low bids and settle at window end without a stop', async () => {
@@ -266,4 +294,6 @@ test('a dip level and its fill survive a ledger restart', async () => {
   await restored.initialize();
   assert.equal(restored.state.windows[0].dipLevels.DOWN[0].state, 'FILLED');
   assert.equal(restored.state.positions[0].dipLevel, 'dip-40');
+  assert.equal(restored.state.positions[0].signalSide, 'DOWN');
+  assert.equal(restored.state.positions[0].side, 'UP');
 });

@@ -25,7 +25,7 @@ test('health endpoint reports a running paper service without secrets', async (t
       mode: 'PAPER ONLY',
       status: 'running',
       now: 123,
-      strategy: { id: 'anyclaw-btc5m-independent-dip-recovery-settlement-only-paper-v1', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
+      strategy: { id: 'anyclaw-btc5m-opposite-dip-recovery-settlement-only-paper-v1', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
       marketFeed: { status: 'CONNECTED' },
       priceSource: 'POLYMARKET_CLOB',
     }),
@@ -39,7 +39,7 @@ test('health endpoint reports a running paper service without secrets', async (t
     mode: 'PAPER ONLY',
     status: 'running',
     now: 123,
-    strategyId: 'anyclaw-btc5m-independent-dip-recovery-settlement-only-paper-v1',
+    strategyId: 'anyclaw-btc5m-opposite-dip-recovery-settlement-only-paper-v1',
     feedStatus: 'CONNECTED',
     priceSource: 'POLYMARKET_CLOB',
     liveOrderSubmission: false,
@@ -52,7 +52,7 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
       mode: 'PAPER ONLY',
       status: 'waiting',
       now: 123,
-      strategy: { id: 'anyclaw-btc5m-independent-dip-recovery-settlement-only-paper-v1', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
+      strategy: { id: 'anyclaw-btc5m-opposite-dip-recovery-settlement-only-paper-v1', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
       marketFeed: { status: 'WAITING' },
     }),
   }, 0);
@@ -65,14 +65,14 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
     mode: 'PAPER ONLY',
     status: 'waiting',
     now: 123,
-    strategyId: 'anyclaw-btc5m-independent-dip-recovery-settlement-only-paper-v1',
+    strategyId: 'anyclaw-btc5m-opposite-dip-recovery-settlement-only-paper-v1',
     feedStatus: 'WAITING',
     priceSource: 'Polymarket CLOB UP/DOWN best asks',
     liveOrderSubmission: false,
   });
 });
 
-test('dashboard shows the CLOB dip-recovery rules and mobile layout', async (t) => {
+test('dashboard shows the opposite-side CLOB dip-recovery rules and mobile layout', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
@@ -80,10 +80,10 @@ test('dashboard shows the CLOB dip-recovery rules and mobile layout', async (t) 
   const html = await response.text();
   assert.equal(response.status, 200);
   assert.match(html, /BTC 5-minute dip-recovery ladder/);
-  assert.match(html, /Independent dip levels/);
-  assert.match(html, /Best ask &gt; \$0.55 and ≤ \$0.60/);
+  assert.match(html, /Independent dip triggers/);
+  assert.match(html, /Trigger-side ask &gt; \$0.55 and ≤ \$0.60/);
+  assert.match(html, /UP trigger buys DOWN; DOWN trigger buys UP/);
   assert.match(html, /Strictly below \$0.40, then every \$0.05 down to \$0.05/);
-  assert.match(html, /Each reached level enters once per side per window/);
   assert.match(html, /No stop loss or intrawindow sale; hold to official settlement/);
   assert.match(html, /dipLadder/);
   assert.match(html, /archived separately/);

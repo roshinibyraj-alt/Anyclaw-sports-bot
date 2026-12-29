@@ -118,7 +118,7 @@
     <div class="topline">
       <div>
         <h1>BTC 5-minute dip-recovery ladder</h1>
-        <p class="subtitle">Independent UP and DOWN levels · paper trading only</p>
+        <p class="subtitle">Independent UP/DOWN triggers · buy the opposite side · paper only</p>
       </div>
       <div class="mode">PAPER ONLY</div>
     </div>
@@ -147,7 +147,7 @@
     <section class="grid two">
       <article class="panel">
         <div class="panel-head">
-          <div><h2>Independent dip levels</h2><div class="small">A strict dip arms a level; a recovery ask triggers its entry.</div></div>
+          <div><h2>Independent dip triggers</h2><div class="small">A qualifying signal-side dip and recovery buys the opposite contract.</div></div>
           <span class="tag" id="clobStatus"><i class="dot"></i>CLOB</span>
         </div>
         <div id="dipLadder" class="ladder-grid"></div>
@@ -156,10 +156,10 @@
         <div class="panel-head"><div><h2>Window &amp; entry</h2><div class="small" id="windowTitle">Discovering market</div></div><span class="tag" id="windowTimer">—</span></div>
         <div class="statusline" id="statusMessage">Starting paper bot…</div>
         <div class="details" style="margin-top:11px">
-          <div class="detail"><div class="label">Entry recovery band</div><b>Best ask &gt; $0.55 and ≤ $0.60</b></div>
+          <div class="detail"><div class="label">Signal-side recovery band</div><b>Trigger-side ask &gt; $0.55 and ≤ $0.60</b></div>
           <div class="detail"><div class="label">Dip levels</div><b>Strictly below $0.40, then every $0.05 down to $0.05</b></div>
           <div class="detail"><div class="label">Shares by level</div><b>100 shares, then +100 for each deeper level</b></div>
-          <div class="detail"><div class="label">Level entries</div><b>Each reached level enters once per side per window</b></div>
+          <div class="detail"><div class="label">Side mapping</div><b>UP trigger buys DOWN; DOWN trigger buys UP</b></div>
           <div class="detail"><div class="label">Order fill</div><b>Full requested shares; visible asks capped at $0.60; fees included</b></div>
           <div class="detail"><div class="label">Position exit</div><b>No stop loss or intrawindow sale; hold to official settlement</b></div>
         </div>
@@ -252,8 +252,9 @@
       document.getElementById('windowTimer').textContent = window ? `${window.secondsRemaining}s left` : '—';
       document.getElementById('statusMessage').innerHTML = `<strong>${safe(state.status || 'WAITING')}:</strong> ${safe(state.statusMessage || '')}`;
       const ladder = window?.dipLevels || {};
-      document.getElementById('dipLadder').innerHTML = ['UP', 'DOWN'].map((side) => {
-        const levels = ladder[side] || [];
+      document.getElementById('dipLadder').innerHTML = ['UP', 'DOWN'].map((signalSide) => {
+        const levels = ladder[signalSide] || [];
+        const boughtSide = signalSide === 'UP' ? 'DOWN' : 'UP';
         const rows = levels.length ? levels.map((level) => {
           const stateClass = level.state === 'ARMED' ? 'armed' : level.state === 'FILLED' ? 'filled' : level.state === 'EXPIRED' ? 'expired' : '';
           const statusText = level.state === 'ARMED'
@@ -263,16 +264,16 @@
               : level.state === 'EXPIRED'
                 ? 'EXPIRED'
                 : 'WATCHING';
-          return `<div class="ladder-row"><div><b>Ask dipped below ${money(level.threshold)}</b><small>${safe(level.id)} · target ${fmt(level.shares, 0)} shares</small></div><div class="ladder-state ${stateClass}">${safe(statusText)}</div><div class="ladder-state">${level.positionId ? `#${safe(level.positionId.slice(-6))}` : '—'}</div></div>`;
+          return `<div class="ladder-row"><div><b>${signalSide} ask dipped below ${money(level.threshold)}</b><small>${safe(level.id)} · buy ${boughtSide} · ${fmt(level.shares, 0)} shares</small></div><div class="ladder-state ${stateClass}">${safe(statusText)}</div><div class="ladder-state">${level.positionId ? `#${safe(level.positionId.slice(-6))}` : '—'}</div></div>`;
         }).join('') : '<div class="empty">Waiting for this market’s quotes.</div>';
-        return `<div class="ladder-side"><div class="ladder-title">${side} · one entry per level</div>${rows}</div>`;
+        return `<div class="ladder-side"><div class="ladder-title">${signalSide} trigger → buy ${boughtSide} · one entry per level</div>${rows}</div>`;
       }).join('');
       const positions = state.positions || [];
       document.getElementById('positions').innerHTML = positions.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Side / level</th><th>Shares</th><th>Entry avg</th><th>Mark bid</th><th>Floating P&amp;L</th><th>Status</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>${safe(p.side)}</b><small>${safe(p.dipLevel || '—')}</small></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>${safe(p.status)}</td></tr>`).join('')}</tbody></table></div>`
+        ? `<div class="table-wrap"><table><thead><tr><th>Bought / trigger</th><th>Shares</th><th>Entry avg</th><th>Mark bid</th><th>Floating P&amp;L</th><th>Status</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>Buy ${safe(p.side)}</b><small>${safe(p.signalSide || '—')} trigger · ${safe(p.dipLevel || '—')}</small></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>${safe(p.status)}</td></tr>`).join('')}</tbody></table></div>`
         : '<div class="empty">No open paper positions.</div>';
       document.getElementById('tradeTable').innerHTML = trades.length
-        ? `<table><thead><tr><th>Closed</th><th>Side / level</th><th>Result</th><th>Shares</th><th>Entry avg</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody>${trades.slice(0, 20).map((t) => `<tr><td>${time(t.closedAt)}</td><td>${safe(t.side)}<small>${safe(t.dipLevel || '—')}</small></td><td>${safe(t.outcome)}</td><td>${fmt(t.entryShares, 3)}</td><td>${money(t.averageEntryPrice)}</td><td>${safe(t.exitReason || t.resolutionWinner || '—')}</td><td class="${Number(t.realizedPnl) >= 0 ? 'positive' : 'negative'}">${money(t.realizedPnl)}</td></tr>`).join('')}</tbody></table>`
+        ? `<table><thead><tr><th>Closed</th><th>Bought / trigger</th><th>Result</th><th>Shares</th><th>Entry avg</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody>${trades.slice(0, 20).map((t) => `<tr><td>${time(t.closedAt)}</td><td>Buy ${safe(t.side)}<small>${safe(t.signalSide || '—')} trigger · ${safe(t.dipLevel || '—')}</small></td><td>${safe(t.outcome)}</td><td>${fmt(t.entryShares, 3)}</td><td>${money(t.averageEntryPrice)}</td><td>${safe(t.exitReason || t.resolutionWinner || '—')}</td><td class="${Number(t.realizedPnl) >= 0 ? 'positive' : 'negative'}">${money(t.realizedPnl)}</td></tr>`).join('')}</tbody></table>`
         : '<div class="empty">Fresh ledger. No closed trades yet.</div>';
       const equityPoints = (state.equityCurve || []).map((p) => ({ at: p.at, value: Number(p.equity) }));
       lineChart(document.getElementById('equityChart'), equityPoints, '#8057db');

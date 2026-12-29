@@ -133,7 +133,10 @@ test('strategy starts with the agreed paper-only Supertrend settings and $10,000
   assert.equal(state.mode, 'PAPER ONLY');
   assert.equal(state.strategy.id, 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1');
   assert.equal(state.strategy.startingCapital, 10_000);
-  assert.equal(state.strategy.allInBudgetUsd, 150);
+  assert.equal(state.strategy.sharesPerEntry, 300);
+  assert.equal('allInBudgetUsd' in state.strategy, false);
+  assert.match(state.strategy.entryRule, /exactly 300 shares/);
+  assert.match(state.strategy.reversalRule, /new 300-share/);
   assert.equal('entryPriceMin' in state.strategy, false);
   assert.equal('entryPriceMax' in state.strategy, false);
   assert.equal(state.strategy.initialWindowDelayMs, 5000);
@@ -194,6 +197,8 @@ test('each fresh flip opens an opposite-side position without a price band', asy
   assert.equal(bot.state.positions.length, 1);
   assert.equal(bot.state.positions[0].side, 'DOWN');
   assert.equal(bot.state.positions[0].allInAveragePrice, 0.75);
+  assert.equal(bot.state.positions[0].remainingShares, 300);
+  assert.equal(bot.state.positions[0].totalEntryCost, 225);
 
   setBooks(START + 20_000, { upAsk: 0.2, downAsk: 0.5 });
   bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 20_000), START + 20_000);
@@ -201,6 +206,8 @@ test('each fresh flip opens an opposite-side position without a price band', asy
   assert.equal(bot.state.positions.length, 2);
   assert.equal(bot.state.positions[0].side, 'UP');
   assert.equal(bot.state.positions[0].allInAveragePrice, 0.2);
+  assert.equal(bot.state.positions[0].remainingShares, 300);
+  assert.equal(bot.state.positions[0].totalEntryCost, 60);
   assert.equal(bot.state.positions[1].status, 'OPEN');
   assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
 });
@@ -224,7 +231,7 @@ test('multiple fresh flips found in one feed update each get their own entry', a
   assert.equal(window.pendingSignals.length, 0);
 });
 
-test('entry waits for the five-second window delay and fills the whole $150 all-in budget', async () => {
+test('entry waits for the five-second window delay and fills exactly 300 shares', async () => {
   const { bot, window, setBooks, setNow } = makeBot(START + 4999);
   setBooks(START + 4999);
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 4999);
@@ -239,6 +246,8 @@ test('entry waits for the five-second window delay and fills the whole $150 all-
   assert.equal(bot.state.positions[0].side, 'DOWN');
   assert.equal(bot.state.positions[0].remainingShares, 300);
   assert.equal(bot.state.positions[0].totalEntryCost, 150);
+  assert.equal(bot.state.positions[0].requestedShares, 300);
+  assert.equal(bot.state.orders[0].requestedShares, 300);
   assert.equal(bot.state.orders[0].status, 'FILLED_ALL_OR_NONE');
   assert.equal(bot.state.account.cash, 9850);
 });
@@ -250,7 +259,8 @@ test('entry fills below the former minimum price without waiting for a price ban
   await bot.processPendingActions(window, START + 10_000);
   assert.equal(bot.state.positions.length, 1);
   assert.equal(bot.state.positions[0].side, 'DOWN');
-  assert.equal(bot.state.positions[0].totalEntryCost, 150);
+  assert.equal(bot.state.positions[0].remainingShares, 300);
+  assert.equal(bot.state.positions[0].totalEntryCost, 102);
 });
 
 test('a fresh opposite signal adds a position instead of selling the previous one', async () => {
@@ -489,24 +499,46 @@ test('all-or-none plan uses asks above the former maximum and leaves the book un
       { price: 0.71, size: 1000, availableSize: 1000 },
     ],
   };
-  const plan = BtcSupertrendFlipBot.allInBuyPlan(book, 150, {
+  const plan = BtcSupertrendFlipBot.fixedShareBuyPlan(book, 300, {
     rate: 0,
     exponent: 1,
     source: 'test',
   });
   assert.ok(plan);
-  assert.ok(plan.totalCost >= 149.99);
+  assert.equal(plan.shares, 300);
+  assert.equal(plan.notional, 171);
+  assert.equal(plan.totalCost, 171);
+  assert.equal(plan.fills.length, 2);
   assert.equal(book.asks[0].availableSize, 200);
   assert.equal(book.asks[1].availableSize, 1000);
 });
 
-test('all-in entry budgeting reserves taker fees inside the $150 cap', () => {
-  const plan = BtcSupertrendFlipBot.allInBuyPlan({
+test('a fixed 300-share entry includes its actual taker fees in cash cost', () => {
+  const plan = BtcSupertrendFlipBot.fixedShareBuyPlan({
     asks: [{ price: 0.5, size: 1000, availableSize: 1000 }],
-  }, 150, { rate: 0.05, exponent: 1, source: 'test' });
+  }, 300, { rate: 0.05, exponent: 1, source: 'test' });
   assert.ok(plan);
-  assert.ok(plan.totalCost <= 150);
-  assert.ok(plan.totalCost >= 149.99);
-  assert.ok(plan.shares < 300);
+  assert.equal(plan.shares, 300);
+  assert.equal(plan.notional, 150);
+  assert.ok(plan.totalCost > plan.notional);
+  assert.ok(plan.fees > 0);
   assert.equal(plan.totalCost, plan.notional + plan.fees);
+});
+
+test('fixed-share entries do not partially fill when visible depth is short', () => {
+  const plan = BtcSupertrendFlipBot.fixedShareBuyPlan({
+    asks: [{ price: 0.5, size: 299, availableSize: 299 }],
+  }, 300, { rate: 0, exponent: 1, source: 'test' });
+  assert.equal(plan, null);
+});
+
+test('fixed-share entry waits when cash cannot cover all shares and fees', async () => {
+  const { bot, window, setBooks } = makeBot();
+  bot.state.account.cash = 149;
+  setBooks(START + 10_000);
+  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
+  await bot.processPendingActions(window, START + 10_000);
+  assert.equal(bot.state.positions.length, 0);
+  assert.equal(window.status, 'WAITING_FOR_PAPER_CASH');
+  assert.match(window.entryBlockedReason, /all 300 shares/i);
 });

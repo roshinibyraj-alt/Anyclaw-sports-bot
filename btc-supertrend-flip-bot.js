@@ -21,27 +21,26 @@ const STRATEGY = Object.freeze({
   signalSource: 'Binance BTCUSDT 10-second candles',
   indicator: 'Supertrend, ATR 10, factor 3',
   startingCapital: 10_000,
-  allInBudgetUsd: 150,
+  sharesPerEntry: 300,
   initialWindowDelayMs: 5000,
   windowMs: 5 * 60_000,
   signalMaxAgeMs: 10_000,
   pollIntervalMs: 500,
   equitySampleMs: 30_000,
   noIntraWindowSells: true,
-  entryRule: 'Carry the latest active Supertrend direction into each five-minute window; every fresh confirmed flip can add another opposite-side Polymarket position, including while earlier positions remain open. There is no entry-price filter or elapsed-time cutoff. Each entry uses a $150 all-in paper budget from visible asks only. Wait at least 5 seconds after the window opens; fresh flips remain eligible until the market window ends.',
-  reversalRule: 'Each fresh confirmed Supertrend flip can open a new $150 opposite-side position; it never closes or blocks earlier positions.',
+  entryRule: 'Carry the latest active Supertrend direction into each five-minute window; every fresh confirmed flip can add another opposite-side Polymarket position, including while earlier positions remain open. There is no entry-price filter or elapsed-time cutoff. Each entry buys exactly 300 shares from visible asks only, with actual cash cost determined by fill prices and fees. Wait at least 5 seconds after the window opens; fresh flips remain eligible until the market window ends.',
+  reversalRule: 'Each fresh confirmed Supertrend flip can open a new 300-share opposite-side position; it never closes or blocks earlier positions.',
   exitRule: 'Do not sell positions during the five-minute window. Hold every position to the official market resolution; each settles independently and may win or lose.',
   paperOnly: true,
   liveOrderSubmission: false,
 });
 
-const RESET_REQUEST_ID = 'anyclaw-btc5m-capital-10000-reset-20261229-v1';
+const RESET_REQUEST_ID = 'anyclaw-btc5m-300-shares-reset-20261229-v2';
 const SIDES = ['UP', 'DOWN'];
 const MAX_ROWS = 5000;
 const MAX_WINDOWS = 1500;
 const MAX_EVENTS = 300;
 const MAX_EQUITY_POINTS = 5000;
-const PLAN_EPSILON_USD = 0.01;
 
 function round(value, places = 6) {
   const scale = 10 ** places;
@@ -52,30 +51,25 @@ function oppositeSide(side) {
   return side === 'UP' ? 'DOWN' : side === 'DOWN' ? 'UP' : null;
 }
 
-function allInBuyPlan(book, budget, schedule) {
+function fixedShareBuyPlan(book, targetShares, schedule) {
   const asks = Array.isArray(book?.asks) ? book.asks : [];
+  let remaining = Number(targetShares);
+  if (!(remaining > EPSILON) || !Number.isFinite(remaining)) return null;
+  const requestedShares = remaining;
   let shares = 0;
   let notional = 0;
   let fees = 0;
   const fills = [];
-  let cashLeft = Number(budget);
   for (const [levelIndex, level] of asks.entries()) {
     const price = Number(level.price);
     const available = Number(level.availableSize ?? level.size);
     if (!(price > 0 && price <= 1)
-      || !(available > EPSILON) || !(cashLeft > EPSILON)) continue;
+      || !(available > EPSILON) || !(remaining > EPSILON)) continue;
     const feePerShare = takerFeePerShare(price, schedule);
-    const byCash = cashLeft / (price + feePerShare);
-    let fillShares = Math.floor(Math.min(available, byCash) * 1_000_000) / 1_000_000;
+    let fillShares = Math.floor(Math.min(available, remaining) * 1_000_000) / 1_000_000;
     if (!(fillShares > EPSILON)) continue;
     let gross = fillShares * price;
     let fee = round(fillShares * feePerShare, 5);
-    while (fillShares > EPSILON && gross + fee > cashLeft + 1e-7) {
-      fillShares = round(fillShares - 0.000001);
-      gross = fillShares * price;
-      fee = round(fillShares * feePerShare, 5);
-    }
-    if (!(fillShares > EPSILON)) continue;
     fills.push({
       price,
       shares: round(fillShares),
@@ -88,19 +82,17 @@ function allInBuyPlan(book, budget, schedule) {
     shares += fillShares;
     notional += gross;
     fees += fee;
-    cashLeft = Number(budget) - notional - fees;
+    remaining = Math.max(0, requestedShares - shares);
   }
   const totalCost = notional + fees;
-  if (shares <= EPSILON || totalCost > Number(budget) + 1e-6
-    || Number(budget) - totalCost > PLAN_EPSILON_USD) return null;
+  if (remaining > EPSILON) return null;
   return {
-    shares: round(shares),
+    shares: round(requestedShares),
     notional: round(notional),
     fees: round(fees, 5),
     totalCost: round(totalCost),
-    remainingBudget: round(Number(budget) - totalCost, 6),
-    averagePrice: round(notional / shares),
-    allInAveragePrice: round(totalCost / shares),
+    averagePrice: round(notional / requestedShares),
+    allInAveragePrice: round(totalCost / requestedShares),
     fills,
   };
 }
@@ -727,21 +719,21 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       window.status = 'WAITING_FOR_FRESH_ENTRY_QUOTE';
       return null;
     }
-    if (Number(this.state.account.cash) + EPSILON < STRATEGY.allInBudgetUsd) {
-      window.status = 'WAITING_FOR_PAPER_CASH';
-      window.entryBlockedReason = `A full $${STRATEGY.allInBudgetUsd} all-in entry is unavailable; partial stakes are not used.`;
-      return null;
-    }
     const book = this.books?.[signal.entrySide];
     if (!book || now - Number(book.updatedAt) > 5000) {
       window.status = 'WAITING_FOR_FRESH_ENTRY_BOOK';
       return null;
     }
     const schedule = feeScheduleFor(this.market);
-    const plan = allInBuyPlan(book, STRATEGY.allInBudgetUsd, schedule);
+    const plan = fixedShareBuyPlan(book, STRATEGY.sharesPerEntry, schedule);
     if (!plan) {
       window.status = 'WAITING_FOR_FULL_DEPTH';
-      window.entryBlockedReason = 'Visible ask depth across valid contract prices cannot fill the full $150 all-in stake. No partial entry was made.';
+      window.entryBlockedReason = `Visible asks cannot fill all ${STRATEGY.sharesPerEntry} shares. No partial entry was made.`;
+      return null;
+    }
+    if (Number(this.state.account.cash) + EPSILON < plan.totalCost) {
+      window.status = 'WAITING_FOR_PAPER_CASH';
+      window.entryBlockedReason = `Insufficient paper cash for all ${STRATEGY.sharesPerEntry} shares at current asks, including fees. No partial entry was made.`;
       return null;
     }
     const executionAt = this.now();
@@ -772,7 +764,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       marketSlug: window.marketSlug,
       side: signal.entrySide,
       status: 'OPEN',
-      requestedBudgetUsd: STRATEGY.allInBudgetUsd,
+      requestedShares: STRATEGY.sharesPerEntry,
       shares: plan.shares,
       remainingShares: plan.shares,
       totalEntryCost: plan.notional,
@@ -800,7 +792,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       windowStart: window.start,
       positionId: position.id,
       signalId: signal.id,
-      requestedBudgetUsd: STRATEGY.allInBudgetUsd,
+      requestedShares: STRATEGY.sharesPerEntry,
       filledShares: plan.shares,
       averageFillPrice: plan.averagePrice,
       allInAveragePrice: plan.allInAveragePrice,
@@ -812,7 +804,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       feeSource: schedule.source,
       fills: plan.fills.map(({ levelIndex, ...fill }) => ({ ...fill, at: executionAt })),
       status: 'FILLED_ALL_OR_NONE',
-      reason: 'Full $150 all-in paper stake filled from all available valid-price asks.',
+      reason: `All ${STRATEGY.sharesPerEntry} paper shares filled from available valid-price asks.`,
       createdAt: executionAt,
       completedAt: executionAt,
     };
@@ -838,7 +830,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       entrySide: signal.entrySide,
       orderId,
       positionId: position.id,
-      stakeBudget: STRATEGY.allInBudgetUsd,
+      requestedShares: STRATEGY.sharesPerEntry,
       totalCost,
       shares: plan.shares,
       averagePrice: plan.averagePrice,
@@ -1144,7 +1136,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
 
 BtcSupertrendFlipBot.STRATEGY = STRATEGY;
 BtcSupertrendFlipBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
-BtcSupertrendFlipBot.allInBuyPlan = allInBuyPlan;
+BtcSupertrendFlipBot.fixedShareBuyPlan = fixedShareBuyPlan;
 BtcSupertrendFlipBot.createInitialState = createInitialState;
 BtcSupertrendFlipBot.oppositeSide = oppositeSide;
 

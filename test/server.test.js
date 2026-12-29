@@ -91,6 +91,7 @@ test('dashboard shows the BTC Supertrend paper strategy and mobile layout', asyn
   assert.match(html, /Carried/);
   assert.match(html, /10-second candles/);
   assert.match(html, /Entry price filter/);
+  assert.match(html, /300 shares per fresh flip; cash cost varies with fill prices and fees/);
   assert.match(html, /Hold to official settlement/);
   assert.match(html, /Open until settlement/);
   assert.match(html, /archived separately/);

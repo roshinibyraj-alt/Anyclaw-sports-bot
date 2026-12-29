@@ -134,14 +134,12 @@ test('strategy starts with the agreed paper-only Supertrend settings and $2,000 
   assert.equal(state.strategy.id, 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1');
   assert.equal(state.strategy.startingCapital, 2000);
   assert.equal(state.strategy.allInBudgetUsd, 150);
-  assert.equal(state.strategy.entryPriceMin, 0.35);
-  assert.equal(state.strategy.entryPriceMax, 0.7);
+  assert.equal('entryPriceMin' in state.strategy, false);
+  assert.equal('entryPriceMax' in state.strategy, false);
   assert.equal(state.strategy.initialWindowDelayMs, 5000);
   assert.equal(state.strategy.entryCutoffMs, 210_000);
-  assert.equal(state.strategy.hardStopBestBid, 0.2);
-  assert.equal(state.strategy.pullbackArmBestBid, 0.8);
-  assert.equal(state.strategy.pullbackExitMinBestBid, 0.65);
-  assert.equal(state.strategy.pullbackExitMaxBestBid, 0.7);
+  assert.match(state.strategy.exitRule, /Do not sell positions during/);
+  assert.equal(state.strategy.noIntraWindowSells, true);
   assert.equal(state.strategy.paperOnly, true);
   assert.equal(state.strategy.liveOrderSubmission, false);
   assert.equal(state.account.cash, 2000);
@@ -179,29 +177,51 @@ test('a new window carries the active Supertrend direction until a fresh flip up
 
   bot.activationAt = now - 10_000;
   bot.state.lastProcessedCandleEndAt = now - 10_000;
-  bot.processSignalRows(window, [flip('BUY', 'UP', now)], now);
-  assert.equal(window.lastSignal.signalSide, 'UP');
-  assert.equal(window.lastSignal.source, undefined);
-  assert.equal(window.pendingSignal, null);
+  bot.processSignalRows(window, [flip('SELL', 'DOWN', now)], now);
+  assert.equal(window.lastSignal.signalSide, 'DOWN');
+  assert.equal(window.pendingSignal.entrySide, 'UP');
+  setBooks(now + 1_000);
+  await bot.processPendingActions(window, now + 1_000);
+  assert.equal(bot.state.positions.length, 2);
+  assert.deepEqual(bot.state.positions.map((position) => position.side), ['UP', 'DOWN']);
 });
 
-test('each confirmed flip targets the opposite side and a later flip replaces a waiting entry', async () => {
+test('each fresh flip opens an opposite-side position without a price band', async () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 10_000, { downAsk: 0.75 });
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  assert.equal(window.pendingSignal.entrySide, 'DOWN');
   await bot.processPendingActions(window, START + 10_000);
-  assert.equal(window.status, 'WAITING_FOR_ENTRY_BAND');
-  assert.equal(bot.state.positions.length, 0);
-
-  bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 20_000), START + 20_000);
-  assert.equal(window.pendingSignal.entrySide, 'UP');
-  setBooks(START + 20_000, { upAsk: 0.5, downAsk: 0.5 });
-  await bot.processPendingActions(window, START + 20_000);
   assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].side, 'DOWN');
+  assert.equal(bot.state.positions[0].allInAveragePrice, 0.75);
+
+  setBooks(START + 20_000, { upAsk: 0.2, downAsk: 0.5 });
+  bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 20_000), START + 20_000);
+  await bot.processPendingActions(window, START + 20_000);
+  assert.equal(bot.state.positions.length, 2);
   assert.equal(bot.state.positions[0].side, 'UP');
-  assert.equal(bot.state.positions[0].requestedBudgetUsd, 150);
-  assert.equal(bot.state.positions[0].totalEntryCost, 150);
+  assert.equal(bot.state.positions[0].allInAveragePrice, 0.2);
+  assert.equal(bot.state.positions[1].status, 'OPEN');
+  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
+});
+
+test('multiple fresh flips found in one feed update each get their own entry', async () => {
+  const { bot, window, setBooks, setNow } = makeBot();
+  const now = START + 30_000;
+  setNow(now);
+  setBooks(now);
+  bot.activationAt = START + 10_000;
+  bot.state.lastProcessedCandleEndAt = START + 10_000;
+  bot.processSignalRows(window, [
+    flip('BUY', 'UP', START + 20_000),
+    flip('SELL', 'DOWN', START + 30_000),
+  ], now);
+  assert.equal(window.pendingSignals.length, 2);
+
+  await bot.processPendingActions(window, now);
+  assert.equal(bot.state.positions.length, 2);
+  assert.deepEqual(bot.state.positions.map((position) => position.side), ['UP', 'DOWN']);
+  assert.equal(window.pendingSignals.length, 0);
 });
 
 test('entry waits for the five-second window delay and fills the whole $150 all-in budget', async () => {
@@ -223,22 +243,17 @@ test('entry waits for the five-second window delay and fills the whole $150 all-
   assert.equal(bot.state.account.cash, 1850);
 });
 
-test('entry waits below $0.35 and fills when the ask reaches the inclusive lower boundary', async () => {
+test('entry fills below the former minimum price without waiting for a price band', async () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 10_000, { downAsk: 0.34 });
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
   await bot.processPendingActions(window, START + 10_000);
-  assert.equal(bot.state.positions.length, 0);
-  assert.equal(window.status, 'WAITING_FOR_ENTRY_BAND');
-
-  setBooks(START + 11_000, { downAsk: 0.35 });
-  await bot.processPendingActions(window, START + 11_000);
   assert.equal(bot.state.positions.length, 1);
   assert.equal(bot.state.positions[0].side, 'DOWN');
   assert.equal(bot.state.positions[0].totalEntryCost, 150);
 });
 
-test('a reversal holds an unprofitable position and sells it once fills can net a profit', async () => {
+test('a fresh opposite signal adds a position instead of selling the previous one', async () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 10_000);
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
@@ -248,80 +263,55 @@ test('a reversal holds an unprofitable position and sells it once fills can net 
 
   setBooks(START + 20_000, { downBid: 0.25, upAsk: 0.5 });
   bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 20_000), START + 20_000);
-  assert.equal(window.pendingExitPositionId, original.id);
   await bot.processPendingActions(window, START + 20_000);
 
   assert.equal(original.status, 'OPEN');
   assert.equal(original.remainingShares, 300);
   assert.equal(original.realizedPnl, 0);
-  assert.equal(window.status, 'REVERSAL_EXIT_PENDING');
-
-  setBooks(START + 21_000, { downBid: 0.55, upAsk: 0.5 });
-  await bot.processPendingActions(window, START + 21_000);
-  assert.equal(original.status, 'FLIP_EXIT');
-  assert.equal(original.exitAveragePrice, 0.55);
-  assert.ok(original.realizedPnl > 0);
   assert.equal(bot.state.positions.length, 2);
   assert.equal(bot.state.positions[0].side, 'UP');
   assert.equal(bot.state.positions[0].status, 'OPEN');
-  const sell = bot.state.orders.find((order) => order.type === 'MARKETABLE_SELL');
-  assert.equal(sell.status, 'FILLED');
-  assert.equal(sell.fills[0].price, 0.55);
+  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
 });
 
-test('a partial profitable reversal sale blocks the new entry until the old side is fully closed', async () => {
+test('every separate flip adds an entry while all older positions remain open', async () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 10_000);
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
   await bot.processPendingActions(window, START + 10_000);
   const original = bot.state.positions[0];
 
-  bot.applyBook('DOWN', {
-    bids: [{ price: 0.55, size: 100 }],
-    asks: [{ price: 0.5, size: 1000 }],
-  }, START + 20_000);
+  setBooks(START + 20_000, { upAsk: 0.5, downAsk: 0.5, downBid: 0.55 });
   bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 20_000), START + 20_000);
   await bot.processPendingActions(window, START + 20_000);
-  assert.equal(original.remainingShares, 200);
   assert.equal(original.status, 'OPEN');
-  assert.equal(bot.state.positions.length, 1);
-  assert.equal(window.status, 'REVERSAL_EXIT_PENDING');
-
-  bot.applyBook('DOWN', {
-    bids: [{ price: 0.56, size: 1000 }],
-    asks: [{ price: 0.5, size: 1000 }],
-  }, START + 21_000);
-  bot.applyBook('UP', {
-    bids: [{ price: 0.49, size: 1000 }],
-    asks: [{ price: 0.5, size: 1000 }],
-  }, START + 21_000);
-  await bot.processPendingActions(window, START + 21_000);
-  assert.equal(original.status, 'FLIP_EXIT');
+  assert.equal(original.remainingShares, 300);
   assert.equal(bot.state.positions.length, 2);
   assert.equal(bot.state.positions[0].side, 'UP');
-  assert.equal(bot.state.positions[0].status, 'OPEN');
+
+  setBooks(START + 30_000, { downAsk: 0.5, upAsk: 0.5 });
+  bot.handleSignalFlip(window, flip('BUY', 'UP', START + 30_000), START + 30_000);
+  await bot.processPendingActions(window, START + 30_000);
+  assert.equal(bot.state.positions.length, 3);
+  assert.equal(bot.state.positions[0].side, 'DOWN');
+  assert.equal(bot.state.positions.every((position) => position.status === 'OPEN'), true);
+  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
 });
 
-test('hard stop triggers at a $0.20 position-side best bid and sells visible depth', async () => {
+test('price drops never trigger an intra-window hard stop sale', async () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 10_000);
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
   await bot.processPendingActions(window, START + 10_000);
   const position = bot.state.positions[0];
   setBooks(START + 20_000, { downBid: 0.2 });
-  assert.equal(bot.processHardStopExit(window, START + 20_000), true);
-  assert.equal(position.status, 'STOP_LOSS_EXIT');
-  assert.equal(position.remainingShares, 0);
-  assert.equal(position.exitReason, 'HARD_STOP_LOSS');
-  assert.equal(position.exitAveragePrice, 0.2);
-  assert.equal(bot.state.trades[0].outcome, 'STOP_LOSS_EXIT');
-  const sell = bot.state.orders.find((order) => order.type === 'MARKETABLE_SELL');
-  assert.equal(sell.status, 'FILLED');
-  assert.equal(sell.exitReason, 'HARD_STOP_LOSS');
-  assert.equal(sell.fills[0].price, 0.2);
+  assert.equal(bot.processHardStopExit(window, START + 20_000), false);
+  assert.equal(position.status, 'OPEN');
+  assert.equal(position.remainingShares, 300);
+  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
 });
 
-test('hard stop remains latched through partial bid depth until the position is closed', async () => {
+test('very low bids do not create a hard-stop order or alter the position', async () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 10_000);
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
@@ -332,18 +322,17 @@ test('hard stop remains latched through partial bid depth until the position is 
     bids: [{ price: 0.2, size: 100 }],
     asks: [{ price: 0.5, size: 1000 }],
   }, START + 20_000);
-  assert.equal(bot.processHardStopExit(window, START + 20_000), true);
+  assert.equal(bot.processHardStopExit(window, START + 20_000), false);
   assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 200);
-  assert.equal(window.pendingExitReason, 'HARD_STOP_LOSS');
+  assert.equal(position.remainingShares, 300);
 
   bot.applyBook('DOWN', {
     bids: [{ price: 0.19, size: 1000 }],
     asks: [{ price: 0.5, size: 1000 }],
   }, START + 21_000);
-  assert.equal(bot.processHardStopExit(window, START + 21_000), true);
-  assert.equal(position.status, 'STOP_LOSS_EXIT');
-  assert.equal(position.remainingShares, 0);
+  assert.equal(bot.processHardStopExit(window, START + 21_000), false);
+  assert.equal(position.status, 'OPEN');
+  assert.equal(position.remainingShares, 300);
 });
 
 test('best bid above $0.20 does not trigger the hard stop', async () => {
@@ -360,7 +349,7 @@ test('best bid above $0.20 does not trigger the hard stop', async () => {
   assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
 });
 
-test('after a best bid above $0.80, a flip does not sell until price returns to the pullback band', async () => {
+test('neither high bids nor pullbacks sell positions within the window', async () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 10_000);
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
@@ -370,29 +359,25 @@ test('after a best bid above $0.80, a flip does not sell until price returns to 
 
   setBooks(START + 20_000, { downBid: 0.81 });
   assert.equal(bot.processHighPricePullbackExit(window, START + 20_000), false);
-  assert.equal(position.pullbackExitArmed, true);
-  assert.equal(position.highWaterBestBid, 0.81);
 
   bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 21_000), START + 21_000);
   await bot.processPendingActions(window, START + 21_000);
   assert.equal(position.status, 'OPEN');
   assert.equal(position.remainingShares, 300);
-  assert.equal(window.pendingExitReason, null);
+  assert.equal(bot.state.positions.length, 2);
 
   setBooks(START + 30_000, { downBid: 0.71 });
   assert.equal(bot.processHighPricePullbackExit(window, START + 30_000), false);
   assert.equal(position.status, 'OPEN');
 
   setBooks(START + 31_000, { downBid: 0.7 });
-  assert.equal(bot.processHighPricePullbackExit(window, START + 31_000), true);
-  assert.equal(position.status, 'PULLBACK_EXIT');
-  assert.equal(position.remainingShares, 0);
-  assert.equal(position.exitReason, 'HIGH_PRICE_PULLBACK');
-  assert.equal(position.exitAveragePrice, 0.7);
-  assert.equal(bot.state.trades[0].outcome, 'PULLBACK_EXIT');
+  assert.equal(bot.processHighPricePullbackExit(window, START + 31_000), false);
+  assert.equal(position.status, 'OPEN');
+  assert.equal(position.remainingShares, 300);
+  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
 });
 
-test('an armed pullback exit waits when the pullback price would realize a loss', async () => {
+test('pullback price levels do not sell positions', async () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 10_000, { downAsk: 0.69 });
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
@@ -407,10 +392,10 @@ test('an armed pullback exit waits when the pullback price would realize a loss'
   assert.equal(bot.processHighPricePullbackExit(window, START + 21_000), false);
   assert.equal(position.status, 'OPEN');
   assert.equal(position.remainingShares, sharesBeforeExit);
-  assert.equal(window.pendingExitReason, null);
+  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
 });
 
-test('the pullback exit requires the $0.65–$0.70 band but stays latched after a partial sale', async () => {
+test('pullback price bands never trigger a sale, including at formerly eligible prices', async () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 10_000);
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
@@ -427,21 +412,20 @@ test('the pullback exit requires the $0.65–$0.70 band but stays latched after 
     bids: [{ price: 0.68, size: 100 }],
     asks: [{ price: 0.5, size: 1000 }],
   }, START + 22_000);
-  assert.equal(bot.processHighPricePullbackExit(window, START + 22_000), true);
+  assert.equal(bot.processHighPricePullbackExit(window, START + 22_000), false);
   assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 200);
-  assert.equal(window.pendingExitReason, 'HIGH_PRICE_PULLBACK');
+  assert.equal(position.remainingShares, 300);
 
   bot.applyBook('DOWN', {
     bids: [{ price: 0.74, size: 1000 }],
     asks: [{ price: 0.5, size: 1000 }],
   }, START + 23_000);
-  assert.equal(bot.processHighPricePullbackExit(window, START + 23_000), true);
-  assert.equal(position.status, 'PULLBACK_EXIT');
-  assert.equal(position.remainingShares, 0);
+  assert.equal(bot.processHighPricePullbackExit(window, START + 23_000), false);
+  assert.equal(position.status, 'OPEN');
+  assert.equal(position.remainingShares, 300);
 });
 
-test('the existing $0.20 hard stop still overrides an armed pullback exit', async () => {
+test('even the former hard-stop price does not trigger an intra-window sale', async () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 10_000);
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
@@ -451,12 +435,12 @@ test('the existing $0.20 hard stop still overrides an armed pullback exit', asyn
   setBooks(START + 20_000, { downBid: 0.81 });
   bot.processHighPricePullbackExit(window, START + 20_000);
   setBooks(START + 21_000, { downBid: 0.2 });
-  assert.equal(bot.processHardStopExit(window, START + 21_000), true);
-  assert.equal(position.status, 'STOP_LOSS_EXIT');
-  assert.equal(position.exitReason, 'HARD_STOP_LOSS');
+  assert.equal(bot.processHardStopExit(window, START + 21_000), false);
+  assert.equal(position.status, 'OPEN');
+  assert.equal(position.remainingShares, 300);
 });
 
-test('hard stop runs even when the Binance signal feed is stale', async () => {
+test('a stale feed does not cause an intra-window sale', async () => {
   const { bot, window, setBooks, setFeedFresh } = makeBot();
   setBooks(START + 10_000);
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
@@ -469,8 +453,8 @@ test('hard stop runs even when the Binance signal feed is stale', async () => {
   setFeedFresh(false);
   await bot.tick(START + 20_000);
 
-  assert.equal(position.status, 'STOP_LOSS_EXIT');
-  assert.equal(position.remainingShares, 0);
+  assert.equal(position.status, 'OPEN');
+  assert.equal(position.remainingShares, 300);
 });
 
 test('new entries remain allowed just before 3:30 and stop at the cutoff', async () => {
@@ -486,18 +470,20 @@ test('new entries remain allowed just before 3:30 and stop at the cutoff', async
   setBooks(START + 10_000, { downAsk: 0.75 });
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
   await bot.processPendingActions(window, START + 10_000);
-  assert.equal(window.pendingSignal.entrySide, 'DOWN');
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].side, 'DOWN');
 
   setNow(START + 210_000);
-  setBooks(START + 210_000, { downAsk: 0.5 });
+  setBooks(START + 210_000, { downAsk: 0.5, upAsk: 0.5 });
+  bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 210_000), START + 210_000);
   await bot.processPendingActions(window, START + 210_000);
-  assert.equal(bot.state.positions.length, 0);
+  assert.equal(bot.state.positions.length, 1);
   assert.equal(window.pendingSignal, null);
   assert.equal(window.entryCutoffReached, true);
-  assert.equal(window.status, 'ENTRY_CUTOFF_REACHED');
+  assert.equal(window.status, 'POSITION_OPEN');
 });
 
-test('all-or-none plan rejects insufficient band depth without consuming the book', () => {
+test('all-or-none plan uses asks above the former maximum and leaves the book unchanged', () => {
   const book = {
     asks: [
       { price: 0.5, size: 200, availableSize: 200 },
@@ -509,7 +495,8 @@ test('all-or-none plan rejects insufficient band depth without consuming the boo
     exponent: 1,
     source: 'test',
   });
-  assert.equal(plan, null);
+  assert.ok(plan);
+  assert.ok(plan.totalCost >= 149.99);
   assert.equal(book.asks[0].availableSize, 200);
   assert.equal(book.asks[1].availableSize, 1000);
 });

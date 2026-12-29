@@ -103,7 +103,7 @@
     <div class="topline">
       <div>
         <h1>BTC 5-minute Supertrend</h1>
-        <p class="subtitle">Carry active trend · sell only for net profit except the hard stop</p>
+        <p class="subtitle">Every fresh flip can add a position · hold all to settlement</p>
       </div>
       <div class="mode">PAPER ONLY</div>
     </div>
@@ -144,18 +144,18 @@
         <div class="details" style="margin-top:11px">
           <div class="detail"><div class="label">Active signal</div><b id="lastFlip">—</b></div>
           <div class="detail"><div class="label">Bot entry side</div><b id="entrySide">—</b></div>
-          <div class="detail"><div class="label">Entry band</div><b>$0.35–$0.70</b></div>
-          <div class="detail"><div class="label">Entry size</div><b>$150 all-in · full depth</b></div>
+          <div class="detail"><div class="label">Entry price filter</div><b>None</b></div>
+          <div class="detail"><div class="label">Entry size</div><b>$150 all-in per fresh flip</b></div>
           <div class="detail"><div class="label">Entry cutoff</div><b>3:30 after open</b></div>
-          <div class="detail"><div class="label">Hard stop</div><b>Position best bid ≤$0.20</b></div>
-          <div class="detail"><div class="label">Profit exit</div><b>Sell only when fills net profit after fees</b></div>
+          <div class="detail"><div class="label">Position limit</div><b>Multiple positions allowed</b></div>
+          <div class="detail"><div class="label">Exit rule</div><b>Hold to official settlement</b></div>
         </div>
       </article>
     </section>
 
     <section class="grid two">
       <article class="panel">
-        <div class="panel-head"><div><h2>Active positions</h2><div class="small">No loss sale except the $0.20 hard stop; settlement can still lose</div></div></div>
+        <div class="panel-head"><div><h2>Active positions</h2><div class="small">No intra-window sales; each position settles independently</div></div></div>
         <div id="positions" class="empty">No open paper positions.</div>
       </article>
       <article class="panel">
@@ -165,7 +165,7 @@
     </section>
 
     <section class="panel" style="margin-top:14px">
-      <div class="panel-head"><div><h2>Recent paper trades</h2><div class="small">Pullback exits, hard stops, flip exits and official resolutions</div></div></div>
+        <div class="panel-head"><div><h2>Recent paper trades</h2><div class="small">Official five-minute market resolutions</div></div></div>
       <div class="table-wrap" id="tradeTable"></div>
     </section>
 
@@ -246,7 +246,7 @@
           : 'Waiting for active trend';
       const positions = state.positions || [];
       document.getElementById('positions').innerHTML = positions.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Side</th><th>Shares</th><th>Entry avg</th><th>Mark</th><th>Peak bid</th><th>Unrealized</th><th>Exit state</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>${safe(p.side)}</b></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td>${money(p.highWaterBestBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>${p.exitReason === 'HARD_STOP_LOSS' ? 'Hard stop selling' : p.exitReason === 'HIGH_PRICE_PULLBACK' ? 'Profit exit remainder' : p.pullbackExitArmed ? 'Waiting for profitable pullback' : safe(p.status)}</td></tr>`).join('')}</tbody></table></div>`
+        ? `<div class="table-wrap"><table><thead><tr><th>Side</th><th>Shares</th><th>Entry avg</th><th>Mark</th><th>Unrealized</th><th>Exit state</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>${safe(p.side)}</b></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>Hold to settlement</td></tr>`).join('')}</tbody></table></div>`
         : '<div class="empty">No open paper positions.</div>';
       const trades = state.trades || [];
       document.getElementById('tradeTable').innerHTML = trades.length

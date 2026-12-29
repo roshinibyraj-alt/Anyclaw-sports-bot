@@ -85,13 +85,13 @@ test('dashboard shows the BTC Supertrend paper strategy and mobile layout', asyn
   const html = await response.text();
   assert.equal(response.status, 200);
   assert.match(html, /BTC 5-minute Supertrend/);
-  assert.match(html, /Carry active trend/);
+  assert.match(html, /Every fresh flip can add a position/);
   assert.match(html, /Active signal/);
-  assert.match(html, /Sell only when fills net profit after fees/);
+  assert.match(html, /No intra-window sales/);
   assert.match(html, /Carried/);
   assert.match(html, /10-second candles/);
-  assert.match(html, /\$0\.35–\$0\.70/);
-  assert.match(html, /\$0\.20/);
+  assert.match(html, /Entry price filter/);
+  assert.match(html, /Hold to official settlement/);
   assert.match(html, /3:30 after open/);
   assert.match(html, /archived separately/);
   assert.match(html, /api\/state/);

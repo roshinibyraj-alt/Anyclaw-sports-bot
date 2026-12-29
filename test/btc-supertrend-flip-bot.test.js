@@ -137,7 +137,7 @@ test('strategy starts with the agreed paper-only Supertrend settings and $2,000 
   assert.equal('entryPriceMin' in state.strategy, false);
   assert.equal('entryPriceMax' in state.strategy, false);
   assert.equal(state.strategy.initialWindowDelayMs, 5000);
-  assert.equal(state.strategy.entryCutoffMs, 210_000);
+  assert.equal('entryCutoffMs' in state.strategy, false);
   assert.match(state.strategy.exitRule, /Do not sell positions during/);
   assert.equal(state.strategy.noIntraWindowSells, true);
   assert.equal(state.strategy.paperOnly, true);
@@ -457,30 +457,29 @@ test('a stale feed does not cause an intra-window sale', async () => {
   assert.equal(position.remainingShares, 300);
 });
 
-test('new entries remain allowed just before 3:30 and stop at the cutoff', async () => {
-  const nearCutoff = START + 210_000 - 1;
-  const { bot: beforeBot, window: beforeWindow, setBooks: setBeforeBooks, setNow: setBeforeNow } = makeBot(nearCutoff);
-  setBeforeNow(nearCutoff);
-  setBeforeBooks(nearCutoff);
-  beforeBot.handleSignalFlip(beforeWindow, flip('BUY', 'UP', nearCutoff), nearCutoff);
-  await beforeBot.processPendingActions(beforeWindow, nearCutoff);
-  assert.equal(beforeBot.state.positions.length, 1);
+test('fresh entries can trigger at 4:30 and 4:59 but not after window end', async () => {
+  for (const elapsed of [270_000, 299_999]) {
+    const now = START + elapsed;
+    const { bot, window, setBooks, setNow } = makeBot(now);
+    setNow(now);
+    setBooks(now, { downAsk: 0.75 });
+    bot.handleSignalFlip(window, flip('BUY', 'UP', now), now);
+    await bot.processPendingActions(window, now);
+    assert.equal(bot.state.positions.length, 1);
+    assert.equal(bot.state.positions[0].side, 'DOWN');
+  }
 
-  const { bot, window, setBooks, setNow } = makeBot();
-  setBooks(START + 10_000, { downAsk: 0.75 });
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
+  const now = START + 299_999;
+  const { bot, window, setBooks, setNow } = makeBot(now);
+  setNow(now);
+  setBooks(now);
+  bot.handleSignalFlip(window, flip('BUY', 'UP', now), now);
+  await bot.processPendingActions(window, now);
   assert.equal(bot.state.positions.length, 1);
-  assert.equal(bot.state.positions[0].side, 'DOWN');
-
-  setNow(START + 210_000);
-  setBooks(START + 210_000, { downAsk: 0.5, upAsk: 0.5 });
-  bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 210_000), START + 210_000);
-  await bot.processPendingActions(window, START + 210_000);
+  setNow(START + 300_000);
+  await bot.processPendingActions(window, START + 300_000);
   assert.equal(bot.state.positions.length, 1);
   assert.equal(window.pendingSignal, null);
-  assert.equal(window.entryCutoffReached, true);
-  assert.equal(window.status, 'POSITION_OPEN');
 });
 
 test('all-or-none plan uses asks above the former maximum and leaves the book unchanged', () => {

@@ -6,7 +6,7 @@ This service runs a paper-only strategy on Polymarket BTC five-minute UP/DOWN ma
 
 - Build contiguous 10-second BTCUSDT candles from Binance's public one-second kline feed and calculate Supertrend with ATR length 10 and factor 3.
 - Carry the latest active Supertrend direction into each new five-minute window. A BUY/UP direction targets DOWN, and a SELL/DOWN direction targets UP.
-- Each fresh confirmed flip queues another opposite-side position, including while earlier positions remain open. There is no entry-price filter. Wait at least five seconds after the window opens and stop new entries at 3 minutes 30 seconds elapsed.
+- Each fresh confirmed flip queues another opposite-side position, including while earlier positions remain open. There is no entry-price filter or elapsed-time cutoff. Wait at least five seconds after the window opens; fresh flips remain eligible until the five-minute market window ends.
 - Use a fixed $150 all-in budget per trigger, including taker fees. Fill from visible asks at any valid contract price, only when the full budget can be filled; do not make partial entries.
 - Never sell a position intra-window, whether the signal flips, price moves, or losses grow. Hold every position independently to the official five-minute market resolution.
 - Each position settles for $1 per share if its side wins and $0 if it loses. Paper positions can therefore lose their full entry cost.

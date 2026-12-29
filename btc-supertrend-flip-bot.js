@@ -23,13 +23,12 @@ const STRATEGY = Object.freeze({
   startingCapital: 2000,
   allInBudgetUsd: 150,
   initialWindowDelayMs: 5000,
-  entryCutoffMs: 3.5 * 60_000,
   windowMs: 5 * 60_000,
   signalMaxAgeMs: 10_000,
   pollIntervalMs: 500,
   equitySampleMs: 30_000,
   noIntraWindowSells: true,
-  entryRule: 'Carry the latest active Supertrend direction into each five-minute window; every fresh confirmed flip can add another opposite-side Polymarket position, including while earlier positions remain open. There is no entry-price filter. Each entry uses a $150 all-in paper budget from visible asks only. Wait at least 5 seconds after the window opens; no new entry may start at or after 3 minutes 30 seconds elapsed.',
+  entryRule: 'Carry the latest active Supertrend direction into each five-minute window; every fresh confirmed flip can add another opposite-side Polymarket position, including while earlier positions remain open. There is no entry-price filter or elapsed-time cutoff. Each entry uses a $150 all-in paper budget from visible asks only. Wait at least 5 seconds after the window opens; fresh flips remain eligible until the market window ends.',
   reversalRule: 'Each fresh confirmed Supertrend flip can open a new $150 opposite-side position; it never closes or blocks earlier positions.',
   exitRule: 'Do not sell positions during the five-minute window. Hold every position to the official market resolution; each settles independently and may win or lose.',
   paperOnly: true,
@@ -252,7 +251,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
         lastSignal: null,
         pendingSignal: null,
         pendingSignals: [],
-        entryCutoffReached: false,
         closedAt: null,
         winner: null,
       };
@@ -267,7 +265,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
         ? window.pendingSignals
         : window.pendingSignal ? [window.pendingSignal] : [];
       window.pendingSignal = window.pendingSignals[0] || null;
-      window.entryCutoffReached ??= false;
     }
     this.state.currentWindowStart = start;
     return window;
@@ -366,15 +363,9 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     if (alreadyQueued) return;
     window.signalCount += 1;
     window.lastSignal = signal;
-    const entryOpen = now < window.start + STRATEGY.entryCutoffMs;
-    if (entryOpen) window.pendingSignals.push(signal);
+    if (now < window.end && !window.closedAt) window.pendingSignals.push(signal);
     window.pendingSignal = window.pendingSignals[0] || null;
-    window.status = entryOpen
-      ? 'WAITING_FOR_ENTRY'
-      : this.state.positions.some((position) => position.windowStart === window.start
-        && position.status === 'OPEN' && Number(position.remainingShares) > EPSILON)
-        ? 'POSITION_OPEN' : 'ENTRY_CUTOFF_REACHED';
-    if (!entryOpen) this.markEntryCutoff(window, now);
+    window.status = 'WAITING_FOR_ENTRY';
     this.log('SUPERTREND_FLIP', {
       windowStart: window.start,
       marker: signal.marker,
@@ -411,10 +402,9 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     const alreadyQueued = window.pendingSignals.some((item) => item.id === signal.id)
       || this.state.positions.some((position) => position.entrySignal?.id === signal.id);
     if (alreadyQueued) return false;
-    if (now < window.start + STRATEGY.entryCutoffMs) window.pendingSignals.push(signal);
+    if (now < window.end && !window.closedAt) window.pendingSignals.push(signal);
     window.pendingSignal = window.pendingSignals[0] || null;
-    window.status = window.pendingSignal ? 'WAITING_FOR_ENTRY' : 'ENTRY_CUTOFF_REACHED';
-    if (!window.pendingSignal) this.markEntryCutoff(window, now);
+    window.status = window.pendingSignal ? 'WAITING_FOR_ENTRY' : 'WINDOW_ENDED';
     this.log('SUPERTREND_DIRECTION_CARRIED_FORWARD', {
       windowStart: window.start,
       signalSide,
@@ -431,10 +421,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       window.status = 'WAITING_FOR_INITIAL_DELAY';
       return;
     }
-    if (now >= window.start + STRATEGY.entryCutoffMs) {
-      this.markEntryCutoff(window, now);
-      return;
-    }
     window.pendingSignals ||= window.pendingSignal ? [window.pendingSignal] : [];
     while (window.pendingSignals.length) {
       const signal = window.pendingSignals[0];
@@ -448,34 +434,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       && item.status === 'OPEN'
       && Number(item.remainingShares) > EPSILON);
     window.status = positionOpen ? 'POSITION_OPEN' : 'WATCHING_FOR_SUPERTREND_FLIP';
-  }
-
-  markEntryCutoff(window, now) {
-    if (!window || now < window.start + STRATEGY.entryCutoffMs) return false;
-    if (!window.entryCutoffReached) {
-      window.entryCutoffReached = true;
-      this.log('ENTRY_CUTOFF_REACHED', {
-        windowStart: window.start,
-        cutoffAt: window.start + STRATEGY.entryCutoffMs,
-        elapsedMs: now - window.start,
-        rule: 'No new entries start at or after 3 minutes 30 seconds elapsed.',
-      });
-    }
-    if (window.pendingSignal || window.pendingSignals?.length) {
-      window.pendingSignal = null;
-      window.pendingSignals = [];
-      window.waitingForPrice = null;
-      window.entryBlockedReason = 'The 3 minute 30 second entry cutoff has passed.';
-      this.persistenceDirty = true;
-    }
-    const positionOpen = this.state.positions.some((item) =>
-      item.windowStart === window.start
-      && item.status === 'OPEN'
-      && Number(item.remainingShares) > EPSILON);
-    if (!positionOpen) {
-      window.status = 'ENTRY_CUTOFF_REACHED';
-    }
-    return true;
   }
 
   processHardStopExit(window, now) {
@@ -764,10 +722,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
   async tryPendingEntry(window, now, signal = window.pendingSignals?.[0] || window.pendingSignal) {
     if (!signal || now < window.start + STRATEGY.initialWindowDelayMs
       || now >= window.end || !this.windowHasLiveMarket(window)) return null;
-    if (now >= window.start + STRATEGY.entryCutoffMs) {
-      this.markEntryCutoff(window, now);
-      return null;
-    }
     const quote = this.freshQuote(signal.entrySide, now);
     if (!quote || !Number.isFinite(Number(quote.bestAsk))) {
       window.status = 'WAITING_FOR_FRESH_ENTRY_QUOTE';
@@ -795,10 +749,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       || !window.pendingSignals?.some((item) => item.id === signal.id)
       || executionAt < window.start + STRATEGY.initialWindowDelayMs) {
       window.status = 'ENTRY_SIGNAL_EXPIRED';
-      return null;
-    }
-    if (executionAt >= window.start + STRATEGY.entryCutoffMs) {
-      this.markEntryCutoff(window, executionAt);
       return null;
     }
     for (const fill of plan.fills) {
@@ -912,7 +862,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       await this.discoverMarket(window, now);
       window = this.currentWindow || window;
       await this.refreshBooks(now);
-      this.markEntryCutoff(window, now);
       const feedSnapshot = this.indicatorFeed.snapshot();
       this.lastCandleRows = calculateSupertrend(
         this.indicatorFeed.candles,
@@ -1003,9 +952,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       return `Buying ${signal.entrySide} from available asks at any price; ${window.pendingSignals.length} fresh signal(s) queued.`;
     }
     if (openCount) return `Holding ${openCount} position(s) to five-minute settlement; no intra-window sales.`;
-    if (window.entryCutoffReached || now >= window.start + STRATEGY.entryCutoffMs) {
-      return 'Entry cutoff passed at 3:30 elapsed; no more entries this window.';
-    }
     if (window.pendingSignal?.source === 'CARRY_FORWARD') {
       return `Carrying active ${window.pendingSignal.signalSide} Supertrend direction; queueing ${window.pendingSignal.entrySide} without a price filter.`;
     }

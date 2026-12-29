@@ -81,7 +81,7 @@ test('dashboard shows the purchased-side lock, sweep limit, and mobile layout', 
   assert.equal(response.status, 200);
   assert.match(html, /BTC 5-minute dip-recovery ladder/);
   assert.match(html, /Dip triggers · first fill locks purchased side/);
-  assert.match(html, /Trigger-side ask from \$0.48 through \$0.53/);
+  assert.match(html, /Trigger-side ask from \$0.53 through \$0.57/);
   assert.match(html, /UP dip buys UP; DOWN dip buys DOWN/);
   assert.match(html, /Only triggers on the locked side may enter/);
   assert.match(html, /Visible asks swept through \$0.99/);

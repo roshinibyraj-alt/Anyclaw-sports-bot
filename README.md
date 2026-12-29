@@ -5,7 +5,7 @@ This service runs a paper-only strategy on Polymarket BTC five-minute UP/DOWN ma
 ## Strategy
 
 - Track UP and DOWN CLOB best asks. Arm a signal-side level when its ask falls strictly below $0.40, $0.35, $0.30, $0.25, $0.20, $0.15, $0.10, or $0.05.
-- A reached level can trigger once when that same side's ask recovers into the inclusive $0.48–$0.53 entry band.
+- A reached level can trigger once when that same side's ask recovers into the inclusive $0.53–$0.57 entry band.
 - Buy the dipped-and-recovered side: an UP dip buys UP; a DOWN dip buys DOWN. Level sizes are 100 through 800 shares in +100-share steps.
 - The first filled position locks that window to its purchased side. Later entries can only buy that same side; triggers on the other side are blocked.
 - Sweep visible asks through $0.99 and record actual visible fill prices. Require full depth and enough paper cash including fees; do not record partial entries.

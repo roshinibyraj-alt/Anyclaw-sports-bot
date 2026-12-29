@@ -16,8 +16,8 @@ const STRATEGY = Object.freeze({
   indicator: 'Independent CLOB dip-and-recovery levels',
   sideSelectionMode: 'Buy the same UP or DOWN side whose ask dipped and then recovered into the entry band.',
   startingCapital: 10_000,
-  entryBandMinAsk: 0.48,
-  entryBandMaxAsk: 0.53,
+  entryBandMinAsk: 0.53,
+  entryBandMaxAsk: 0.57,
   baseDipThreshold: 0.40,
   dipStep: 0.05,
   sharesPerDipStep: 100,
@@ -28,7 +28,7 @@ const STRATEGY = Object.freeze({
   quoteMaxAgeMs: 10_000,
   bookMaxAgeMs: 5_000,
   maxAskForFill: 0.99,
-  entryRule: 'Arm each side’s dip level when its best ask falls strictly below $0.40, $0.35, $0.30, $0.25, $0.20, $0.15, $0.10, or $0.05. A level can trigger when that same side recovers into the inclusive $0.48–$0.53 ask band. The first filled entry locks the window to its purchased contract side: later entries may only buy that same side. Level sizes are 100 to 800 shares. Sweep visible asks through $0.99, require full depth and sufficient cash including fees, and never record partial buys.',
+  entryRule: 'Arm each side’s dip level when its best ask falls strictly below $0.40, $0.35, $0.30, $0.25, $0.20, $0.15, $0.10, or $0.05. A level can trigger when that same side recovers into the inclusive $0.53–$0.57 ask band. The first filled entry locks the window to its purchased contract side: later entries may only buy that same side. Level sizes are 100 to 800 shares. Sweep visible asks through $0.99, require full depth and sufficient cash including fees, and never record partial buys.',
   reversalRule: 'The first purchased side in a window is locked for that window. Only dip/recovery signals on that same side can fill; triggers on the opposite side are blocked. Multiple reached levels on the allowed side may each enter once.',
   sideLockRule: 'Lock to the purchased position side after its first fill in each window. Continue allowing qualifying entries only when they buy that side.',
   executionRule: 'Paper marketable sweep of visible asks up to $0.99 per share; record actual visible level prices, including any slippage. Require all requested shares and fees; no partial fills.',
@@ -355,7 +355,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
           dipThreshold: level.threshold,
           entryShares: level.shares,
           observedBestAsk: ask,
-          rule: 'A strict dip on this side arms one same-side entry after recovery into the $0.48–$0.53 ask band.',
+          rule: 'A strict dip on this side arms one same-side entry after recovery into the $0.53–$0.57 ask band.',
         });
       }
     }
@@ -523,7 +523,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       feeSource: schedule.source,
       fills,
       status: 'FILLED_ALL_OR_NONE',
-      reason: `${signalSide} dipped and recovered into the $0.48–$0.53 trigger band; bought the same ${side} side for the ${level.id} level with an ask sweep capped at $${STRATEGY.maxAskForFill.toFixed(2)}.`,
+      reason: `${signalSide} dipped and recovered into the $0.53–$0.57 trigger band; bought the same ${side} side for the ${level.id} level with an ask sweep capped at $${STRATEGY.maxAskForFill.toFixed(2)}.`,
       createdAt: executionAt,
       completedAt: executionAt,
     };
@@ -657,14 +657,14 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       const side = armed[0] && SIDES.find((candidate) =>
         window.dipLevels[candidate].some((level) => level.state === 'ARMED'));
       const boughtSide = side;
-      return `${armed.length} dip level(s) armed for ${side}${side ? ` → buy ${boughtSide}` : ''}; waiting for that same-side ask between $0.48 and $0.53.`;
+      return `${armed.length} dip level(s) armed for ${side}${side ? ` → buy ${boughtSide}` : ''}; waiting for that same-side ask between $0.53 and $0.57.`;
     }
     if (openPositions.length) {
       return `${openPositions.length} independent position(s) open; all are held to official settlement with no intrawindow exits.`;
     }
     const quotesReady = SIDES.every((side) => Boolean(this.freshQuote(side, now)));
     return quotesReady
-      ? 'Watching UP and DOWN asks for strict dips below $0.40-to-$0.05; qualifying sides buy after recovering into $0.48–$0.53.'
+      ? 'Watching UP and DOWN asks for strict dips below $0.40-to-$0.05; qualifying sides buy after recovering into $0.53–$0.57.'
       : 'Waiting for fresh UP and DOWN CLOB quotes.';
   }
 

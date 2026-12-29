@@ -4,11 +4,12 @@ This service runs a paper-only strategy on Polymarket BTC five-minute UP/DOWN ma
 
 ## Strategy
 
-- Track UP and DOWN CLOB best asks independently. Arm each signal side's level when its ask falls strictly below $0.40, $0.35, $0.30, $0.25, $0.20, $0.15, $0.10, or $0.05.
-- Each reached level can trigger once per signal side and window when that signal side's ask recovers above $0.55 and at or below $0.60.
-- Reverse the purchase side: an UP trigger buys DOWN; a DOWN trigger buys UP. Level sizes remain 100, 200, 300, 400, 500, 600, 700, and 800 shares.
-- Sweep the bought side's visible asks through $0.60. Require full depth and enough paper cash including fees; do not record partial entries.
-- Never sell a position intra-window. Hold every position independently to the official five-minute market resolution.
+- Track UP and DOWN CLOB best asks. Arm a signal-side level when its ask falls strictly below $0.40, $0.35, $0.30, $0.25, $0.20, $0.15, $0.10, or $0.05.
+- A reached level can trigger once when its signal-side ask recovers above $0.55 and at or below $0.60.
+- Reverse the purchase side: an UP trigger buys DOWN; a DOWN trigger buys UP. Level sizes are 100 through 800 shares in +100-share steps.
+- The first filled position locks that window to its purchased side. Later entries can only buy that same side; triggers that would buy the other side are blocked.
+- Sweep visible asks through $0.99 and record actual visible fill prices. Require full depth and enough paper cash including fees; do not record partial entries.
+- Never sell a position intra-window. Hold positions on the locked side to the official five-minute market resolution.
 - Each position settles for $1 per share if its side wins and $0 if it loses. Paper positions can therefore lose their full entry cost.
 
 ## Account and history

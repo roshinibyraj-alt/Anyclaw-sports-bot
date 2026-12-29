@@ -85,6 +85,7 @@
     .ladder-state { color: var(--muted); font-weight: 750; text-align: right; }
     .ladder-state.armed { color: var(--amber); }
     .ladder-state.filled { color: var(--green); }
+    .ladder-state.locked { color: #7c6b90; }
     .ladder-state.expired { color: #8791a5; }
     .foot { text-align: center; color: #8791a5; font-size: 11px; padding: 20px; }
     @media (max-width: 760px) {
@@ -118,7 +119,7 @@
     <div class="topline">
       <div>
         <h1>BTC 5-minute dip-recovery ladder</h1>
-        <p class="subtitle">Independent UP/DOWN triggers · buy the opposite side · paper only</p>
+        <p class="subtitle">First purchased side locks each window · paper only</p>
       </div>
       <div class="mode">PAPER ONLY</div>
     </div>
@@ -128,7 +129,7 @@
       <div class="metric"><div class="label">Account equity</div><div class="value" id="equity">$10,000.00</div><div class="small" id="equitySub">Fresh paper ledger</div></div>
       <div class="metric"><div class="label">Realized P&amp;L</div><div class="value" id="realized">$0.00</div><div class="small" id="cash">Cash $10,000.00</div></div>
       <div class="metric"><div class="label">Wins / losses</div><div class="value" id="winLoss">0 / 0</div><div class="small" id="tradeCount">0 closed trades</div></div>
-      <div class="metric"><div class="label">Open positions</div><div class="value" id="openCount">0</div><div class="small" id="openSub">One position per filled dip level</div></div>
+      <div class="metric"><div class="label">Open positions</div><div class="value" id="openCount">0</div><div class="small" id="openSub">Only one purchased side per window</div></div>
     </section>
 
     <section class="grid quotes">
@@ -147,7 +148,7 @@
     <section class="grid two">
       <article class="panel">
         <div class="panel-head">
-          <div><h2>Independent dip triggers</h2><div class="small">A qualifying signal-side dip and recovery buys the opposite contract.</div></div>
+          <div><h2>Dip triggers · first fill locks purchased side</h2><div class="small">Only triggers that buy the locked side may enter.</div></div>
           <span class="tag" id="clobStatus"><i class="dot"></i>CLOB</span>
         </div>
         <div id="dipLadder" class="ladder-grid"></div>
@@ -155,12 +156,14 @@
       <article class="panel">
         <div class="panel-head"><div><h2>Window &amp; entry</h2><div class="small" id="windowTitle">Discovering market</div></div><span class="tag" id="windowTimer">—</span></div>
         <div class="statusline" id="statusMessage">Starting paper bot…</div>
+        <div class="statusline" id="sideLockStatus" style="margin-top:9px">First successful purchase locks this window to that side.</div>
         <div class="details" style="margin-top:11px">
           <div class="detail"><div class="label">Signal-side recovery band</div><b>Trigger-side ask &gt; $0.55 and ≤ $0.60</b></div>
           <div class="detail"><div class="label">Dip levels</div><b>Strictly below $0.40, then every $0.05 down to $0.05</b></div>
           <div class="detail"><div class="label">Shares by level</div><b>100 shares, then +100 for each deeper level</b></div>
           <div class="detail"><div class="label">Side mapping</div><b>UP trigger buys DOWN; DOWN trigger buys UP</b></div>
-          <div class="detail"><div class="label">Order fill</div><b>Full requested shares; visible asks capped at $0.60; fees included</b></div>
+          <div class="detail"><div class="label">Purchased-side lock</div><b>After the first fill, later entries can only buy that same side</b></div>
+          <div class="detail"><div class="label">Order fill</div><b>Visible asks swept through $0.99; actual fill levels and fees recorded</b></div>
           <div class="detail"><div class="label">Position exit</div><b>No stop loss or intrawindow sale; hold to official settlement</b></div>
         </div>
       </article>
@@ -168,7 +171,7 @@
 
     <section class="grid two">
       <article class="panel">
-        <div class="panel-head"><div><h2>Active positions</h2><div class="small">Every filled dip level stays open until official settlement</div></div></div>
+        <div class="panel-head"><div><h2>Active positions</h2><div class="small">All positions remain on the first purchased side and settle officially</div></div></div>
         <div id="positions" class="empty">No open paper positions.</div>
       </article>
       <article class="panel">
@@ -251,13 +254,18 @@
       document.getElementById('windowTitle').textContent = window?.marketTitle || window?.marketSlug || 'Discovering market';
       document.getElementById('windowTimer').textContent = window ? `${window.secondsRemaining}s left` : '—';
       document.getElementById('statusMessage').innerHTML = `<strong>${safe(state.status || 'WAITING')}:</strong> ${safe(state.statusMessage || '')}`;
+      document.getElementById('sideLockStatus').innerHTML = window?.lockedSide
+        ? `<strong>Window locked to buying ${safe(window.lockedSide)}.</strong> Opposite-side entries are blocked.`
+        : 'No position entered yet. The first successful purchase locks this window to that side.';
       const ladder = window?.dipLevels || {};
       document.getElementById('dipLadder').innerHTML = ['UP', 'DOWN'].map((signalSide) => {
         const levels = ladder[signalSide] || [];
         const boughtSide = signalSide === 'UP' ? 'DOWN' : 'UP';
         const rows = levels.length ? levels.map((level) => {
-          const stateClass = level.state === 'ARMED' ? 'armed' : level.state === 'FILLED' ? 'filled' : level.state === 'EXPIRED' ? 'expired' : '';
-          const statusText = level.state === 'ARMED'
+          const stateClass = level.state === 'ARMED' ? 'armed' : level.state === 'FILLED' ? 'filled' : level.state === 'EXPIRED' ? 'expired' : level.state === 'LOCKED_OUT' ? 'locked' : '';
+          const statusText = level.state === 'LOCKED_OUT'
+            ? `LOCKED · buy ${safe(window?.lockedSide || '—')}`
+            : level.state === 'ARMED'
             ? `ARMED · ask ${money(level.lowestAsk)}`
             : level.state === 'FILLED'
               ? `FILLED · ${time(level.enteredAt)}`
@@ -266,7 +274,10 @@
                 : 'WATCHING';
           return `<div class="ladder-row"><div><b>${signalSide} ask dipped below ${money(level.threshold)}</b><small>${safe(level.id)} · buy ${boughtSide} · ${fmt(level.shares, 0)} shares</small></div><div class="ladder-state ${stateClass}">${safe(statusText)}</div><div class="ladder-state">${level.positionId ? `#${safe(level.positionId.slice(-6))}` : '—'}</div></div>`;
         }).join('') : '<div class="empty">Waiting for this market’s quotes.</div>';
-        return `<div class="ladder-side"><div class="ladder-title">${signalSide} trigger → buy ${boughtSide} · one entry per level</div>${rows}</div>`;
+        const heading = window?.lockedSide
+          ? `${signalSide} trigger → buy ${boughtSide} · ${window.lockedSide === boughtSide ? 'allowed side' : 'blocked side'}`
+          : `${signalSide} trigger → buy ${boughtSide} · first fill locks window`;
+        return `<div class="ladder-side"><div class="ladder-title">${heading}</div>${rows}</div>`;
       }).join('');
       const positions = state.positions || [];
       document.getElementById('positions').innerHTML = positions.length

@@ -83,11 +83,13 @@ test('strategy is paper-only and exposes the requested independent dip ladder', 
   const { bot } = makeBot();
   const state = bot.snapshot();
   assert.equal(state.mode, 'PAPER ONLY');
-  assert.equal(state.strategy.id, 'anyclaw-btc5m-opposite-dip-recovery-settlement-only-paper-v1');
+  assert.equal(state.strategy.id, 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v2');
   assert.equal(state.strategy.startingCapital, 10_000);
   assert.equal(state.account.cash, 10_000);
   assert.equal(state.strategy.entryBandMinAsk, 0.55);
   assert.equal(state.strategy.entryBandMaxAsk, 0.60);
+  assert.equal(state.strategy.maxAskForFill, 0.99);
+  assert.match(state.strategy.sideLockRule, /first fill in each window/);
   assert.match(state.strategy.sideSelectionMode, /UP trigger buys DOWN; DOWN trigger buys UP/);
   assert.match(state.strategy.exitRule, /No stop loss/);
   assert.match(state.strategy.exitRule, /official market settlement/);
@@ -171,23 +173,44 @@ test('a dip below $0.35 arms both reached levels and enters each once', () => {
   assert.equal(window.dipLevels.UP[1].state, 'FILLED');
 });
 
-test('UP and DOWN arm and enter independently in the same window', () => {
-  const { bot, window } = makeBot();
+test('first purchased side locks the window and later entries only buy that same side', () => {
+  const { bot, window, setBooks } = makeBot();
   const dipAt = START + 20_000;
-  bot.applyBook('UP', { bids: [{ price: 0.38, size: 2000 }], asks: [{ price: 0.39, size: 2000 }] }, dipAt);
-  bot.applyBook('DOWN', { bids: [{ price: 0.36, size: 2000 }], asks: [{ price: 0.37, size: 2000 }] }, dipAt);
+  setBooks(dipAt, { upAsk: 0.39, downAsk: 0.39 });
   bot.observeDipLevels(window, dipAt);
   const recoveryAt = dipAt + 1000;
-  bot.applyBook('UP', { bids: [{ price: 0.55, size: 2000 }], asks: [{ price: 0.56, size: 2000 }] }, recoveryAt);
-  bot.applyBook('DOWN', { bids: [{ price: 0.55, size: 2000 }], asks: [{ price: 0.56, size: 2000 }] }, recoveryAt);
+  setBooks(recoveryAt, { upAsk: 0.56, downAsk: 0.56 });
   bot.now = () => recoveryAt;
   bot.processDipRecoveryEntries(window, recoveryAt);
-  assert.deepEqual(
-    new Set(bot.state.positions.map((position) => `${position.signalSide}->${position.side}`)),
-    new Set(['UP->DOWN', 'DOWN->UP']),
-  );
-  assert.equal(window.triggerCounts.UP, 1);
+  assert.deepEqual(bot.state.positions.map((position) => `${position.signalSide}->${position.side}`), ['UP->DOWN']);
+  assert.equal(window.lockedSide, 'DOWN');
+  assert.equal(window.dipLevels.DOWN[0].state, 'LOCKED_OUT');
   assert.equal(window.triggerCounts.DOWN, 1);
+  assert.equal(window.triggerCounts.UP, 0);
+
+  setBooks(START + 22_000, { upAsk: 0.34, downAsk: 0.50 });
+  bot.observeDipLevels(window, START + 22_000);
+  assert.equal(window.dipLevels.UP[1].state, 'ARMED');
+  assert.equal(window.dipLevels.DOWN[1].state, 'LOCKED_OUT');
+
+  setBooks(START + 23_000, { upAsk: 0.56, downAsk: 0.50 });
+  bot.now = () => START + 23_000;
+  bot.processDipRecoveryEntries(window, START + 23_000);
+  assert.deepEqual(bot.state.positions.map((position) => position.side), ['DOWN', 'DOWN']);
+  assert.equal(window.triggerCounts.DOWN, 2);
+  assert.equal(window.triggerCounts.UP, 0);
+});
+
+test('the ask sweep can fill above the prior $0.60 cap up to $0.99', () => {
+  const { bot, window, setBooks } = makeBot();
+  setBooks(START + 20_000, { upAsk: 0.39 });
+  bot.observeDipLevels(window, START + 20_000);
+  setBooks(START + 21_000, { upAsk: 0.56, downAsk: 0.62 });
+  bot.now = () => START + 21_000;
+  bot.processDipRecoveryEntries(window, START + 21_000);
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].averageEntryPrice, 0.62);
+  assert.equal(bot.state.orders[0].fills[0].price, 0.62);
 });
 
 test('a DOWN dip/recovery trigger buys UP and the opposite ask need not be inside the trigger band', () => {
@@ -270,10 +293,10 @@ test('positions remain open through low bids and settle at window end without a 
 test('pending dip levels expire at window end while open positions await official resolution', async () => {
   const { bot, window, setBooks } = makeBot();
   dipAndRecover(bot, window, 'UP', 0.39, 0.56);
-  setBooks(START + 30_000, { downAsk: 0.34 });
+  setBooks(START + 30_000, { upAsk: 0.34 });
   bot.observeDipLevels(window, START + 30_000);
   await bot.finishExpiredWindows(window.end);
-  assert.equal(window.dipLevels.DOWN[0].state, 'EXPIRED');
+  assert.equal(window.dipLevels.UP[1].state, 'EXPIRED');
   assert.equal(bot.state.positions[0].status, 'PENDING_RESOLUTION');
   assert.equal(window.closedAt, window.end);
 });

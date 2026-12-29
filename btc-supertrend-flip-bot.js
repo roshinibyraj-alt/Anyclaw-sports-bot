@@ -20,7 +20,7 @@ const STRATEGY = Object.freeze({
   market: 'BTC 5-minute UP/DOWN',
   signalSource: 'Binance BTCUSDT 10-second candles',
   indicator: 'Supertrend, ATR 10, factor 3',
-  startingCapital: 2000,
+  startingCapital: 10_000,
   allInBudgetUsd: 150,
   initialWindowDelayMs: 5000,
   windowMs: 5 * 60_000,
@@ -35,7 +35,7 @@ const STRATEGY = Object.freeze({
   liveOrderSubmission: false,
 });
 
-const RESET_REQUEST_ID = 'anyclaw-btc5m-multiflip-settlement-only-reset-20261229-v1';
+const RESET_REQUEST_ID = 'anyclaw-btc5m-capital-10000-reset-20261229-v1';
 const SIDES = ['UP', 'DOWN'];
 const MAX_ROWS = 5000;
 const MAX_WINDOWS = 1500;

@@ -641,7 +641,7 @@ test('archivePreviousLedger preserves prior records in a separate archive file',
   }
 });
 
-test('startup archives the active perps ledger and starts a fresh $2,000 BTC strategy ledger', async () => {
+test('startup archives the active perps ledger and starts a fresh $10,000 BTC strategy ledger', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'anyclaw-btc-reset-'));
   const legacyPath = path.join(directory, 'anyclaw-perps-exhaustion-15m-ledger-v1.json');
   const previous = {
@@ -667,8 +667,8 @@ test('startup archives the active perps ledger and starts a fresh $2,000 BTC str
     const state = application.bot.snapshot();
     assert.equal(state.strategy.id, 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1');
     assert.equal(state.mode, 'PAPER ONLY');
-    assert.equal(state.account.startingCapital, 2000);
-    assert.equal(state.account.cash, 2000);
+    assert.equal(state.account.startingCapital, 10_000);
+    assert.equal(state.account.cash, 10_000);
     assert.equal(state.account.totalTrades, 0);
     assert.equal(state.account.openPositions, 0);
     assert.deepEqual(state.positions, []);
@@ -686,7 +686,7 @@ test('startup archives the active perps ledger and starts a fresh $2,000 BTC str
     const activeLedger = JSON.parse(await fs.readFile(
       path.join(directory, 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1.json'), 'utf8',
     ));
-    assert.equal(activeLedger.account.startingCapital, 2000);
+    assert.equal(activeLedger.account.startingCapital, 10_000);
     assert.deepEqual(activeLedger.trades, []);
     assert.deepEqual(activeLedger.positions, []);
   } finally {
@@ -726,8 +726,8 @@ test('requested history reset archives the active BTC ledger and starts clean', 
       listen: false,
     });
     const state = application.bot.snapshot();
-    assert.equal(state.account.startingCapital, 2000);
-    assert.equal(state.account.cash, 2000);
+    assert.equal(state.account.startingCapital, 10_000);
+    assert.equal(state.account.cash, 10_000);
     assert.equal(state.account.realizedPnl, 0);
     assert.equal(state.account.totalTrades, 0);
     assert.equal(state.account.openPositions, 0);
@@ -769,7 +769,7 @@ test('the new BTC ledger retains balance, history, and archive marker across res
 
     secondApplication = await startApplication(options);
     const state = secondApplication.bot.snapshot();
-    assert.equal(state.account.startingCapital, 2000);
+    assert.equal(state.account.startingCapital, 10_000);
     assert.equal(state.account.cash, 1840);
     assert.equal(state.account.realizedPnl, -10);
     assert.equal(state.account.totalTrades, 1);

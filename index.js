@@ -105,7 +105,7 @@ async function startApplication({
   const server = startServer(resolvedBot, port, { listen });
   resolvedBot.start();
   console.log(`MODE: PAPER ONLY — ${BtcSupertrendFlipBot.STRATEGY.name}; no live order submission.`);
-  console.log(`[paper-state] BTC five-minute ledger ${ledgerPath}; starting capital $2,000.`);
+  console.log(`[paper-state] BTC five-minute ledger ${ledgerPath}; starting capital $10,000.`);
 
   const shutdown = async () => {
     try {

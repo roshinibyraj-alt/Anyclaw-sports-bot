@@ -127,12 +127,12 @@ function flip(marker, trend, endAt = START + 10_000) {
   };
 }
 
-test('strategy starts with the agreed paper-only Supertrend settings and $2,000 capital', () => {
+test('strategy starts with the agreed paper-only Supertrend settings and $10,000 capital', () => {
   const { bot } = makeBot();
   const state = bot.snapshot();
   assert.equal(state.mode, 'PAPER ONLY');
   assert.equal(state.strategy.id, 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1');
-  assert.equal(state.strategy.startingCapital, 2000);
+  assert.equal(state.strategy.startingCapital, 10_000);
   assert.equal(state.strategy.allInBudgetUsd, 150);
   assert.equal('entryPriceMin' in state.strategy, false);
   assert.equal('entryPriceMax' in state.strategy, false);
@@ -142,7 +142,7 @@ test('strategy starts with the agreed paper-only Supertrend settings and $2,000 
   assert.equal(state.strategy.noIntraWindowSells, true);
   assert.equal(state.strategy.paperOnly, true);
   assert.equal(state.strategy.liveOrderSubmission, false);
-  assert.equal(state.account.cash, 2000);
+  assert.equal(state.account.cash, 10_000);
 });
 
 test('window leaves the stale-candle state when Binance data becomes fresh', async () => {
@@ -240,7 +240,7 @@ test('entry waits for the five-second window delay and fills the whole $150 all-
   assert.equal(bot.state.positions[0].remainingShares, 300);
   assert.equal(bot.state.positions[0].totalEntryCost, 150);
   assert.equal(bot.state.orders[0].status, 'FILLED_ALL_OR_NONE');
-  assert.equal(bot.state.account.cash, 1850);
+  assert.equal(bot.state.account.cash, 9850);
 });
 
 test('entry fills below the former minimum price without waiting for a price band', async () => {

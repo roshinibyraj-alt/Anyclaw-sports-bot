@@ -15,7 +15,7 @@ Supertrend is a lagging trend indicator and can flip repeatedly in choppy market
 
 ## Account and history
 
-The strategy starts with $2,000 paper capital. On this release, the existing ledger is archived and a fresh ledger starts; future restarts preserve the new ledger.
+The strategy starts with $10,000 paper capital. On this release, the existing ledger is archived and a fresh ledger starts; future restarts preserve the new ledger.
 
 ## Dashboard and API
 

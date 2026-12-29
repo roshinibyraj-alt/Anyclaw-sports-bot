@@ -148,7 +148,7 @@
     <section class="grid two">
       <article class="panel">
         <div class="panel-head">
-          <div><h2>Dip triggers · first fill locks purchased side</h2><div class="small">Only triggers that buy the locked side may enter.</div></div>
+          <div><h2>Dip triggers · first fill locks purchased side</h2><div class="small">Only triggers on the locked side may enter.</div></div>
           <span class="tag" id="clobStatus"><i class="dot"></i>CLOB</span>
         </div>
         <div id="dipLadder" class="ladder-grid"></div>
@@ -158,10 +158,10 @@
         <div class="statusline" id="statusMessage">Starting paper bot…</div>
         <div class="statusline" id="sideLockStatus" style="margin-top:9px">First successful purchase locks this window to that side.</div>
         <div class="details" style="margin-top:11px">
-          <div class="detail"><div class="label">Signal-side recovery band</div><b>Trigger-side ask &gt; $0.55 and ≤ $0.60</b></div>
+          <div class="detail"><div class="label">Same-side recovery band</div><b>Trigger-side ask from $0.48 through $0.53</b></div>
           <div class="detail"><div class="label">Dip levels</div><b>Strictly below $0.40, then every $0.05 down to $0.05</b></div>
           <div class="detail"><div class="label">Shares by level</div><b>100 shares, then +100 for each deeper level</b></div>
-          <div class="detail"><div class="label">Side mapping</div><b>UP trigger buys DOWN; DOWN trigger buys UP</b></div>
+          <div class="detail"><div class="label">Side mapping</div><b>UP dip buys UP; DOWN dip buys DOWN</b></div>
           <div class="detail"><div class="label">Purchased-side lock</div><b>After the first fill, later entries can only buy that same side</b></div>
           <div class="detail"><div class="label">Order fill</div><b>Visible asks swept through $0.99; actual fill levels and fees recorded</b></div>
           <div class="detail"><div class="label">Position exit</div><b>No stop loss or intrawindow sale; hold to official settlement</b></div>
@@ -255,12 +255,12 @@
       document.getElementById('windowTimer').textContent = window ? `${window.secondsRemaining}s left` : '—';
       document.getElementById('statusMessage').innerHTML = `<strong>${safe(state.status || 'WAITING')}:</strong> ${safe(state.statusMessage || '')}`;
       document.getElementById('sideLockStatus').innerHTML = window?.lockedSide
-        ? `<strong>Window locked to buying ${safe(window.lockedSide)}.</strong> Opposite-side entries are blocked.`
+        ? `<strong>Window locked to buying ${safe(window.lockedSide)}.</strong> Entries on the other side are blocked.`
         : 'No position entered yet. The first successful purchase locks this window to that side.';
       const ladder = window?.dipLevels || {};
       document.getElementById('dipLadder').innerHTML = ['UP', 'DOWN'].map((signalSide) => {
         const levels = ladder[signalSide] || [];
-        const boughtSide = signalSide === 'UP' ? 'DOWN' : 'UP';
+        const boughtSide = signalSide;
         const rows = levels.length ? levels.map((level) => {
           const stateClass = level.state === 'ARMED' ? 'armed' : level.state === 'FILLED' ? 'filled' : level.state === 'EXPIRED' ? 'expired' : level.state === 'LOCKED_OUT' ? 'locked' : '';
           const statusText = level.state === 'LOCKED_OUT'

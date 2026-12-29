@@ -8,16 +8,16 @@ const {
 } = require('./btc-volatility-edge-strategy');
 
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v2',
-  name: 'BTC 5m · opposite-side dip-recovery ladder',
+  id: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v3',
+  name: 'BTC 5m · dipped-side recovery ladder',
   mode: 'PAPER ONLY',
   market: 'BTC 5-minute UP/DOWN',
   signalSource: 'Polymarket CLOB UP/DOWN best asks',
   indicator: 'Independent CLOB dip-and-recovery levels',
-  sideSelectionMode: 'Reverse the qualifying dip/recovery side: UP trigger buys DOWN; DOWN trigger buys UP.',
+  sideSelectionMode: 'Buy the same UP or DOWN side whose ask dipped and then recovered into the entry band.',
   startingCapital: 10_000,
-  entryBandMinAsk: 0.55,
-  entryBandMaxAsk: 0.60,
+  entryBandMinAsk: 0.48,
+  entryBandMaxAsk: 0.53,
   baseDipThreshold: 0.40,
   dipStep: 0.05,
   sharesPerDipStep: 100,
@@ -28,8 +28,8 @@ const STRATEGY = Object.freeze({
   quoteMaxAgeMs: 10_000,
   bookMaxAgeMs: 5_000,
   maxAskForFill: 0.99,
-  entryRule: 'Arm each signal side’s dip level when its best ask falls strictly below $0.40, $0.35, $0.30, $0.25, $0.20, $0.15, $0.10, or $0.05. A level can trigger when that signal side recovers above $0.55 and at or below $0.60. The first filled entry locks the window to its purchased contract side: later entries may only buy that same side. Reverse the qualifying signal side (UP trigger buys DOWN; DOWN trigger buys UP). Level sizes are 100 to 800 shares. Sweep visible asks through $0.99, require full depth and sufficient cash including fees, and never record partial buys.',
-  reversalRule: 'The first purchased side in a window is locked for that window. Only dip/recovery signals that would buy that same purchased side can fill; signals that would buy the opposite side are blocked. Multiple reached levels on the allowed signal side may each enter once.',
+  entryRule: 'Arm each side’s dip level when its best ask falls strictly below $0.40, $0.35, $0.30, $0.25, $0.20, $0.15, $0.10, or $0.05. A level can trigger when that same side recovers into the inclusive $0.48–$0.53 ask band. The first filled entry locks the window to its purchased contract side: later entries may only buy that same side. Level sizes are 100 to 800 shares. Sweep visible asks through $0.99, require full depth and sufficient cash including fees, and never record partial buys.',
+  reversalRule: 'The first purchased side in a window is locked for that window. Only dip/recovery signals on that same side can fill; triggers on the opposite side are blocked. Multiple reached levels on the allowed side may each enter once.',
   sideLockRule: 'Lock to the purchased position side after its first fill in each window. Continue allowing qualifying entries only when they buy that side.',
   executionRule: 'Paper marketable sweep of visible asks up to $0.99 per share; record actual visible level prices, including any slippage. Require all requested shares and fees; no partial fills.',
   exitRule: 'No stop loss or intrawindow sale. Hold every filled position to the official market settlement.',
@@ -37,7 +37,7 @@ const STRATEGY = Object.freeze({
   liveOrderSubmission: false,
 });
 
-const RESET_REQUEST_ID = 'anyclaw-btc5m-purchased-side-lock-slippage-reset-v1';
+const RESET_REQUEST_ID = 'anyclaw-btc5m-dipped-side-entry-band-048-053-reset-v1';
 const SIDES = ['UP', 'DOWN'];
 const MAX_ROWS = 5000;
 const MAX_WINDOWS = 1500;
@@ -140,7 +140,7 @@ function createInitialState(now, historyReset = null) {
     createdAt: now,
     updatedAt: now,
     status: 'starting',
-    statusMessage: 'Starting the opposite-side CLOB dip-recovery paper bot.',
+    statusMessage: 'Starting the dipped-side CLOB recovery paper bot.',
     account: {
       startingCapital: STRATEGY.startingCapital,
       cash: STRATEGY.startingCapital,
@@ -333,7 +333,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     if (!window || window.closedAt || now >= window.end || !this.windowHasLiveMarket(window)) return;
     window.dipLevels ||= createDipLevelStates();
     for (const side of SIDES) {
-      const purchasedSide = side === 'UP' ? 'DOWN' : 'UP';
+      const purchasedSide = side;
       if (window.lockedSide && purchasedSide !== window.lockedSide) continue;
       const quote = this.freshQuote(side, now);
       const ask = Number(quote?.bestAsk);
@@ -355,7 +355,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
           dipThreshold: level.threshold,
           entryShares: level.shares,
           observedBestAsk: ask,
-          rule: 'A strict dip on this signal side arms one opposite-side entry after recovery into the $0.55–$0.60 ask band.',
+          rule: 'A strict dip on this side arms one same-side entry after recovery into the $0.48–$0.53 ask band.',
         });
       }
     }
@@ -365,12 +365,12 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     if (!window || window.closedAt || now >= window.end || !this.windowHasLiveMarket(window)) return;
     window.dipLevels ||= createDipLevelStates();
     for (const signalSide of SIDES) {
-      const purchasedSide = signalSide === 'UP' ? 'DOWN' : 'UP';
+      const purchasedSide = signalSide;
       if (window.lockedSide && purchasedSide !== window.lockedSide) continue;
       const quote = this.freshQuote(signalSide, now);
       const ask = Number(quote?.bestAsk);
       if (!Number.isFinite(ask)
-        || ask <= STRATEGY.entryBandMinAsk
+        || ask < STRATEGY.entryBandMinAsk
         || ask > STRATEGY.entryBandMaxAsk) continue;
       const armedLevels = window.dipLevels[signalSide]
         .filter((level) => level.state === 'ARMED')
@@ -386,10 +386,10 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     const signalQuote = this.freshQuote(signalSide, now);
     const signalAsk = Number(signalQuote?.bestAsk);
     if (!Number.isFinite(signalAsk)
-      || signalAsk <= STRATEGY.entryBandMinAsk
+      || signalAsk < STRATEGY.entryBandMinAsk
       || signalAsk > STRATEGY.entryBandMaxAsk) return null;
 
-    const side = signalSide === 'UP' ? 'DOWN' : 'UP';
+    const side = signalSide;
     if (window.lockedSide && window.lockedSide !== side) {
       level.state = 'LOCKED_OUT';
       level.blockedReason = `This window is locked to buying ${window.lockedSide}.`;
@@ -398,14 +398,14 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     const quote = this.freshQuote(side, now);
     const bestAsk = Number(quote?.bestAsk);
     if (!Number.isFinite(bestAsk) || bestAsk <= 0 || bestAsk >= 1) {
-      this.markDipEntryBlocked(window, signalSide, side, level, now, 'Waiting for a fresh opposite-side ask.');
+      this.markDipEntryBlocked(window, signalSide, side, level, now, 'Waiting for a fresh same-side ask.');
       return null;
     }
 
     const book = this.books?.[side];
     const bookAge = book ? now - Number(book.updatedAt) : Infinity;
     if (!book || bookAge < 0 || bookAge > STRATEGY.bookMaxAgeMs) {
-      this.markDipEntryBlocked(window, signalSide, side, level, now, 'Waiting for a fresh opposite-side ask book.');
+      this.markDipEntryBlocked(window, signalSide, side, level, now, 'Waiting for a fresh same-side ask book.');
       return null;
     }
 
@@ -523,7 +523,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       feeSource: schedule.source,
       fills,
       status: 'FILLED_ALL_OR_NONE',
-      reason: `${signalSide} signal recovered into the $0.55–$0.60 trigger band; bought ${side} for the ${level.id} level with an ask sweep capped at $${STRATEGY.maxAskForFill.toFixed(2)}.`,
+      reason: `${signalSide} dipped and recovered into the $0.48–$0.53 trigger band; bought the same ${side} side for the ${level.id} level with an ask sweep capped at $${STRATEGY.maxAskForFill.toFixed(2)}.`,
       createdAt: executionAt,
       completedAt: executionAt,
     };
@@ -574,7 +574,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     if (window.lockedSide && window.lockedSide !== side) return;
     window.lockedSide = side;
     window.lockedAt ||= at || null;
-    const allowedSignalSide = side === 'UP' ? 'DOWN' : 'UP';
+    const allowedSignalSide = side;
     for (const signalSide of SIDES) {
       if (signalSide === allowedSignalSide) continue;
       for (const level of window.dipLevels?.[signalSide] || []) {
@@ -656,15 +656,15 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     if (armed.length) {
       const side = armed[0] && SIDES.find((candidate) =>
         window.dipLevels[candidate].some((level) => level.state === 'ARMED'));
-      const boughtSide = side === 'UP' ? 'DOWN' : 'UP';
-      return `${armed.length} dip level(s) armed for ${side}${side ? ` → buy ${boughtSide}` : ''}; waiting for the signal-side ask >$0.55 and ≤$0.60.`;
+      const boughtSide = side;
+      return `${armed.length} dip level(s) armed for ${side}${side ? ` → buy ${boughtSide}` : ''}; waiting for that same-side ask between $0.48 and $0.53.`;
     }
     if (openPositions.length) {
       return `${openPositions.length} independent position(s) open; all are held to official settlement with no intrawindow exits.`;
     }
     const quotesReady = SIDES.every((side) => Boolean(this.freshQuote(side, now)));
     return quotesReady
-      ? 'Watching UP and DOWN signal asks for strict dips below $0.40-to-$0.05; qualifying signals buy the opposite side.'
+      ? 'Watching UP and DOWN asks for strict dips below $0.40-to-$0.05; qualifying sides buy after recovering into $0.48–$0.53.'
       : 'Waiting for fresh UP and DOWN CLOB quotes.';
   }
 

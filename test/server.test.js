@@ -25,7 +25,7 @@ test('health endpoint reports a running paper service without secrets', async (t
       mode: 'PAPER ONLY',
       status: 'running',
       now: 123,
-      strategy: { id: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v2', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
+      strategy: { id: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v3', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
       marketFeed: { status: 'CONNECTED' },
       priceSource: 'POLYMARKET_CLOB',
     }),
@@ -39,7 +39,7 @@ test('health endpoint reports a running paper service without secrets', async (t
     mode: 'PAPER ONLY',
     status: 'running',
     now: 123,
-    strategyId: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v2',
+    strategyId: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v3',
     feedStatus: 'CONNECTED',
     priceSource: 'POLYMARKET_CLOB',
     liveOrderSubmission: false,
@@ -52,7 +52,7 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
       mode: 'PAPER ONLY',
       status: 'waiting',
       now: 123,
-      strategy: { id: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v2', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
+      strategy: { id: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v3', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
       marketFeed: { status: 'WAITING' },
     }),
   }, 0);
@@ -65,7 +65,7 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
     mode: 'PAPER ONLY',
     status: 'waiting',
     now: 123,
-    strategyId: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v2',
+    strategyId: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v3',
     feedStatus: 'WAITING',
     priceSource: 'Polymarket CLOB UP/DOWN best asks',
     liveOrderSubmission: false,
@@ -81,9 +81,9 @@ test('dashboard shows the purchased-side lock, sweep limit, and mobile layout', 
   assert.equal(response.status, 200);
   assert.match(html, /BTC 5-minute dip-recovery ladder/);
   assert.match(html, /Dip triggers · first fill locks purchased side/);
-  assert.match(html, /Trigger-side ask &gt; \$0.55 and ≤ \$0.60/);
-  assert.match(html, /UP trigger buys DOWN; DOWN trigger buys UP/);
-  assert.match(html, /Only triggers that buy the locked side may enter/);
+  assert.match(html, /Trigger-side ask from \$0.48 through \$0.53/);
+  assert.match(html, /UP dip buys UP; DOWN dip buys DOWN/);
+  assert.match(html, /Only triggers on the locked side may enter/);
   assert.match(html, /Visible asks swept through \$0.99/);
   assert.match(html, /Strictly below \$0.40, then every \$0.05 down to \$0.05/);
   assert.match(html, /No stop loss or intrawindow sale; hold to official settlement/);

@@ -6,52 +6,63 @@ const {
   feeScheduleFor,
   takerFeePerShare,
 } = require('./btc-volatility-edge-strategy');
-const BinanceTenSecondCandleFeed = require('./binance-10s-candle-feed');
-const {
-  DEFAULT_ATR_LENGTH,
-  DEFAULT_FACTOR,
-  calculateSupertrend,
-} = require('./supertrend-indicator');
 
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1',
-  name: 'BTC 5m · multi-flip Supertrend',
+  id: 'anyclaw-btc5m-independent-dip-recovery-ladder-paper-v1',
+  name: 'BTC 5m · independent dip-recovery ladder',
   mode: 'PAPER ONLY',
   market: 'BTC 5-minute UP/DOWN',
-  signalSource: 'Binance BTCUSDT 10-second candles',
-  indicator: 'Supertrend, ATR 10, factor 3',
+  signalSource: 'Polymarket CLOB UP/DOWN best asks',
+  indicator: 'Independent CLOB dip-and-recovery levels',
   startingCapital: 10_000,
-  sharesPerEntry: 300,
-  initialWindowDelayMs: 5000,
+  entryBandMinAsk: 0.55,
+  entryBandMaxAsk: 0.60,
+  baseDipThreshold: 0.40,
+  dipStep: 0.05,
+  sharesPerDipStep: 100,
+  maxDipLevels: 8,
+  hardStopBestBid: 0.20,
   windowMs: 5 * 60_000,
-  signalMaxAgeMs: 10_000,
   pollIntervalMs: 500,
   equitySampleMs: 30_000,
-  noIntraWindowSells: true,
-  entryRule: 'Carry the latest active Supertrend direction into each five-minute window; every fresh confirmed flip can add another opposite-side Polymarket position, including while earlier positions remain open. There is no entry-price filter or elapsed-time cutoff. Each entry buys exactly 300 shares from visible asks only, with actual cash cost determined by fill prices and fees. Wait at least 5 seconds after the window opens; fresh flips remain eligible until the market window ends.',
-  reversalRule: 'Each fresh confirmed Supertrend flip can open a new 300-share opposite-side position; it never closes or blocks earlier positions.',
-  exitRule: 'Do not sell positions during the five-minute window. Hold every position to the official market resolution; each settles independently and may win or lose.',
+  quoteMaxAgeMs: 10_000,
+  bookMaxAgeMs: 5_000,
+  maxAskForFill: 0.60,
+  entryRule: 'Monitor UP and DOWN independently. Arm each side’s dip level when its best ask falls strictly below $0.40, $0.35, $0.30, $0.25, $0.20, $0.15, $0.10, or $0.05. Each reached level can enter once per side and window after recovery, only when the best ask is above $0.55 and at or below $0.60. Level sizes are 100, 200, 300, 400, 500, 600, 700, and 800 shares respectively. Require full visible ask depth through $0.60 and enough paper cash including fees; never record partial buys.',
+  reversalRule: 'UP and DOWN dip levels are independent. A dip below multiple levels arms every reached level; each gets its own one-time entry when that side’s ask recovers into the entry band.',
+  exitRule: 'For each open position, trigger a hard stop when that side’s best bid is at or below $0.20. Sell available visible bid depth and keep retrying any remainder on fresh books. Positions not stopped out remain open for official settlement.',
   paperOnly: true,
   liveOrderSubmission: false,
 });
 
-const RESET_REQUEST_ID = 'anyclaw-btc5m-300-shares-reset-20261229-v2';
+const RESET_REQUEST_ID = 'anyclaw-btc5m-independent-dip-recovery-reset-20261229-v1';
 const SIDES = ['UP', 'DOWN'];
 const MAX_ROWS = 5000;
 const MAX_WINDOWS = 1500;
 const MAX_EVENTS = 300;
 const MAX_EQUITY_POINTS = 5000;
+const NOOP_SPOT_FEED = Object.freeze({
+  start() {},
+  stop() {},
+  snapshot: () => ({ status: 'NOT_USED' }),
+});
+
+const DIP_LEVELS = Object.freeze(Array.from(
+  { length: STRATEGY.maxDipLevels },
+  (_, index) => Object.freeze({
+    id: `dip-${String(Math.round((STRATEGY.baseDipThreshold - index * STRATEGY.dipStep) * 100)).padStart(2, '0')}`,
+    threshold: round(STRATEGY.baseDipThreshold - index * STRATEGY.dipStep, 2),
+    shares: STRATEGY.sharesPerDipStep * (index + 1),
+    index,
+  }),
+));
 
 function round(value, places = 6) {
   const scale = 10 ** places;
   return Math.round((Number(value) + Number.EPSILON) * scale) / scale;
 }
 
-function oppositeSide(side) {
-  return side === 'UP' ? 'DOWN' : side === 'DOWN' ? 'UP' : null;
-}
-
-function fixedShareBuyPlan(book, targetShares, schedule) {
+function fixedShareBuyPlan(book, targetShares, schedule, maxPrice = Infinity, minPrice = 0) {
   const asks = Array.isArray(book?.asks) ? book.asks : [];
   let remaining = Number(targetShares);
   if (!(remaining > EPSILON) || !Number.isFinite(remaining)) return null;
@@ -60,9 +71,17 @@ function fixedShareBuyPlan(book, targetShares, schedule) {
   let notional = 0;
   let fees = 0;
   const fills = [];
-  for (const [levelIndex, level] of asks.entries()) {
+  const sortedAsks = asks
+    .map((level, levelIndex) => ({ level, levelIndex }))
+    .sort((a, b) => Number(a.level?.price) - Number(b.level?.price));
+  const firstValidAsk = sortedAsks.find(({ level }) =>
+    Number(level?.price) > 0 && Number(level?.price) <= 1);
+  if (firstValidAsk && Number(firstValidAsk.level.price) < Number(minPrice)) return null;
+  for (const { level, levelIndex } of sortedAsks) {
     const price = Number(level.price);
     const available = Number(level.availableSize ?? level.size);
+    if (price > Number(maxPrice)) break;
+    if (price < Number(minPrice)) return null;
     if (!(price > 0 && price <= 1)
       || !(available > EPSILON) || !(remaining > EPSILON)) continue;
     const feePerShare = takerFeePerShare(price, schedule);
@@ -97,6 +116,21 @@ function fixedShareBuyPlan(book, targetShares, schedule) {
   };
 }
 
+function createDipLevelStates() {
+  return Object.fromEntries(SIDES.map((side) => [side, DIP_LEVELS.map((level) => ({
+    id: level.id,
+    threshold: level.threshold,
+    shares: level.shares,
+    state: 'WAITING_FOR_DIP',
+    dipAt: null,
+    lowestAsk: null,
+    positionId: null,
+    orderId: null,
+    blockedReason: null,
+    lastBlockedLogAt: null,
+  }))]));
+}
+
 function createInitialState(now, historyReset = null) {
   return {
     schemaVersion: 1,
@@ -104,7 +138,7 @@ function createInitialState(now, historyReset = null) {
     createdAt: now,
     updatedAt: now,
     status: 'starting',
-    statusMessage: 'Starting the BTC five-minute Supertrend paper bot.',
+    statusMessage: 'Starting the independent CLOB dip-recovery paper bot.',
     account: {
       startingCapital: STRATEGY.startingCapital,
       cash: STRATEGY.startingCapital,
@@ -120,20 +154,12 @@ function createInitialState(now, historyReset = null) {
     events: [],
     equityCurve: [{ at: now, equity: STRATEGY.startingCapital, cash: STRATEGY.startingCapital }],
     lastEquitySampleAt: now,
-    lastProcessedCandleEndAt: now,
     marketFeed: {
       status: 'WAITING',
       connectedAt: null,
       lastMessageAt: null,
       reconnectCount: 0,
       error: null,
-    },
-    supertrend: {
-      status: 'WARMING',
-      candles: [],
-      currentTrend: null,
-      currentSignal: null,
-      updatedAt: now,
     },
     historyReset: historyReset || {
       requestId: RESET_REQUEST_ID,
@@ -154,13 +180,11 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
   constructor(options = {}) {
     super({
       ...options,
+      spotFeed: NOOP_SPOT_FEED,
       windowMs: STRATEGY.windowMs,
       pollIntervalMs: options.pollIntervalMs || STRATEGY.pollIntervalMs,
     });
-    this.indicatorFeed = options.indicatorFeed || new BinanceTenSecondCandleFeed({ now: this.now });
     this.initialHistoryReset = options.historyReset || null;
-    this.activationAt = null;
-    this.lastCandleRows = [];
     this.entrySequence = 0;
     this.persistenceDirty = true;
     this.state = createInitialState(this.now(), this.initialHistoryReset);
@@ -179,7 +203,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       if (saved.schemaVersion !== 1 || saved.strategyId !== STRATEGY.id
         || !saved.account || !Number.isFinite(Number(saved.account.cash))
         || !Array.isArray(saved.positions) || !Array.isArray(saved.trades)) {
-        throw new Error('The saved ledger does not match the active BTC Supertrend strategy.');
+        throw new Error('The saved ledger does not match the active BTC dip-recovery ladder strategy.');
       }
       this.state = saved;
       this.state.windows = Array.isArray(this.state.windows) ? this.state.windows : [];
@@ -193,13 +217,10 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       this.entrySequence = Number(this.state.entrySequence) || this.state.positions.length;
       this.state.historyReset ||= this.initialHistoryReset || createInitialState(this.now()).historyReset;
       for (const window of this.state.windows) {
-        window.carryForwardPending ??= false;
+        window.dipLevels ||= createDipLevelStates();
       }
       for (const position of this.state.positions) {
-        position.highWaterBestBid = position.highWaterBestBid != null
-          && Number.isFinite(Number(position.highWaterBestBid))
-          ? Number(position.highWaterBestBid) : null;
-        position.pullbackExitArmed = Boolean(position.pullbackExitArmed);
+        position.stopLossState ||= 'ARMED';
       }
     } else {
       this.state = createInitialState(this.now(), this.initialHistoryReset);
@@ -209,10 +230,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     this.state.persistence ||= { enabled: Boolean(this.store), error: null, lastSavedAt: null };
     this.state.persistence.enabled = Boolean(this.store);
     this.state.persistence.error = null;
-    this.state.lastProcessedCandleEndAt = Math.max(
-      Number(this.state.lastProcessedCandleEndAt) || 0,
-      this.now(),
-    );
     await this.persist();
     return this;
   }
@@ -220,6 +237,29 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
   log(type, detail = {}) {
     this.persistenceDirty = true;
     return super.log(type, detail);
+  }
+
+  freshQuote(side, now = this.now()) {
+    const quote = this.quotes?.[side];
+    if (!quote || quote.status !== 'LIVE' || !Number.isFinite(Number(quote.updatedAt))) return null;
+    const age = now - Number(quote.updatedAt);
+    return age >= 0 && age <= STRATEGY.quoteMaxAgeMs ? quote : null;
+  }
+
+  handleMarketMessage(event) {
+    if (Array.isArray(event)) {
+      for (const message of event) this.handleMarketMessage(message);
+      return;
+    }
+    super.handleMarketMessage(event);
+    const type = event?.event_type || event?.eventType;
+    if (!['book', 'price_change', 'best_bid_ask'].includes(type)) return;
+    const window = this.currentWindow;
+    const now = this.now();
+    if (!window || !this.windowHasLiveMarket(window)) return;
+    this.observeDipLevels(window, now);
+    this.processDipRecoveryEntries(window, now);
+    this.processHardStopExit(window, now);
   }
 
   async persist() {
@@ -237,12 +277,10 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
         marketSlug: null,
         marketTitle: null,
         status: 'WAITING_FOR_MARKET',
-        carryForwardPending: true,
+        dipLevels: createDipLevelStates(),
+        triggerCounts: { UP: 0, DOWN: 0 },
         positionIds: [],
         signalCount: 0,
-        lastSignal: null,
-        pendingSignal: null,
-        pendingSignals: [],
         closedAt: null,
         winner: null,
       };
@@ -252,11 +290,8 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     } else {
       window.positionIds ||= [];
       window.signalCount = Number(window.signalCount) || 0;
-      window.carryForwardPending ??= true;
-      window.pendingSignals = Array.isArray(window.pendingSignals)
-        ? window.pendingSignals
-        : window.pendingSignal ? [window.pendingSignal] : [];
-      window.pendingSignal = window.pendingSignals[0] || null;
+      window.triggerCounts ||= { UP: 0, DOWN: 0 };
+      window.dipLevels ||= createDipLevelStates();
     }
     this.state.currentWindowStart = start;
     return window;
@@ -264,15 +299,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
 
   start() {
     if (this.running) return;
-    this.activationAt = this.now();
-    this.state.lastProcessedCandleEndAt = Math.max(
-      Number(this.state.lastProcessedCandleEndAt) || 0,
-      this.activationAt,
-    );
-    Promise.resolve(this.indicatorFeed.start()).catch((error) => {
-      this.state.supertrend.status = 'ERROR';
-      this.state.supertrend.error = error?.message || 'Could not start Binance candle feed.';
-    });
     this.running = true;
     const cycle = async () => {
       if (!this.running) return;
@@ -288,289 +314,61 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     this.running = false;
     clearTimeout(this.timer);
     this.timer = null;
-    this.indicatorFeed.stop();
     this.closeMarketStream?.();
     while (this.busy) await new Promise((resolve) => setTimeout(resolve, 10));
     await this.persist();
   }
 
-  processSignalRows(window, rows, now) {
-    const activationAt = Number(this.activationAt) || Number(this.state.createdAt) || now;
-    const lastProcessed = Math.max(
-      activationAt,
-      Number(this.state.lastProcessedCandleEndAt) || activationAt,
-    );
-    for (const row of rows) {
-      if (!Number.isFinite(Number(row.endAt)) || row.endAt <= lastProcessed || row.endAt > now) continue;
-      this.state.lastProcessedCandleEndAt = row.endAt;
-      if (!row.marker) continue;
-      const isActiveWindow = row.endAt > window.start
-        && row.endAt < window.end
-        && now < window.end
-        && !window.closedAt;
-      if (!isActiveWindow) {
-        this.log('SUPERTREND_FLIP_IGNORED', {
-          marker: row.marker,
-          trend: row.trend,
-          candleEndAt: row.endAt,
-          reason: 'Flip was outside the active five-minute market window.',
-        });
-        continue;
-      }
-      if (now - row.endAt > STRATEGY.signalMaxAgeMs) {
-        this.log('SUPERTREND_FLIP_IGNORED', {
-          marker: row.marker,
-          trend: row.trend,
-          candleEndAt: row.endAt,
-          ageMs: now - row.endAt,
-          reason: 'Flip candle was too old to trade safely.',
-        });
-        continue;
-      }
-      this.handleSignalFlip(window, row, now);
-    }
-  }
-
-  handleSignalFlip(window, candle, now) {
-    window.carryForwardPending = false;
-    const signalSide = candle.trend;
-    const entrySide = oppositeSide(signalSide);
-    if (!entrySide) return;
-    const signal = {
-      id: `supertrend-${candle.endAt}-${candle.trend}`,
-      indicator: 'SUPERTREND',
-      marker: candle.marker,
-      signalSide,
-      entrySide,
-      candleStartAt: candle.startAt,
-      candleEndAt: candle.endAt,
-      signalPrice: candle.close,
-      atr: candle.atr,
-      supertrend: candle.supertrend,
-      receivedAt: now,
-    };
-    window.pendingSignals ||= window.pendingSignal ? [window.pendingSignal] : [];
-    const alreadyQueued = window.pendingSignals.some((item) => item.id === signal.id)
-      || this.state.positions.some((position) => position.entrySignal?.id === signal.id);
-    if (alreadyQueued) return;
-    window.signalCount += 1;
-    window.lastSignal = signal;
-    if (now < window.end && !window.closedAt) window.pendingSignals.push(signal);
-    window.pendingSignal = window.pendingSignals[0] || null;
-    window.status = 'WAITING_FOR_ENTRY';
-    this.log('SUPERTREND_FLIP', {
-      windowStart: window.start,
-      marker: signal.marker,
-      signalSide,
-      oppositeEntrySide: entrySide,
-      candleClose: signal.signalPrice,
-      candleEndAt: signal.candleEndAt,
-      pendingRule: 'Every fresh confirmed flip queues another opposite-side position; existing positions remain open.',
-    });
-  }
-
-  carryActiveTrendIntoWindow(window, candle, now) {
-    if (!window?.carryForwardPending || !['UP', 'DOWN'].includes(candle?.trend)) return false;
-    window.carryForwardPending = false;
-    const signalSide = candle.trend;
-    const entrySide = oppositeSide(signalSide);
-    const signal = {
-      id: `supertrend-carry-${window.start}-${candle.endAt}-${signalSide}`,
-      indicator: 'SUPERTREND',
-      marker: signalSide === 'UP' ? 'BUY' : 'SELL',
-      source: 'CARRY_FORWARD',
-      signalSide,
-      entrySide,
-      candleStartAt: candle.startAt,
-      candleEndAt: candle.endAt,
-      signalPrice: candle.close,
-      atr: candle.atr,
-      supertrend: candle.supertrend,
-      receivedAt: now,
-    };
-    window.signalCount += 1;
-    window.lastSignal = signal;
-    window.pendingSignals ||= window.pendingSignal ? [window.pendingSignal] : [];
-    const alreadyQueued = window.pendingSignals.some((item) => item.id === signal.id)
-      || this.state.positions.some((position) => position.entrySignal?.id === signal.id);
-    if (alreadyQueued) return false;
-    if (now < window.end && !window.closedAt) window.pendingSignals.push(signal);
-    window.pendingSignal = window.pendingSignals[0] || null;
-    window.status = window.pendingSignal ? 'WAITING_FOR_ENTRY' : 'WINDOW_ENDED';
-    this.log('SUPERTREND_DIRECTION_CARRIED_FORWARD', {
-      windowStart: window.start,
-      signalSide,
-      oppositeEntrySide: entrySide,
-      sourceCandleEndAt: candle.endAt,
-      source: 'The active Supertrend direction carries until a new confirmed flip.',
-    });
-    return true;
-  }
-
-  async processPendingActions(window, now) {
-    if (!window || window.closedAt || now >= window.end || !this.windowHasLiveMarket(window)) return;
-    if (now < window.start + STRATEGY.initialWindowDelayMs) {
-      window.status = 'WAITING_FOR_INITIAL_DELAY';
-      return;
-    }
-    window.pendingSignals ||= window.pendingSignal ? [window.pendingSignal] : [];
-    while (window.pendingSignals.length) {
-      const signal = window.pendingSignals[0];
-      const order = await this.tryPendingEntry(window, now, signal);
-      if (!order) return;
-      window.pendingSignals.shift();
-      window.pendingSignal = window.pendingSignals[0] || null;
-    }
-    const positionOpen = this.state.positions.some((item) =>
-      item.windowStart === window.start
-      && item.status === 'OPEN'
-      && Number(item.remainingShares) > EPSILON);
-    window.status = positionOpen ? 'POSITION_OPEN' : 'WATCHING_FOR_SUPERTREND_FLIP';
-  }
-
   processHardStopExit(window, now) {
-    if (STRATEGY.noIntraWindowSells) return false;
     if (!window || window.closedAt || now >= window.end || !this.windowHasLiveMarket(window)) return false;
-    const position = this.state.positions.find((item) =>
+    let stopActive = false;
+    const positions = this.state.positions.filter((item) =>
       item.windowStart === window.start
       && item.status === 'OPEN'
       && Number(item.remainingShares) > EPSILON);
-    if (!position) return false;
+    for (const position of positions) {
+      const alreadyTriggered = ['TRIGGERED', 'PENDING'].includes(position.stopLossState);
+      const quote = this.freshQuote(position.side, now);
+      const bestBid = Number(quote?.bestBid);
+      if (!alreadyTriggered
+        && (!Number.isFinite(bestBid) || bestBid > STRATEGY.hardStopBestBid)) continue;
 
-    const alreadyTriggered = window.pendingExitPositionId === position.id
-      && window.pendingExitReason === 'HARD_STOP_LOSS';
-    const quote = this.freshQuote(position.side, now);
-    const bestBid = Number(quote?.bestBid);
-    if (!alreadyTriggered && (!Number.isFinite(bestBid) || bestBid > STRATEGY.hardStopBestBid)) {
-      return false;
-    }
-
-    if (!alreadyTriggered) {
-      window.pendingSignal = null;
-      window.waitingForPrice = null;
-      window.pendingExitPositionId = position.id;
-      window.pendingExitReason = 'HARD_STOP_LOSS';
-      window.status = 'HARD_STOP_EXIT_PENDING';
-      position.exitReason = 'HARD_STOP_LOSS';
-      position.exitRequestedAt ||= now;
-      this.log('HARD_STOP_TRIGGERED', {
-        windowStart: window.start,
-        positionId: position.id,
-        side: position.side,
-        bestBid,
-        stopPrice: STRATEGY.hardStopBestBid,
-        execution: 'Sell against currently visible bid depth; the stop remains latched until closed.',
-      });
-    }
-
-    const closed = this.sellPosition(window, position, now, 'HARD_STOP_LOSS');
-    if (closed) {
-      window.pendingExitPositionId = null;
-      window.pendingExitReason = null;
-      window.exitOrderId = null;
-      window.status = 'HARD_STOP_EXIT';
-      return true;
-    }
-    window.status = 'HARD_STOP_EXIT_PENDING';
-    return true;
-  }
-
-  processHighPricePullbackExit(window, now) {
-    if (STRATEGY.noIntraWindowSells) return false;
-    if (!window || window.closedAt || now >= window.end || !this.windowHasLiveMarket(window)) return false;
-    const position = this.state.positions.find((item) =>
-      item.windowStart === window.start
-      && item.status === 'OPEN'
-      && Number(item.remainingShares) > EPSILON);
-    if (!position) return false;
-
-    const quote = this.freshQuote(position.side, now);
-    const bestBid = Number(quote?.bestBid);
-    const alreadyTriggered = window.pendingExitPositionId === position.id
-      && window.pendingExitReason === 'HIGH_PRICE_PULLBACK';
-    if (!Number.isFinite(bestBid) && !alreadyTriggered) return false;
-
-    if (Number.isFinite(bestBid)) {
-      position.highWaterBestBid = Math.max(
-        Number(position.highWaterBestBid) || 0,
-        bestBid,
-      );
-      if (bestBid > STRATEGY.pullbackArmBestBid) {
-        position.pullbackExitArmed = true;
+      if (!alreadyTriggered) {
+        position.stopLossState = 'TRIGGERED';
+        position.exitReason = 'HARD_STOP_LOSS';
+        position.exitRequestedAt ||= now;
+        this.log('HARD_STOP_TRIGGERED', {
+          windowStart: window.start,
+          positionId: position.id,
+          side: position.side,
+          dipLevel: position.dipLevel,
+          bestBid,
+          stopPrice: STRATEGY.hardStopBestBid,
+          execution: 'Sell against visible bid depth; retry any remainder on fresh books.',
+        });
       }
-    }
-    if (!position.pullbackExitArmed) return false;
 
-    this.cancelDeferredFlipExit(window, position, now);
-    const inPullbackBand = Number.isFinite(bestBid)
-      && bestBid >= STRATEGY.pullbackExitMinBestBid
-      && bestBid <= STRATEGY.pullbackExitMaxBestBid;
-    if (!alreadyTriggered && !inPullbackBand) return false;
-    if (!alreadyTriggered && !this.hasProfitableVisibleExit(position, now)) {
-      window.status = 'HOLDING_FOR_PROFIT';
-      return false;
+      stopActive = true;
+      const closed = this.sellPosition(window, position, now, 'HARD_STOP_LOSS');
+      if (closed) {
+        position.stopLossState = 'FILLED';
+        continue;
+      }
+      position.stopLossState = 'PENDING';
+      window.status = 'HARD_STOP_EXIT_PENDING';
     }
-
-    if (!alreadyTriggered) {
-      window.pendingExitPositionId = position.id;
-      window.pendingExitReason = 'HIGH_PRICE_PULLBACK';
-      position.exitReason = 'HIGH_PRICE_PULLBACK';
-      position.exitRequestedAt ||= now;
-      position.pullbackExitTriggeredAt = now;
-      window.status = 'PULLBACK_EXIT_PENDING';
-      this.log('HIGH_PRICE_PULLBACK_TRIGGERED', {
-        windowStart: window.start,
-        positionId: position.id,
-        side: position.side,
-        bestBid,
-        highWaterBestBid: position.highWaterBestBid,
-        exitBand: [STRATEGY.pullbackExitMinBestBid, STRATEGY.pullbackExitMaxBestBid],
-        execution: 'Sell against visible bids; keep the exit latched through partial fills.',
-      });
-    }
-
-    const closed = this.sellPosition(window, position, now, 'HIGH_PRICE_PULLBACK');
-    if (closed) {
-      window.pendingExitPositionId = null;
-      window.pendingExitReason = null;
-      window.exitOrderId = null;
-      window.status = 'PULLBACK_EXIT';
-    } else {
-      window.status = 'PULLBACK_EXIT_PENDING';
-    }
-    return true;
+    return stopActive;
   }
 
-  hasProfitableVisibleExit(position, now) {
+  sellPosition(window, position, now, reason = 'HARD_STOP_LOSS') {
+    if (reason !== 'HARD_STOP_LOSS') return false;
     const quote = this.freshQuote(position.side, now);
     const book = this.books?.[position.side];
-    if (!quote || !book || !Array.isArray(book.bids) || !book.bids.length) return false;
-    const schedule = feeScheduleFor(this.market);
-    let remaining = Number(position.remainingShares);
-    let remainingCostBasis = Number(position.remainingCostBasis);
-    for (const level of book.bids) {
-      const price = Number(level.price);
-      const available = Number(level.availableSize ?? level.size);
-      if (!(price > 0 && price < 1) || !(available > EPSILON) || !(remaining > EPSILON)) continue;
-      const shares = Math.min(remaining, available);
-      const fee = round(shares * takerFeePerShare(price, schedule), 5);
-      const allocatedBasis = shares >= remaining - EPSILON
-        ? remainingCostBasis
-        : remainingCostBasis * (shares / remaining);
-      if (shares * price - fee > allocatedBasis + EPSILON) return true;
-      remaining -= shares;
-      remainingCostBasis -= allocatedBasis;
-    }
-    return false;
-  }
-
-  sellPosition(window, position, now, reason = 'SUPERTREND_FLIP') {
-    if (STRATEGY.noIntraWindowSells) return false;
-    const quote = this.freshQuote(position.side, now);
-    const book = this.books?.[position.side];
-    if (!quote || !book || !Array.isArray(book.bids) || !book.bids.length) return false;
-    const order = window.exitOrderId
-      ? this.state.orders.find((item) => item.id === window.exitOrderId)
+    const bookAge = book ? now - Number(book.updatedAt) : Infinity;
+    if (!quote || !book || bookAge < 0 || bookAge > STRATEGY.bookMaxAgeMs
+      || !Array.isArray(book.bids) || !book.bids.length) return false;
+    const order = position.exitOrderId
+      ? this.state.orders.find((item) => item.id === position.exitOrderId)
       : null;
     const activeOrder = order || {
       id: `btc-${reason.toLowerCase()}-sell-${position.id}-${now}`,
@@ -585,16 +383,12 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       totalFees: 0,
       fills: [],
       status: 'PENDING',
-      reason: reason === 'HARD_STOP_LOSS'
-        ? 'Hard stop triggered at or below $0.20 best bid; selling against visible bids.'
-        : reason === 'HIGH_PRICE_PULLBACK'
-          ? 'Position exceeded $0.80 and returned to the $0.65–$0.70 best-bid band; selling against visible bids.'
-          : 'Selling the previous side on a confirmed Supertrend flip; exits may execute outside the entry band.',
+      reason: 'Hard stop triggered at or below $0.20 best bid; sell only against visible bids.',
       createdAt: now,
     };
     if (!order) {
       this.state.orders.unshift(activeOrder);
-      window.exitOrderId = activeOrder.id;
+      position.exitOrderId = activeOrder.id;
     }
     const schedule = feeScheduleFor(this.market);
     activeOrder.feeRate = schedule.rate;
@@ -617,7 +411,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
         ? Number(position.remainingCostBasis)
         : Number(position.remainingCostBasis) * (shares / Number(position.remainingShares));
       const realized = gross - fee - allocatedBasis;
-      if (reason !== 'HARD_STOP_LOSS' && realized <= EPSILON) continue;
       position.remainingShares = round(Number(position.remainingShares) - shares);
       position.remainingCostBasis = round(Math.max(0, Number(position.remainingCostBasis) - allocatedBasis));
       position.realizedPnl = round(Number(position.realizedPnl || 0) + realized);
@@ -656,33 +449,22 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     activeOrder.averageFillPrice = activeOrder.filledShares > EPSILON
       ? round(activeOrder.totalProceeds / activeOrder.filledShares) : null;
     activeOrder.reason = fullyClosed
-      ? reason === 'HARD_STOP_LOSS'
-        ? 'Hard stop closed the position by selling visible bids at or below the $0.20 trigger.'
-        : reason === 'HIGH_PRICE_PULLBACK'
-          ? 'Pullback exit closed the position from visible bids after the best bid returned to the $0.65–$0.70 band.'
-          : 'The previous position was fully sold from visible bids before the new side could enter.'
-      : reason === 'HARD_STOP_LOSS'
-        ? 'Hard stop triggered; only visible bid depth filled, so the remaining position stays open and the stop remains latched.'
-        : reason === 'HIGH_PRICE_PULLBACK'
-          ? 'Pullback exit triggered in the $0.65–$0.70 band; only visible bid depth filled, so the remaining sale stays latched.'
-          : 'Only part of the visible bid depth was available; remaining shares stay open and the new side is blocked.';
+      ? 'Hard stop closed the position by selling visible bids at or below the $0.20 trigger.'
+      : 'Hard stop triggered; only available bid depth filled, so the remaining shares stay open and the stop remains latched.';
     if (fullyClosed) {
       position.remainingShares = 0;
       position.remainingCostBasis = 0;
-      const outcome = reason === 'HARD_STOP_LOSS'
-        ? 'STOP_LOSS_EXIT'
-        : reason === 'HIGH_PRICE_PULLBACK' ? 'PULLBACK_EXIT' : 'FLIP_EXIT';
+      const outcome = 'STOP_LOSS_EXIT';
       position.status = outcome;
       position.closedBy = reason;
       position.updatedAt = now;
       position.exitReason = reason;
       position.exitAveragePrice = activeOrder.averageFillPrice;
       position.exitAt = now;
+      position.stopLossState = 'FILLED';
       this.finishPosition(position, outcome, now);
       activeOrder.completedAt = now;
-      this.log(reason === 'HARD_STOP_LOSS'
-        ? 'POSITION_HARD_STOP_EXIT'
-        : reason === 'HIGH_PRICE_PULLBACK' ? 'POSITION_PULLBACK_EXIT' : 'POSITION_FLIP_EXIT', {
+      this.log('POSITION_HARD_STOP_EXIT', {
         positionId: position.id,
         side: position.side,
         shares: activeOrder.filledShares,
@@ -697,9 +479,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       });
       return true;
     }
-    this.log(reason === 'HARD_STOP_LOSS'
-      ? 'POSITION_PARTIAL_HARD_STOP_EXIT'
-      : reason === 'HIGH_PRICE_PULLBACK' ? 'POSITION_PARTIAL_PULLBACK_EXIT' : 'POSITION_PARTIAL_FLIP_EXIT', {
+    this.log('POSITION_PARTIAL_HARD_STOP_EXIT', {
       positionId: position.id,
       side: position.side,
       soldShares: activeOrder.filledShares,
@@ -711,65 +491,144 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     return false;
   }
 
-  async tryPendingEntry(window, now, signal = window.pendingSignals?.[0] || window.pendingSignal) {
-    if (!signal || now < window.start + STRATEGY.initialWindowDelayMs
-      || now >= window.end || !this.windowHasLiveMarket(window)) return null;
-    const quote = this.freshQuote(signal.entrySide, now);
-    if (!quote || !Number.isFinite(Number(quote.bestAsk))) {
-      window.status = 'WAITING_FOR_FRESH_ENTRY_QUOTE';
+  observeDipLevels(window, now) {
+    if (!window || window.closedAt || now >= window.end || !this.windowHasLiveMarket(window)) return;
+    window.dipLevels ||= createDipLevelStates();
+    for (const side of SIDES) {
+      const quote = this.freshQuote(side, now);
+      const ask = Number(quote?.bestAsk);
+      if (!Number.isFinite(ask) || ask <= 0 || ask >= 1) continue;
+      for (const level of window.dipLevels[side]) {
+        if (level.state === 'ARMED') {
+          level.lowestAsk = Math.min(Number(level.lowestAsk) || ask, ask);
+          continue;
+        }
+        if (level.state !== 'WAITING_FOR_DIP' || ask >= Number(level.threshold)) continue;
+        level.state = 'ARMED';
+        level.dipAt = now;
+        level.lowestAsk = ask;
+        level.blockedReason = null;
+        this.log('DIP_LEVEL_ARMED', {
+          windowStart: window.start,
+          side,
+          dipLevel: level.id,
+          dipThreshold: level.threshold,
+          entryShares: level.shares,
+          observedBestAsk: ask,
+          rule: 'A strict dip below the level arms one entry after recovery into the $0.55–$0.60 ask band.',
+        });
+      }
+    }
+  }
+
+  processDipRecoveryEntries(window, now) {
+    if (!window || window.closedAt || now >= window.end || !this.windowHasLiveMarket(window)) return;
+    window.dipLevels ||= createDipLevelStates();
+    for (const side of SIDES) {
+      const quote = this.freshQuote(side, now);
+      const ask = Number(quote?.bestAsk);
+      if (!Number.isFinite(ask)
+        || ask <= STRATEGY.entryBandMinAsk
+        || ask > STRATEGY.entryBandMaxAsk) continue;
+      const armedLevels = window.dipLevels[side]
+        .filter((level) => level.state === 'ARMED')
+        .sort((a, b) => Number(b.shares) - Number(a.shares)
+          || Number(a.dipAt) - Number(b.dipAt));
+      for (const level of armedLevels) this.tryDipLevelEntry(window, side, level, now);
+    }
+  }
+
+  tryDipLevelEntry(window, side, level, now) {
+    if (level.state !== 'ARMED' || window.closedAt || now >= window.end
+      || !this.windowHasLiveMarket(window)) return null;
+    const quote = this.freshQuote(side, now);
+    const bestAsk = Number(quote?.bestAsk);
+    if (!Number.isFinite(bestAsk)
+      || bestAsk <= STRATEGY.entryBandMinAsk
+      || bestAsk > STRATEGY.entryBandMaxAsk) return null;
+
+    const book = this.books?.[side];
+    const bookAge = book ? now - Number(book.updatedAt) : Infinity;
+    if (!book || bookAge < 0 || bookAge > STRATEGY.bookMaxAgeMs) {
+      this.markDipEntryBlocked(window, side, level, now, 'Waiting for a fresh ask book.');
       return null;
     }
-    const book = this.books?.[signal.entrySide];
-    if (!book || now - Number(book.updatedAt) > 5000) {
-      window.status = 'WAITING_FOR_FRESH_ENTRY_BOOK';
-      return null;
-    }
+
     const schedule = feeScheduleFor(this.market);
-    const plan = fixedShareBuyPlan(book, STRATEGY.sharesPerEntry, schedule);
+    const plan = fixedShareBuyPlan(
+      book,
+      level.shares,
+      schedule,
+      STRATEGY.maxAskForFill,
+      STRATEGY.entryBandMinAsk,
+    );
     if (!plan) {
-      window.status = 'WAITING_FOR_FULL_DEPTH';
-      window.entryBlockedReason = `Visible asks cannot fill all ${STRATEGY.sharesPerEntry} shares. No partial entry was made.`;
+      this.markDipEntryBlocked(
+        window,
+        side,
+        level,
+        now,
+        `Full ${level.shares}-share depth is not available through $${STRATEGY.maxAskForFill.toFixed(2)}.`,
+      );
       return null;
     }
     if (Number(this.state.account.cash) + EPSILON < plan.totalCost) {
-      window.status = 'WAITING_FOR_PAPER_CASH';
-      window.entryBlockedReason = `Insufficient paper cash for all ${STRATEGY.sharesPerEntry} shares at current asks, including fees. No partial entry was made.`;
+      this.markDipEntryBlocked(
+        window,
+        side,
+        level,
+        now,
+        `Paper cash cannot cover all ${level.shares} shares and fees.`,
+      );
       return null;
     }
+
     const executionAt = this.now();
-    if (executionAt >= window.end || window.closedAt || !this.windowHasLiveMarket(window)
-      || !window.pendingSignals?.some((item) => item.id === signal.id)
-      || executionAt < window.start + STRATEGY.initialWindowDelayMs) {
-      window.status = 'ENTRY_SIGNAL_EXPIRED';
-      return null;
-    }
+    if (executionAt >= window.end || window.closedAt
+      || level.state !== 'ARMED' || !this.windowHasLiveMarket(window)) return null;
     for (const fill of plan.fills) {
-      const level = book.asks[fill.levelIndex];
-      if (!level) continue;
-      const available = Number(level.availableSize ?? level.size);
-      level.availableSize = Math.max(0, available - fill.shares);
-      level.size = Math.max(0, Number(level.size) - fill.shares);
+      const bookLevel = book.asks[fill.levelIndex];
+      if (!bookLevel) continue;
+      const available = Number(bookLevel.availableSize ?? bookLevel.size);
+      bookLevel.availableSize = Math.max(0, available - fill.shares);
+      bookLevel.size = Math.max(0, Number(bookLevel.size) - fill.shares);
     }
+
     this.entrySequence += 1;
     this.state.entrySequence = this.entrySequence;
-    const orderId = `btc-supertrend-buy-${signal.id}-${this.entrySequence}`;
-    const totalCost = plan.totalCost;
+    const orderId = `btc-dip-buy-${window.start}-${side}-${level.id}-${this.entrySequence}`;
+    const positionId = `btc-dip-position-${this.entrySequence}`;
+    const entrySignal = {
+      source: 'CLOB_DIP_RECOVERY',
+      side,
+      dipLevel: level.id,
+      dipThreshold: Number(level.threshold),
+      dipShares: Number(level.shares),
+      dipAt: Number(level.dipAt),
+      lowestObservedAsk: Number(level.lowestAsk),
+      recoveryBand: [STRATEGY.entryBandMinAsk, STRATEGY.entryBandMaxAsk],
+      observedEntryAsk: bestAsk,
+      entryAt: executionAt,
+    };
+    const fills = plan.fills.map(({ levelIndex, ...fill }) => ({ ...fill, at: executionAt }));
     const position = {
-      id: `btc-supertrend-position-${this.entrySequence}`,
+      id: positionId,
       strategy: STRATEGY.id,
       orderId,
       windowStart: window.start,
       windowEnd: window.end,
       marketId: window.marketId,
       marketSlug: window.marketSlug,
-      side: signal.entrySide,
+      side,
       status: 'OPEN',
-      requestedShares: STRATEGY.sharesPerEntry,
+      dipLevel: level.id,
+      dipThreshold: Number(level.threshold),
+      requestedShares: Number(level.shares),
       shares: plan.shares,
       remainingShares: plan.shares,
       totalEntryCost: plan.notional,
       totalEntryFees: plan.fees,
-      remainingCostBasis: totalCost,
+      remainingCostBasis: plan.totalCost,
       averageEntryPrice: plan.averagePrice,
       allInAveragePrice: plan.allInAveragePrice,
       entryFees: plan.fees,
@@ -778,70 +637,91 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       realizedPnl: 0,
       openedAt: executionAt,
       updatedAt: executionAt,
-      entrySignal: { ...signal },
-      entryFills: plan.fills.map(({ levelIndex, ...fill }) => ({ ...fill, at: executionAt })),
-      markBid: this.quotes?.[signal.entrySide]?.bestBid ?? null,
-      markUpdatedAt: this.quotes?.[signal.entrySide]?.updatedAt ?? null,
+      entrySignal,
+      entryFills: fills,
+      markBid: this.quotes?.[side]?.bestBid ?? null,
+      markUpdatedAt: this.quotes?.[side]?.updatedAt ?? null,
+      stopLossState: 'ARMED',
+      exitOrderId: null,
       resolutionWinner: null,
     };
     const order = {
       id: orderId,
       strategyId: STRATEGY.id,
       type: 'MARKETABLE_BUY',
-      side: signal.entrySide,
+      side,
       windowStart: window.start,
-      positionId: position.id,
-      signalId: signal.id,
-      requestedShares: STRATEGY.sharesPerEntry,
+      positionId,
+      dipLevel: level.id,
+      dipThreshold: Number(level.threshold),
+      requestedShares: Number(level.shares),
       filledShares: plan.shares,
       averageFillPrice: plan.averagePrice,
       allInAveragePrice: plan.allInAveragePrice,
       notional: plan.notional,
       totalFees: plan.fees,
-      totalCost,
+      totalCost: plan.totalCost,
       feeRate: schedule.rate,
       feeExponent: schedule.exponent,
       feeSource: schedule.source,
-      fills: plan.fills.map(({ levelIndex, ...fill }) => ({ ...fill, at: executionAt })),
+      fills,
       status: 'FILLED_ALL_OR_NONE',
-      reason: `All ${STRATEGY.sharesPerEntry} paper shares filled from available valid-price asks.`,
+      reason: `Filled the ${level.id} dip level with ${level.shares} shares after recovery into the $0.55–$0.60 ask band.`,
       createdAt: executionAt,
       completedAt: executionAt,
     };
+
     this.state.orders.unshift(order);
     this.state.positions.unshift(position);
-    this.state.positions.length = Math.min(this.state.positions.length, MAX_ROWS);
     this.state.orders.length = Math.min(this.state.orders.length, MAX_ROWS);
-    window.positionIds.push(position.id);
-    window.positionId = position.id;
-    window.waitingForPrice = null;
-    window.entryBlockedReason = null;
-    window.status = 'POSITION_OPEN';
+    this.state.positions.length = Math.min(this.state.positions.length, MAX_ROWS);
+    window.positionIds.push(positionId);
     window.triggerCounts ||= { UP: 0, DOWN: 0 };
-    window.triggerCounts[signal.entrySide] = (Number(window.triggerCounts[signal.entrySide]) || 0) + 1;
-    this.state.account.cash = round(Number(this.state.account.cash) - totalCost);
+    window.triggerCounts[side] = (Number(window.triggerCounts[side]) || 0) + 1;
+    window.signalCount = (Number(window.signalCount) || 0) + 1;
+    window.status = 'POSITION_OPEN';
+    level.state = 'FILLED';
+    level.positionId = positionId;
+    level.orderId = orderId;
+    level.entryAsk = bestAsk;
+    level.enteredAt = executionAt;
+    level.blockedReason = null;
+    level.lastBlockedLogAt = null;
+    this.state.account.cash = round(Number(this.state.account.cash) - plan.totalCost);
     this.state.account.totalEntryCost = round(Number(this.state.account.totalEntryCost) + plan.notional);
     this.state.account.totalFees = round(Number(this.state.account.totalFees) + plan.fees, 5);
-    this.log('SUPERTREND_ENTRY_FILLED', {
+    this.log('DIP_LEVEL_ENTRY_FILLED', {
       windowStart: window.start,
-      signalId: signal.id,
-      marker: signal.marker,
-      signalSide: signal.signalSide,
-      entrySide: signal.entrySide,
-      orderId,
-      positionId: position.id,
-      requestedShares: STRATEGY.sharesPerEntry,
-      totalCost,
+      side,
+      dipLevel: level.id,
+      dipThreshold: level.threshold,
       shares: plan.shares,
-      averagePrice: plan.averagePrice,
+      bestAsk,
+      averageFillPrice: plan.averagePrice,
       allInAveragePrice: plan.allInAveragePrice,
+      notional: plan.notional,
       fees: plan.fees,
-      feeSource: schedule.source,
-      priceFilter: 'NONE',
+      positionId,
+      orderId,
       allOrNone: true,
     });
-    this.recomputeQuote?.(signal.entrySide, executionAt);
+    this.recomputeQuote?.(side, executionAt);
     return order;
+  }
+
+  markDipEntryBlocked(window, side, level, now, reason) {
+    level.blockedReason = reason;
+    level.state = 'ARMED';
+    if (level.lastBlockedLogAt != null && now - Number(level.lastBlockedLogAt) < 3000) return;
+    level.lastBlockedLogAt = now;
+    this.log('DIP_LEVEL_ENTRY_WAITING', {
+      windowStart: window.start,
+      side,
+      dipLevel: level.id,
+      requestedShares: level.shares,
+      bestAsk: this.freshQuote(side, now)?.bestAsk ?? null,
+      reason,
+    });
   }
 
   async tick(now = this.now()) {
@@ -854,58 +734,19 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       await this.discoverMarket(window, now);
       window = this.currentWindow || window;
       await this.refreshBooks(now);
-      const feedSnapshot = this.indicatorFeed.snapshot();
-      this.lastCandleRows = calculateSupertrend(
-        this.indicatorFeed.candles,
-        DEFAULT_ATR_LENGTH,
-        DEFAULT_FACTOR,
-      );
-      this.state.supertrend = {
-        status: feedSnapshot.status,
-        error: feedSnapshot.error || null,
-        currentTrend: this.lastCandleRows.at(-1)?.trend || null,
-        currentSignal: this.lastCandleRows.at(-1)?.marker || null,
-        updatedAt: now,
-        candles: this.lastCandleRows.slice(-150),
-      };
-      this.state.binanceFeed = {
-        status: feedSnapshot.status,
-        historyStatus: feedSnapshot.historyStatus,
-        error: feedSnapshot.error || null,
-        dataFresh: Boolean(feedSnapshot.dataFresh),
-        currentPrice: feedSnapshot.currentPrice,
-        messageAgeMs: feedSnapshot.messageAgeMs,
-        candleCount: feedSnapshot.candleCount,
-        streamStatus: feedSnapshot.streamStatus,
-        reconnectCount: feedSnapshot.reconnectCount,
-        lastMessageAt: feedSnapshot.updatedAt,
-        currentCandle: feedSnapshot.currentCandle
-          ? Object.fromEntries(Object.entries(feedSnapshot.currentCandle)
-            .filter(([key]) => key !== 'sourceBars'))
-          : null,
-        latestClosedCandle: feedSnapshot.latestClosedCandle
-          ? Object.fromEntries(Object.entries(feedSnapshot.latestClosedCandle)
-            .filter(([key]) => key !== 'sourceBars'))
-          : null,
-      };
-      if (feedSnapshot.dataFresh) {
-        if (window.status === 'WAITING_FOR_BINANCE_CANDLES') {
-          window.status = 'WATCHING_FOR_SUPERTREND_FLIP';
-        }
-        this.processSignalRows(window, this.lastCandleRows, now);
-        this.carryActiveTrendIntoWindow(window, this.lastCandleRows.at(-1), now);
-      } else {
-        window.feedStatus = feedSnapshot.status;
-      }
-
       if (!this.windowHasLiveMarket(window)) {
         window.status = 'WAITING_FOR_LIVE_MARKET';
       } else {
-        if (!feedSnapshot.dataFresh) {
-          window.status = 'WAITING_FOR_BINANCE_CANDLES';
-        } else {
-          await this.processPendingActions(window, now);
-        }
+        this.observeDipLevels(window, now);
+        this.processDipRecoveryEntries(window, now);
+        this.processHardStopExit(window, now);
+        const currentWindowPositions = this.state.positions.filter((position) =>
+          position.windowStart === window.start
+          && position.status === 'OPEN'
+          && Number(position.remainingShares) > EPSILON);
+        const pendingStop = currentWindowPositions.some((position) => position.stopLossState === 'PENDING');
+        window.status = pendingStop ? 'HARD_STOP_EXIT_PENDING'
+          : currentWindowPositions.length ? 'POSITION_OPEN' : 'WATCHING_FOR_DIPS';
       }
       await this.resolvePendingPositions(now);
       this.updateEquityCurve(now);
@@ -929,36 +770,77 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
   }
 
   statusMessage(window, now) {
-    if (!window) return 'Waiting for the next BTC five-minute market.';
+    if (!window) return 'Waiting for the next Polymarket BTC five-minute market.';
     if (!window.marketId) return window.marketError || 'Waiting for Polymarket to publish the current BTC five-minute market.';
-    const openCount = this.state.positions.filter((position) =>
+    const openPositions = this.state.positions.filter((position) =>
       position.windowStart === window.start && position.status === 'OPEN'
-      && Number(position.remainingShares) > EPSILON).length;
-    if (!this.state.binanceFeed?.dataFresh) return this.state.binanceFeed?.error || 'Waiting for fresh Binance BTC candles.';
-    if (now < window.start + STRATEGY.initialWindowDelayMs) return 'Waiting for the first five seconds of this market window.';
-    if (window.pendingSignals?.length || window.pendingSignal) {
-      const signal = window.pendingSignals?.[0] || window.pendingSignal;
-      const quote = this.freshQuote(signal.entrySide, now);
-      const price = Number(quote?.bestAsk);
-      if (!Number.isFinite(price)) return `Waiting for a fresh ${signal.entrySide} ask; queued flips will each add a position.`;
-      return `Buying ${signal.entrySide} from available asks at any price; ${window.pendingSignals.length} fresh signal(s) queued.`;
+      && Number(position.remainingShares) > EPSILON);
+    const pendingStops = openPositions.filter((position) => position.stopLossState === 'PENDING').length;
+    if (pendingStops) return `Hard stop active for ${pendingStops} position(s); waiting for fresh visible bids to finish the exits.`;
+    const armed = SIDES.flatMap((side) => window.dipLevels?.[side] || [])
+      .filter((level) => level.state === 'ARMED');
+    if (armed.length) {
+      const side = armed[0] && SIDES.find((candidate) =>
+        window.dipLevels[candidate].some((level) => level.state === 'ARMED'));
+      return `${armed.length} dip level(s) armed${side ? ` on ${side}` : ''}; waiting for ask >$0.55 and ≤$0.60.`;
     }
-    if (openCount) return `Holding ${openCount} position(s) to five-minute settlement; no intra-window sales.`;
-    if (window.pendingSignal?.source === 'CARRY_FORWARD') {
-      return `Carrying active ${window.pendingSignal.signalSide} Supertrend direction; queueing ${window.pendingSignal.entrySide} without a price filter.`;
+    if (openPositions.length) {
+      return `${openPositions.length} independent position(s) open; stop each one at its side’s best bid ≤$0.20, otherwise settle officially.`;
     }
-    return 'Waiting for the active Supertrend direction or a confirmed flip.';
+    const quotesReady = SIDES.every((side) => Boolean(this.freshQuote(side, now)));
+    return quotesReady
+      ? 'Watching UP and DOWN asks for strict dips below the $0.40-to-$0.05 levels.'
+      : 'Waiting for fresh UP and DOWN CLOB quotes.';
   }
 
   async finishExpiredWindows(now) {
-    await super.finishExpiredWindows(now);
     for (const window of this.state.windows) {
+      let changed = false;
+      if (!window.closedAt && now >= Number(window.end)) {
+        for (const position of this.state.positions.filter((item) =>
+          item.windowStart === window.start
+          && item.status === 'OPEN'
+          && Number(item.remainingShares) > EPSILON)) {
+          const exitOrder = position.exitOrderId
+            ? this.state.orders.find((order) => order.id === position.exitOrderId)
+            : null;
+          if (exitOrder && ['PENDING', 'PARTIALLY_FILLED', 'PARTIAL_FILL_PENDING'].includes(exitOrder.status)) {
+            exitOrder.status = 'CANCELLED_WINDOW_END';
+            exitOrder.cancelledAt = now;
+            exitOrder.unfilledShares = Math.max(
+              0,
+              Number(exitOrder.requestedShares) - Number(exitOrder.filledShares || 0),
+            );
+          }
+          position.status = 'PENDING_RESOLUTION';
+          position.pendingResolutionSince = now;
+          position.markBid = null;
+          position.markUpdatedAt = null;
+          this.log('POSITION_WAITING_FOR_RESOLUTION', {
+            positionId: position.id,
+            side: position.side,
+            dipLevel: position.dipLevel,
+            remainingShares: position.remainingShares,
+            stopLossState: position.stopLossState,
+          });
+        }
+        window.closedAt = now;
+        changed = true;
+      }
       if (!window.closedAt) continue;
-      if (!window.pendingSignal && !window.pendingSignals?.length) continue;
-      window.pendingSignal = null;
-      window.pendingSignals = [];
-      window.status = 'WINDOW_ENDED';
-      this.persistenceDirty = true;
+      for (const side of SIDES) {
+        for (const level of window.dipLevels?.[side] || []) {
+          if (level.state === 'WAITING_FOR_DIP' || level.state === 'ARMED') {
+            level.state = 'EXPIRED';
+            changed = true;
+          }
+        }
+      }
+      if (window.status !== 'WINDOW_ENDED') {
+        window.status = 'WINDOW_ENDED';
+        changed = true;
+      }
+      if (changed) this.persistenceDirty = true;
     }
   }
 
@@ -1017,6 +899,8 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     super.finishPosition(position, outcome, now);
     const trade = this.state.trades.find((item) => item.positionId === position.id);
     if (!trade) return;
+    trade.dipLevel = position.dipLevel || null;
+    trade.dipThreshold = position.dipThreshold ?? null;
     trade.exitFees = round(Number(position.exitFees) || 0, 5);
     trade.exitFills = Array.isArray(position.exitFills) ? position.exitFills : [];
     trade.exitAveragePrice = position.exitAveragePrice ?? null;
@@ -1049,7 +933,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
         ...position,
         markBid,
         floatingPnl: pnl,
-        exitPolicy: 'HOLD_TO_SETTLEMENT',
+        exitPolicy: 'HARD_STOP_AT_0.20_THEN_SETTLEMENT',
       };
     });
     const quotes = Object.fromEntries(SIDES.map((side) => {
@@ -1068,7 +952,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     const wins = trades.filter((trade) => Number(trade.realizedPnl) > EPSILON).length;
     const losses = trades.filter((trade) => Number(trade.realizedPnl) < -EPSILON).length;
     const equityComplete = unmarkedPositions === 0;
-    const feed = this.state.binanceFeed || this.indicatorFeed.snapshot();
     const currentWindow = window ? {
       ...window,
       elapsedMs: Math.max(0, now - window.start),
@@ -1105,20 +988,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       },
       currentWindow,
       marketFeed: { ...this.state.marketFeed },
-      feed: {
-        status: feed.status,
-        historyStatus: feed.historyStatus,
-        error: feed.error,
-        price: feed.currentPrice,
-        messageAgeMs: feed.messageAgeMs,
-        currentCandle: feed.currentCandle,
-        lastClosedCandle: feed.latestClosedCandle,
-      },
-      supertrend: {
-        ...this.state.supertrend,
-        candles: this.state.supertrend.candles.slice(-150),
-        currentSignal: this.state.supertrend.currentSignal,
-      },
+      priceSource: 'POLYMARKET_CLOB',
       positions,
       orders: this.state.orders.slice(0, 100),
       trades: trades.slice(0, 100),
@@ -1135,9 +1005,10 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
 }
 
 BtcSupertrendFlipBot.STRATEGY = STRATEGY;
+BtcSupertrendFlipBot.DIP_LEVELS = DIP_LEVELS;
 BtcSupertrendFlipBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 BtcSupertrendFlipBot.fixedShareBuyPlan = fixedShareBuyPlan;
 BtcSupertrendFlipBot.createInitialState = createInitialState;
-BtcSupertrendFlipBot.oppositeSide = oppositeSide;
+BtcSupertrendFlipBot.createDipLevelStates = createDipLevelStates;
 
 module.exports = BtcSupertrendFlipBot;

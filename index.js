@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
 const BtcSupertrendFlipBot = require('./btc-supertrend-flip-bot');
-const BinanceTenSecondCandleFeed = require('./binance-10s-candle-feed');
 const startServer = require('./server');
 const marketData = require('./wick-market-data');
 
@@ -37,8 +36,6 @@ async function startApplication({
   env = process.env,
   port = Number(env.PORT || 8080),
   api = marketData,
-  binanceFeed = null,
-  indicatorFeed = null,
   store = null,
   bot = null,
   listen = true,
@@ -92,10 +89,8 @@ async function startApplication({
       };
     }
   }
-  const resolvedIndicatorFeed = indicatorFeed || binanceFeed || new BinanceTenSecondCandleFeed();
   const resolvedBot = bot || new BtcSupertrendFlipBot({
     marketData: api,
-    indicatorFeed: resolvedIndicatorFeed,
     store: resolvedStore,
     historyReset,
     pollIntervalMs: Number(env.BTC_SUPERTREND_POLL_INTERVAL_MS || 500),
@@ -123,7 +118,7 @@ async function startApplication({
 
 if (require.main === module) {
   startApplication().catch((error) => {
-    console.error('Fatal BTC Supertrend paper bot startup error:', error);
+    console.error('Fatal BTC CLOB dip-recovery paper bot startup error:', error);
     process.exit(1);
   });
 }

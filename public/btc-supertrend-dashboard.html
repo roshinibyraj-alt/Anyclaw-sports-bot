@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101b35">
-  <title>BTC 5m Supertrend Paper Bot</title>
+  <title>BTC 5m Dip-Recovery Paper Bot</title>
   <style>
     :root {
       color-scheme: light;
@@ -77,6 +77,15 @@
     .empty { padding: 18px 8px; color: var(--muted); font-size: 13px; }
     .reset-note { color: var(--muted); font-size: 12px; line-height: 1.6; }
     .reset-note b { color: var(--ink); }
+    .ladder-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .ladder-side { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+    .ladder-title { padding: 10px 12px; background: #f6f8fc; font-size: 12px; font-weight: 850; }
+    .ladder-row { display: grid; grid-template-columns: 1fr auto auto; gap: 9px; align-items: center; padding: 9px 12px; border-top: 1px solid var(--line); font-size: 11px; }
+    .ladder-row small { display: block; color: var(--muted); margin-top: 2px; }
+    .ladder-state { color: var(--muted); font-weight: 750; text-align: right; }
+    .ladder-state.armed { color: var(--amber); }
+    .ladder-state.filled { color: var(--green); }
+    .ladder-state.expired { color: #8791a5; }
     .foot { text-align: center; color: #8791a5; font-size: 11px; padding: 20px; }
     @media (max-width: 760px) {
       header { padding: 18px 16px; }
@@ -89,6 +98,7 @@
       .quote { padding: 13px; border-radius: 13px; }
       .quote-price { font-size: 21px; margin: 11px 0 9px; }
       .chart { height: 185px; }
+      .ladder-grid { grid-template-columns: 1fr; }
       .mode { font-size: 10px; padding: 7px 8px; }
     }
     @media (max-width: 370px) {
@@ -96,14 +106,19 @@
       .topline { align-items: center; }
       .subtitle { max-width: 210px; }
     }
+    @media (max-width: 500px) {
+      .ladder-row { grid-template-columns: 1fr auto; padding: 8px 9px; gap: 6px; }
+      .ladder-row > .ladder-state:last-child { display: none; }
+      .ladder-state { font-size: 10px; }
+    }
   </style>
 </head>
 <body>
   <header>
     <div class="topline">
       <div>
-        <h1>BTC 5-minute Supertrend</h1>
-        <p class="subtitle">Every fresh flip can add a position · hold all to settlement</p>
+        <h1>BTC 5-minute dip-recovery ladder</h1>
+        <p class="subtitle">Independent UP and DOWN levels · paper trading only</p>
       </div>
       <div class="mode">PAPER ONLY</div>
     </div>
@@ -112,8 +127,8 @@
     <section class="grid summary">
       <div class="metric"><div class="label">Account equity</div><div class="value" id="equity">$10,000.00</div><div class="small" id="equitySub">Fresh paper ledger</div></div>
       <div class="metric"><div class="label">Realized P&amp;L</div><div class="value" id="realized">$0.00</div><div class="small" id="cash">Cash $10,000.00</div></div>
-      <div class="metric"><div class="label">Current trend</div><div class="value" id="trend">—</div><div class="small" id="trendSub">Supertrend · ATR 10 · factor 3</div></div>
-      <div class="metric"><div class="label">Open positions</div><div class="value" id="openCount">0</div><div class="small" id="tradeCount">0 closed trades</div></div>
+      <div class="metric"><div class="label">Wins / losses</div><div class="value" id="winLoss">0 / 0</div><div class="small" id="tradeCount">0 closed trades</div></div>
+      <div class="metric"><div class="label">Open positions</div><div class="value" id="openCount">0</div><div class="small" id="openSub">One position per filled dip level</div></div>
     </section>
 
     <section class="grid quotes">
@@ -132,30 +147,29 @@
     <section class="grid two">
       <article class="panel">
         <div class="panel-head">
-          <div><h2>BTC Supertrend · 10-second candles</h2><div class="small" id="btcPrice">Binance BTCUSDT · waiting for feed</div></div>
-          <span class="tag" id="feedStatus"><i class="dot"></i>WARMING</span>
+          <div><h2>Independent dip levels</h2><div class="small">A strict dip arms a level; a recovery ask triggers its entry.</div></div>
+          <span class="tag" id="clobStatus"><i class="dot"></i>CLOB</span>
         </div>
-        <svg class="chart" id="signalChart" viewBox="0 0 800 220" role="img" aria-label="BTC Supertrend chart with BUY and SELL markers"></svg>
-        <div class="legend"><span><i class="line"></i>BTC close</span><span><i></i>BUY marker</span><span><i class="sell"></i>SELL marker</span></div>
+        <div id="dipLadder" class="ladder-grid"></div>
       </article>
       <article class="panel">
         <div class="panel-head"><div><h2>Window &amp; entry</h2><div class="small" id="windowTitle">Discovering market</div></div><span class="tag" id="windowTimer">—</span></div>
         <div class="statusline" id="statusMessage">Starting paper bot…</div>
         <div class="details" style="margin-top:11px">
-          <div class="detail"><div class="label">Active signal</div><b id="lastFlip">—</b></div>
-          <div class="detail"><div class="label">Bot entry side</div><b id="entrySide">—</b></div>
-          <div class="detail"><div class="label">Entry price filter</div><b>None</b></div>
-          <div class="detail"><div class="label">Entry size</div><b>300 shares per fresh flip; cash cost varies with fill prices and fees</b></div>
-          <div class="detail"><div class="label">Entry window</div><b>Open until settlement</b></div>
-          <div class="detail"><div class="label">Position limit</div><b>Multiple positions allowed</b></div>
-          <div class="detail"><div class="label">Exit rule</div><b>Hold to official settlement</b></div>
+          <div class="detail"><div class="label">Entry recovery band</div><b>Best ask &gt; $0.55 and ≤ $0.60</b></div>
+          <div class="detail"><div class="label">Dip levels</div><b>Strictly below $0.40, then every $0.05 down to $0.05</b></div>
+          <div class="detail"><div class="label">Shares by level</div><b>100 shares, then +100 for each deeper level</b></div>
+          <div class="detail"><div class="label">Level entries</div><b>Each reached level enters once per side per window</b></div>
+          <div class="detail"><div class="label">Order fill</div><b>Full requested shares; visible asks capped at $0.60; fees included</b></div>
+          <div class="detail"><div class="label">Hard stop</div><b>Sell when that side’s best bid is at or below $0.20</b></div>
+          <div class="detail"><div class="label">After stop</div><b>Retry visible bids; otherwise hold to official settlement</b></div>
         </div>
       </article>
     </section>
 
     <section class="grid two">
       <article class="panel">
-        <div class="panel-head"><div><h2>Active positions</h2><div class="small">No intra-window sales; each position settles independently</div></div></div>
+        <div class="panel-head"><div><h2>Active positions</h2><div class="small">Every filled dip level is managed and stopped independently</div></div></div>
         <div id="positions" class="empty">No open paper positions.</div>
       </article>
       <article class="panel">
@@ -216,11 +230,13 @@
       document.getElementById('realized').textContent = money(account.realizedPnl);
       document.getElementById('realized').className = `value ${Number(account.realizedPnl) >= 0 ? 'positive' : 'negative'}`;
       document.getElementById('cash').textContent = `Cash ${money(account.cash)} · fees ${money(account.fees)}`;
-      document.getElementById('trend').textContent = state.supertrend?.currentTrend || '—';
-      document.getElementById('trend').style.color = state.supertrend?.currentTrend === 'UP' ? '#008d67' : state.supertrend?.currentTrend === 'DOWN' ? '#d84a63' : '';
-      document.getElementById('trendSub').textContent = state.supertrend?.currentSignal ? `${state.supertrend.currentSignal} marker on latest candle` : 'Supertrend · ATR 10 · factor 3';
       document.getElementById('openCount').textContent = String(account.openPositions ?? 0);
-      document.getElementById('tradeCount').textContent = `${account.totalTrades ?? 0} closed · ${pct(account.winRate)} profitable`;
+      const trades = state.trades || [];
+      const wins = account.wins ?? trades.filter((trade) => Number(trade.realizedPnl) > 0).length;
+      const losses = account.losses ?? trades.filter((trade) => Number(trade.realizedPnl) < 0).length;
+      document.getElementById('winLoss').textContent = `${wins} / ${losses}`;
+      document.getElementById('tradeCount').textContent = `${account.totalTrades ?? trades.length} closed · ${pct(account.winRate)} profitable`;
+      document.getElementById('openSub').textContent = `${account.openPositions ?? 0} currently open`;
       for (const side of ['UP', 'DOWN']) {
         const quote = state.currentWindow?.quotes?.[side] || {};
         const prefix = side.toLowerCase();
@@ -230,32 +246,35 @@
         const status = document.getElementById(`${prefix}Status`);
         status.innerHTML = `<i class="dot ${quote.status === 'LIVE' ? 'live' : ''}"></i>${safe(quote.status || 'WAITING')}`;
       }
-      const feed = state.feed || {};
-      document.getElementById('feedStatus').innerHTML = `<i class="dot ${feed.status === 'READY' ? 'live' : feed.status === 'ERROR' ? 'warn' : ''}"></i>${safe(feed.status || 'WAITING')}`;
-      document.getElementById('btcPrice').textContent = `Binance BTCUSDT · ${money(feed.price)} · feed age ${feed.messageAgeMs == null ? '—' : `${fmt(feed.messageAgeMs / 1000, 1)}s`}`;
+      const marketFeed = state.marketFeed || {};
+      document.getElementById('clobStatus').innerHTML = `<i class="dot ${marketFeed.status === 'CONNECTED' ? 'live' : marketFeed.status === 'ERROR' ? 'warn' : ''}"></i>${safe(marketFeed.status || 'WAITING')}`;
       const window = state.currentWindow;
       document.getElementById('windowTitle').textContent = window?.marketTitle || window?.marketSlug || 'Discovering market';
       document.getElementById('windowTimer').textContent = window ? `${window.secondsRemaining}s left` : '—';
       document.getElementById('statusMessage').innerHTML = `<strong>${safe(state.status || 'WAITING')}:</strong> ${safe(state.statusMessage || '')}`;
-      const flip = window?.lastSignal || window?.pendingSignal;
-      document.getElementById('lastFlip').textContent = !flip
-        ? 'Waiting for active trend'
-        : `${flip.source === 'CARRY_FORWARD' ? 'Carried' : flip.marker} ${flip.signalSide} · ${time(flip.candleEndAt)}`;
-      document.getElementById('entrySide').textContent = flip
-          ? `${flip.entrySide} (opposite of ${flip.signalSide})`
-          : 'Waiting for active trend';
+      const ladder = window?.dipLevels || {};
+      document.getElementById('dipLadder').innerHTML = ['UP', 'DOWN'].map((side) => {
+        const levels = ladder[side] || [];
+        const rows = levels.length ? levels.map((level) => {
+          const stateClass = level.state === 'ARMED' ? 'armed' : level.state === 'FILLED' ? 'filled' : level.state === 'EXPIRED' ? 'expired' : '';
+          const statusText = level.state === 'ARMED'
+            ? `ARMED · ask ${money(level.lowestAsk)}`
+            : level.state === 'FILLED'
+              ? `FILLED · ${time(level.enteredAt)}`
+              : level.state === 'EXPIRED'
+                ? 'EXPIRED'
+                : 'WATCHING';
+          return `<div class="ladder-row"><div><b>Ask dipped below ${money(level.threshold)}</b><small>${safe(level.id)} · target ${fmt(level.shares, 0)} shares</small></div><div class="ladder-state ${stateClass}">${safe(statusText)}</div><div class="ladder-state">${level.positionId ? `#${safe(level.positionId.slice(-6))}` : '—'}</div></div>`;
+        }).join('') : '<div class="empty">Waiting for this market’s quotes.</div>';
+        return `<div class="ladder-side"><div class="ladder-title">${side} · one entry per level</div>${rows}</div>`;
+      }).join('');
       const positions = state.positions || [];
       document.getElementById('positions').innerHTML = positions.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Side</th><th>Shares</th><th>Entry avg</th><th>Mark</th><th>Unrealized</th><th>Exit state</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>${safe(p.side)}</b></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>Hold to settlement</td></tr>`).join('')}</tbody></table></div>`
+        ? `<div class="table-wrap"><table><thead><tr><th>Side / level</th><th>Shares left</th><th>Entry avg</th><th>Mark bid</th><th>Floating P&amp;L</th><th>Stop state</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>${safe(p.side)}</b><small>${safe(p.dipLevel || '—')}</small></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>${safe(p.stopLossState || 'ARMED')} · bid ≤ $0.20</td></tr>`).join('')}</tbody></table></div>`
         : '<div class="empty">No open paper positions.</div>';
-      const trades = state.trades || [];
       document.getElementById('tradeTable').innerHTML = trades.length
-        ? `<table><thead><tr><th>Closed</th><th>Side</th><th>Result</th><th>Shares</th><th>Entry avg</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody>${trades.slice(0, 20).map((t) => `<tr><td>${time(t.closedAt)}</td><td>${safe(t.side)}</td><td>${safe(t.outcome)}</td><td>${fmt(t.entryShares, 3)}</td><td>${money(t.averageEntryPrice)}</td><td>${safe(t.exitReason || t.resolutionWinner || '—')}</td><td class="${Number(t.realizedPnl) >= 0 ? 'positive' : 'negative'}">${money(t.realizedPnl)}</td></tr>`).join('')}</tbody></table>`
+        ? `<table><thead><tr><th>Closed</th><th>Side / level</th><th>Result</th><th>Shares</th><th>Entry avg</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody>${trades.slice(0, 20).map((t) => `<tr><td>${time(t.closedAt)}</td><td>${safe(t.side)}<small>${safe(t.dipLevel || '—')}</small></td><td>${safe(t.outcome)}</td><td>${fmt(t.entryShares, 3)}</td><td>${money(t.averageEntryPrice)}</td><td>${safe(t.exitReason || t.resolutionWinner || '—')}</td><td class="${Number(t.realizedPnl) >= 0 ? 'positive' : 'negative'}">${money(t.realizedPnl)}</td></tr>`).join('')}</tbody></table>`
         : '<div class="empty">Fresh ledger. No closed trades yet.</div>';
-      const candles = state.supertrend?.candles || [];
-      const chartPoints = candles.map((c) => ({ at: c.endAt, value: Number(c.close) }));
-      const markerRows = candles.filter((c) => c.marker).map((c) => ({ at: c.endAt, marker: c.marker }));
-      lineChart(document.getElementById('signalChart'), chartPoints, '#2e67f8', markerRows);
       const equityPoints = (state.equityCurve || []).map((p) => ({ at: p.at, value: Number(p.equity) }));
       lineChart(document.getElementById('equityChart'), equityPoints, '#8057db');
       const reset = state.historyReset || {};

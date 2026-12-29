@@ -25,10 +25,9 @@ test('health endpoint reports a running paper service without secrets', async (t
       mode: 'PAPER ONLY',
       status: 'running',
       now: 123,
-      strategy: { id: 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1', signalSource: 'Binance BTCUSDT 10-second candles' },
+      strategy: { id: 'anyclaw-btc5m-independent-dip-recovery-ladder-paper-v1', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
       marketFeed: { status: 'CONNECTED' },
-      feed: { status: 'READY' },
-      supertrend: { currentTrend: 'UP' },
+      priceSource: 'POLYMARKET_CLOB',
     }),
   }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -40,11 +39,9 @@ test('health endpoint reports a running paper service without secrets', async (t
     mode: 'PAPER ONLY',
     status: 'running',
     now: 123,
-    strategyId: 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1',
+    strategyId: 'anyclaw-btc5m-independent-dip-recovery-ladder-paper-v1',
     feedStatus: 'CONNECTED',
-    binanceStatus: 'READY',
-    signalTimeframe: 'Binance BTCUSDT 10-second candles',
-    currentTrend: 'UP',
+    priceSource: 'POLYMARKET_CLOB',
     liveOrderSubmission: false,
   });
 });
@@ -55,9 +52,8 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
       mode: 'PAPER ONLY',
       status: 'waiting',
       now: 123,
-      strategy: { id: 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1', signalSource: 'Binance BTCUSDT 10-second candles' },
+      strategy: { id: 'anyclaw-btc5m-independent-dip-recovery-ladder-paper-v1', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
       marketFeed: { status: 'WAITING' },
-      feed: { status: 'WARMING' },
     }),
   }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -69,35 +65,30 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
     mode: 'PAPER ONLY',
     status: 'waiting',
     now: 123,
-    strategyId: 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1',
+    strategyId: 'anyclaw-btc5m-independent-dip-recovery-ladder-paper-v1',
     feedStatus: 'WAITING',
-    binanceStatus: 'WARMING',
-    signalTimeframe: 'Binance BTCUSDT 10-second candles',
+    priceSource: 'Polymarket CLOB UP/DOWN best asks',
     liveOrderSubmission: false,
   });
 });
 
-test('dashboard shows the BTC Supertrend paper strategy and mobile layout', async (t) => {
+test('dashboard shows the CLOB dip-recovery rules and mobile layout', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC 5-minute Supertrend/);
-  assert.match(html, /Every fresh flip can add a position/);
-  assert.match(html, /Active signal/);
-  assert.match(html, /No intra-window sales/);
-  assert.match(html, /Carried/);
-  assert.match(html, /10-second candles/);
-  assert.match(html, /Entry price filter/);
-  assert.match(html, /300 shares per fresh flip; cash cost varies with fill prices and fees/);
-  assert.match(html, /Hold to official settlement/);
-  assert.match(html, /Open until settlement/);
+  assert.match(html, /BTC 5-minute dip-recovery ladder/);
+  assert.match(html, /Independent dip levels/);
+  assert.match(html, /Best ask &gt; \$0.55 and ≤ \$0.60/);
+  assert.match(html, /Strictly below \$0.40, then every \$0.05 down to \$0.05/);
+  assert.match(html, /Each reached level enters once per side per window/);
+  assert.match(html, /at or below \$0.20/);
+  assert.match(html, /dipLadder/);
   assert.match(html, /archived separately/);
   assert.match(html, /api\/state/);
   assert.match(html, /viewport/);
-  assert.match(html, /setInterval\(refresh, 1000\)/);
   assert.doesNotMatch(html, /order signing|connect wallet|live trading/i);
 });
 

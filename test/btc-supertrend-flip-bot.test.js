@@ -2,19 +2,20 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const BtcSupertrendFlipBot = require('../btc-supertrend-flip-bot');
-const { calculateSupertrend } = require('../supertrend-indicator');
+const BtcDipRecoveryBot = require('../btc-supertrend-flip-bot');
 
 const START = 1_800_000_000_000;
 
-function makeBot(now = START + 10_000) {
-  let clock = now;
-  let feedFresh = true;
-  let candles = [];
-  const marketStart = Math.floor(now / 300_000) * 300_000;
+function makeBot() {
+  let clock = START + 10_000;
+  const marketStart = Math.floor(clock / 300_000) * 300_000;
+  const books = {
+    UP: { bids: [{ price: 0.49, size: 2000 }], asks: [{ price: 0.50, size: 2000 }] },
+    DOWN: { bids: [{ price: 0.49, size: 2000 }], asks: [{ price: 0.50, size: 2000 }] },
+  };
   const market = {
-    id: 'market-5m',
-    slug: 'btc-updown-5m-test',
+    id: `market-${marketStart}`,
+    slug: `btc-updown-5m-${marketStart}`,
     title: 'Bitcoin Up or Down',
     start: marketStart,
     end: marketStart + 300_000,
@@ -22,523 +23,270 @@ function makeBot(now = START + 10_000) {
     feesEnabled: false,
   };
   const marketData = {
-    getBtcMarket: async (start, windowMs) => {
-      market.start = start;
-      market.end = start + windowMs;
-      market.id = `market-${start}`;
-      market.slug = `btc-updown-5m-${start}`;
-      return market;
-    },
-    getBook: async (tokenId) => tokenId === 'up-token'
-      ? { bids: [{ price: 0.49, size: 1000 }], asks: [{ price: 0.5, size: 1000 }] }
-      : { bids: [{ price: 0.49, size: 1000 }], asks: [{ price: 0.5, size: 1000 }] },
+    getBtcMarket: async () => market,
+    getBook: async (tokenId) => structuredClone(tokenId === 'up-token' ? books.UP : books.DOWN),
     getMarket: async () => null,
     resolvedWinner: () => null,
     connectMarketStream: () => ({ close() {} }),
   };
-  const indicatorFeed = {
-    get candles() { return candles; },
-    start() {},
-    stop() {},
-    snapshot() {
-      return {
-        status: 'READY',
-        dataFresh: feedFresh,
-        historyStatus: 'READY',
-        currentPrice: 100,
-        messageAgeMs: 0,
-        candleCount: 60,
-        candles: [],
-        currentCandle: null,
-        latestClosedCandle: null,
-      };
-    },
-  };
-  const bot = new BtcSupertrendFlipBot({
-    now: () => clock,
-    marketData,
-    indicatorFeed,
-  });
-  const window = bot.getOrCreateWindow(marketStart, now);
+  const bot = new BtcDipRecoveryBot({ now: () => clock, marketData });
+  const window = bot.getOrCreateWindow(marketStart, clock);
   window.marketId = market.id;
   window.marketSlug = market.slug;
   window.marketTitle = market.title;
   bot.market = market;
   bot.streamMarketId = market.id;
   bot.state.marketFeed.status = 'CONNECTED';
-  const setBooks = (at, { upAsk = 0.5, upBid = 0.49, downAsk = 0.5, downBid = 0.49, size = 1000 } = {}) => {
-    bot.applyBook('UP', {
-      bids: [{ price: upBid, size }],
-      asks: [{ price: upAsk, size }],
-    }, at);
-    bot.applyBook('DOWN', {
-      bids: [{ price: downBid, size }],
-      asks: [{ price: downAsk, size }],
-    }, at);
-  };
-  return {
-    bot,
-    window,
-    setBooks,
-    setNow(value) { clock = value; },
-    setFeedFresh(value) { feedFresh = value; },
-    setCandles(value) { candles = value; },
-  };
-}
 
-function candlesForTrend(latestEndAt, desiredTrend) {
-  const closes = [];
-  let close = 100;
-  for (let index = 0; index < 12; index += 1) closes.push(close);
-  for (let index = 0; index < 8; index += 1) {
-    close += 2;
-    closes.push(close);
+  function setBooks(at, {
+    upAsk = 0.50,
+    upBid = 0.49,
+    downAsk = 0.50,
+    downBid = 0.49,
+    upAskSize = 2000,
+    downAskSize = 2000,
+    upBidSize = 2000,
+    downBidSize = 2000,
+  } = {}) {
+    books.UP = { bids: [{ price: upBid, size: upBidSize }], asks: [{ price: upAsk, size: upAskSize }] };
+    books.DOWN = { bids: [{ price: downBid, size: downBidSize }], asks: [{ price: downAsk, size: downAskSize }] };
+    bot.applyBook('UP', books.UP, at);
+    bot.applyBook('DOWN', books.DOWN, at);
   }
-  if (desiredTrend === 'DOWN') {
-    for (let index = 0; index < 12; index += 1) {
-      close -= 2;
-      closes.push(close);
-    }
+
+  function setNow(value) {
+    clock = value;
   }
-  const finalEnd = Math.floor(latestEndAt / 10_000) * 10_000;
-  return closes.map((value, index) => {
-    const previous = index ? closes[index - 1] : value;
-    const startAt = finalEnd - ((closes.length - index) * 10_000);
-    return {
-      startAt,
-      endAt: startAt + 10_000,
-      open: previous,
-      high: Math.max(previous, value) + 0.3,
-      low: Math.min(previous, value) - 0.3,
-      close: value,
-    };
-  });
+
+  return { bot, window, setBooks, setNow, marketStart };
 }
 
-function flip(marker, trend, endAt = START + 10_000) {
-  return {
-    marker,
-    trend,
-    startAt: endAt - 10_000,
-    endAt,
-    close: 100,
-    atr: 1,
-    supertrend: 99,
-  };
+function dipAndRecover(bot, window, side, thresholdAsk, entryAsk, at = START + 20_000, options = {}) {
+  const dipQuote = side === 'UP'
+    ? { upAsk: thresholdAsk, downAsk: 0.50, ...options }
+    : { upAsk: 0.50, downAsk: thresholdAsk, ...options };
+  bot.applyBook('UP', { bids: [{ price: 0.49, size: 2000 }], asks: [{ price: dipQuote.upAsk, size: dipQuote.upAskSize ?? 2000 }] }, at);
+  bot.applyBook('DOWN', { bids: [{ price: 0.49, size: 2000 }], asks: [{ price: dipQuote.downAsk, size: dipQuote.downAskSize ?? 2000 }] }, at);
+  bot.observeDipLevels(window, at);
+  const recoveryAt = at + 1000;
+  const recoveryQuote = side === 'UP'
+    ? { upAsk: entryAsk, downAsk: 0.50, ...options }
+    : { upAsk: 0.50, downAsk: entryAsk, ...options };
+  bot.applyBook('UP', { bids: [{ price: 0.49, size: 2000 }], asks: [{ price: recoveryQuote.upAsk, size: recoveryQuote.upAskSize ?? 2000 }] }, recoveryAt);
+  bot.applyBook('DOWN', { bids: [{ price: 0.49, size: 2000 }], asks: [{ price: recoveryQuote.downAsk, size: recoveryQuote.downAskSize ?? 2000 }] }, recoveryAt);
+  bot.now = () => recoveryAt;
+  bot.processDipRecoveryEntries(window, recoveryAt);
+  return recoveryAt;
 }
 
-test('strategy starts with the agreed paper-only Supertrend settings and $10,000 capital', () => {
+test('strategy is paper-only and exposes the requested independent dip ladder', () => {
   const { bot } = makeBot();
   const state = bot.snapshot();
   assert.equal(state.mode, 'PAPER ONLY');
-  assert.equal(state.strategy.id, 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1');
+  assert.equal(state.strategy.id, 'anyclaw-btc5m-independent-dip-recovery-ladder-paper-v1');
   assert.equal(state.strategy.startingCapital, 10_000);
-  assert.equal(state.strategy.sharesPerEntry, 300);
-  assert.equal('allInBudgetUsd' in state.strategy, false);
-  assert.match(state.strategy.entryRule, /exactly 300 shares/);
-  assert.match(state.strategy.reversalRule, /new 300-share/);
-  assert.equal('entryPriceMin' in state.strategy, false);
-  assert.equal('entryPriceMax' in state.strategy, false);
-  assert.equal(state.strategy.initialWindowDelayMs, 5000);
-  assert.equal('entryCutoffMs' in state.strategy, false);
-  assert.match(state.strategy.exitRule, /Do not sell positions during/);
-  assert.equal(state.strategy.noIntraWindowSells, true);
-  assert.equal(state.strategy.paperOnly, true);
-  assert.equal(state.strategy.liveOrderSubmission, false);
   assert.equal(state.account.cash, 10_000);
+  assert.equal(state.strategy.entryBandMinAsk, 0.55);
+  assert.equal(state.strategy.entryBandMaxAsk, 0.60);
+  assert.equal(state.strategy.hardStopBestBid, 0.20);
+  assert.equal(state.strategy.liveOrderSubmission, false);
+  assert.deepEqual(BtcDipRecoveryBot.DIP_LEVELS.map(({ threshold, shares }) => [threshold, shares]), [
+    [0.40, 100], [0.35, 200], [0.30, 300], [0.25, 400],
+    [0.20, 500], [0.15, 600], [0.10, 700], [0.05, 800],
+  ]);
 });
 
-test('window leaves the stale-candle state when Binance data becomes fresh', async () => {
-  const { bot, window, setBooks, setFeedFresh } = makeBot();
-  setFeedFresh(false);
-  window.status = 'WAITING_FOR_BINANCE_CANDLES';
-  await bot.tick(START + 10_000);
-  assert.equal(window.status, 'WAITING_FOR_BINANCE_CANDLES');
-
-  setFeedFresh(true);
-  setBooks(START + 11_000);
-  await bot.tick(START + 11_000);
-  assert.equal(window.status, 'WATCHING_FOR_SUPERTREND_FLIP');
+test('a strict dip below $0.40 arms 100 shares and buys on recovery inside the band', () => {
+  const { bot, window } = makeBot();
+  const filledAt = dipAndRecover(bot, window, 'UP', 0.39, 0.56);
+  const position = bot.state.positions[0];
+  assert.equal(position.side, 'UP');
+  assert.equal(position.dipLevel, 'dip-40');
+  assert.equal(position.requestedShares, 100);
+  assert.equal(position.shares, 100);
+  assert.equal(position.averageEntryPrice, 0.56);
+  assert.equal(position.openedAt, filledAt);
+  assert.equal(window.dipLevels.UP[0].state, 'FILLED');
+  assert.equal(window.triggerCounts.UP, 1);
 });
 
-test('a new window carries the active Supertrend direction until a fresh flip updates it', async () => {
-  const now = START + 300_000 + 10_000;
-  const { bot, window, setBooks, setCandles } = makeBot(now);
-  const previousWindowCandles = candlesForTrend(START + 300_000, 'UP');
-  assert.equal(calculateSupertrend(previousWindowCandles).at(-1).trend, 'UP');
-  setCandles(previousWindowCandles);
-  setBooks(now);
-  await bot.tick(now);
-
-  assert.equal(window.carryForwardPending, false);
-  assert.equal(window.lastSignal.source, 'CARRY_FORWARD');
-  assert.equal(window.lastSignal.signalSide, 'UP');
-  assert.equal(window.pendingSignal, null);
-  assert.equal(bot.state.positions.length, 1);
-  assert.equal(bot.state.positions[0].entrySignal.source, 'CARRY_FORWARD');
-  assert.equal(bot.state.positions[0].side, 'DOWN');
-
-  bot.activationAt = now - 10_000;
-  bot.state.lastProcessedCandleEndAt = now - 10_000;
-  bot.processSignalRows(window, [flip('SELL', 'DOWN', now)], now);
-  assert.equal(window.lastSignal.signalSide, 'DOWN');
-  assert.equal(window.pendingSignal.entrySide, 'UP');
-  setBooks(now + 1_000);
-  await bot.processPendingActions(window, now + 1_000);
-  assert.equal(bot.state.positions.length, 2);
-  assert.deepEqual(bot.state.positions.map((position) => position.side), ['UP', 'DOWN']);
-});
-
-test('each fresh flip opens an opposite-side position without a price band', async () => {
-  const { bot, window, setBooks } = makeBot();
-  setBooks(START + 10_000, { downAsk: 0.75 });
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
-  assert.equal(bot.state.positions.length, 1);
-  assert.equal(bot.state.positions[0].side, 'DOWN');
-  assert.equal(bot.state.positions[0].allInAveragePrice, 0.75);
-  assert.equal(bot.state.positions[0].remainingShares, 300);
-  assert.equal(bot.state.positions[0].totalEntryCost, 225);
-
-  setBooks(START + 20_000, { upAsk: 0.2, downAsk: 0.5 });
-  bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 20_000), START + 20_000);
-  await bot.processPendingActions(window, START + 20_000);
-  assert.equal(bot.state.positions.length, 2);
-  assert.equal(bot.state.positions[0].side, 'UP');
-  assert.equal(bot.state.positions[0].allInAveragePrice, 0.2);
-  assert.equal(bot.state.positions[0].remainingShares, 300);
-  assert.equal(bot.state.positions[0].totalEntryCost, 60);
-  assert.equal(bot.state.positions[1].status, 'OPEN');
-  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
-});
-
-test('multiple fresh flips found in one feed update each get their own entry', async () => {
+test('the normal polling tick detects a dip and enters on a later recovery quote', async () => {
   const { bot, window, setBooks, setNow } = makeBot();
-  const now = START + 30_000;
-  setNow(now);
-  setBooks(now);
-  bot.activationAt = START + 10_000;
-  bot.state.lastProcessedCandleEndAt = START + 10_000;
-  bot.processSignalRows(window, [
-    flip('BUY', 'UP', START + 20_000),
-    flip('SELL', 'DOWN', START + 30_000),
-  ], now);
-  assert.equal(window.pendingSignals.length, 2);
-
-  await bot.processPendingActions(window, now);
-  assert.equal(bot.state.positions.length, 2);
-  assert.deepEqual(bot.state.positions.map((position) => position.side), ['UP', 'DOWN']);
-  assert.equal(window.pendingSignals.length, 0);
-});
-
-test('entry waits for the five-second window delay and fills exactly 300 shares', async () => {
-  const { bot, window, setBooks, setNow } = makeBot(START + 4999);
-  setBooks(START + 4999);
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 4999);
-  await bot.processPendingActions(window, START + 4999);
-  assert.equal(bot.state.positions.length, 0);
-  assert.equal(window.status, 'WAITING_FOR_INITIAL_DELAY');
-
-  setNow(START + 5000);
-  setBooks(START + 5000);
-  await bot.processPendingActions(window, START + 5000);
-  assert.equal(bot.state.positions.length, 1);
-  assert.equal(bot.state.positions[0].side, 'DOWN');
-  assert.equal(bot.state.positions[0].remainingShares, 300);
-  assert.equal(bot.state.positions[0].totalEntryCost, 150);
-  assert.equal(bot.state.positions[0].requestedShares, 300);
-  assert.equal(bot.state.orders[0].requestedShares, 300);
-  assert.equal(bot.state.orders[0].status, 'FILLED_ALL_OR_NONE');
-  assert.equal(bot.state.account.cash, 9850);
-});
-
-test('entry fills below the former minimum price without waiting for a price band', async () => {
-  const { bot, window, setBooks } = makeBot();
-  setBooks(START + 10_000, { downAsk: 0.34 });
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
-  assert.equal(bot.state.positions.length, 1);
-  assert.equal(bot.state.positions[0].side, 'DOWN');
-  assert.equal(bot.state.positions[0].remainingShares, 300);
-  assert.equal(bot.state.positions[0].totalEntryCost, 102);
-});
-
-test('a fresh opposite signal adds a position instead of selling the previous one', async () => {
-  const { bot, window, setBooks } = makeBot();
-  setBooks(START + 10_000);
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
-  const original = bot.state.positions[0];
-  assert.equal(original.side, 'DOWN');
-
-  setBooks(START + 20_000, { downBid: 0.25, upAsk: 0.5 });
-  bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 20_000), START + 20_000);
-  await bot.processPendingActions(window, START + 20_000);
-
-  assert.equal(original.status, 'OPEN');
-  assert.equal(original.remainingShares, 300);
-  assert.equal(original.realizedPnl, 0);
-  assert.equal(bot.state.positions.length, 2);
-  assert.equal(bot.state.positions[0].side, 'UP');
-  assert.equal(bot.state.positions[0].status, 'OPEN');
-  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
-});
-
-test('every separate flip adds an entry while all older positions remain open', async () => {
-  const { bot, window, setBooks } = makeBot();
-  setBooks(START + 10_000);
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
-  const original = bot.state.positions[0];
-
-  setBooks(START + 20_000, { upAsk: 0.5, downAsk: 0.5, downBid: 0.55 });
-  bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 20_000), START + 20_000);
-  await bot.processPendingActions(window, START + 20_000);
-  assert.equal(original.status, 'OPEN');
-  assert.equal(original.remainingShares, 300);
-  assert.equal(bot.state.positions.length, 2);
-  assert.equal(bot.state.positions[0].side, 'UP');
-
-  setBooks(START + 30_000, { downAsk: 0.5, upAsk: 0.5 });
-  bot.handleSignalFlip(window, flip('BUY', 'UP', START + 30_000), START + 30_000);
-  await bot.processPendingActions(window, START + 30_000);
-  assert.equal(bot.state.positions.length, 3);
-  assert.equal(bot.state.positions[0].side, 'DOWN');
-  assert.equal(bot.state.positions.every((position) => position.status === 'OPEN'), true);
-  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
-});
-
-test('price drops never trigger an intra-window hard stop sale', async () => {
-  const { bot, window, setBooks } = makeBot();
-  setBooks(START + 10_000);
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
-  const position = bot.state.positions[0];
-  setBooks(START + 20_000, { downBid: 0.2 });
-  assert.equal(bot.processHardStopExit(window, START + 20_000), false);
-  assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 300);
-  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
-});
-
-test('very low bids do not create a hard-stop order or alter the position', async () => {
-  const { bot, window, setBooks } = makeBot();
-  setBooks(START + 10_000);
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
-  const position = bot.state.positions[0];
-
-  bot.applyBook('DOWN', {
-    bids: [{ price: 0.2, size: 100 }],
-    asks: [{ price: 0.5, size: 1000 }],
-  }, START + 20_000);
-  assert.equal(bot.processHardStopExit(window, START + 20_000), false);
-  assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 300);
-
-  bot.applyBook('DOWN', {
-    bids: [{ price: 0.19, size: 1000 }],
-    asks: [{ price: 0.5, size: 1000 }],
-  }, START + 21_000);
-  assert.equal(bot.processHardStopExit(window, START + 21_000), false);
-  assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 300);
-});
-
-test('best bid above $0.20 does not trigger the hard stop', async () => {
-  const { bot, window, setBooks } = makeBot();
-  setBooks(START + 10_000);
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
-  const position = bot.state.positions[0];
-
-  setBooks(START + 20_000, { downBid: 0.21 });
-  assert.equal(bot.processHardStopExit(window, START + 20_000), false);
-  assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 300);
-  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
-});
-
-test('neither high bids nor pullbacks sell positions within the window', async () => {
-  const { bot, window, setBooks } = makeBot();
-  setBooks(START + 10_000);
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
-  const position = bot.state.positions[0];
-  assert.equal(position.side, 'DOWN');
-
-  setBooks(START + 20_000, { downBid: 0.81 });
-  assert.equal(bot.processHighPricePullbackExit(window, START + 20_000), false);
-
-  bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 21_000), START + 21_000);
-  await bot.processPendingActions(window, START + 21_000);
-  assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 300);
-  assert.equal(bot.state.positions.length, 2);
-
-  setBooks(START + 30_000, { downBid: 0.71 });
-  assert.equal(bot.processHighPricePullbackExit(window, START + 30_000), false);
-  assert.equal(position.status, 'OPEN');
-
-  setBooks(START + 31_000, { downBid: 0.7 });
-  assert.equal(bot.processHighPricePullbackExit(window, START + 31_000), false);
-  assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 300);
-  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
-});
-
-test('pullback price levels do not sell positions', async () => {
-  const { bot, window, setBooks } = makeBot();
-  setBooks(START + 10_000, { downAsk: 0.69 });
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
-  const position = bot.state.positions[0];
-  assert.equal(position.allInAveragePrice, 0.69);
-  const sharesBeforeExit = position.remainingShares;
-
-  setBooks(START + 20_000, { downBid: 0.81 });
-  bot.processHighPricePullbackExit(window, START + 20_000);
-  setBooks(START + 21_000, { downBid: 0.68 });
-  assert.equal(bot.processHighPricePullbackExit(window, START + 21_000), false);
-  assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, sharesBeforeExit);
-  assert.equal(bot.state.orders.filter((order) => order.type === 'MARKETABLE_SELL').length, 0);
-});
-
-test('pullback price bands never trigger a sale, including at formerly eligible prices', async () => {
-  const { bot, window, setBooks } = makeBot();
-  setBooks(START + 10_000);
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
-  const position = bot.state.positions[0];
-
-  setBooks(START + 20_000, { downBid: 0.82 });
-  bot.processHighPricePullbackExit(window, START + 20_000);
-  setBooks(START + 21_000, { downBid: 0.64 });
-  assert.equal(bot.processHighPricePullbackExit(window, START + 21_000), false);
-  assert.equal(position.status, 'OPEN');
-
-  bot.applyBook('DOWN', {
-    bids: [{ price: 0.68, size: 100 }],
-    asks: [{ price: 0.5, size: 1000 }],
-  }, START + 22_000);
-  assert.equal(bot.processHighPricePullbackExit(window, START + 22_000), false);
-  assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 300);
-
-  bot.applyBook('DOWN', {
-    bids: [{ price: 0.74, size: 1000 }],
-    asks: [{ price: 0.5, size: 1000 }],
-  }, START + 23_000);
-  assert.equal(bot.processHighPricePullbackExit(window, START + 23_000), false);
-  assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 300);
-});
-
-test('even the former hard-stop price does not trigger an intra-window sale', async () => {
-  const { bot, window, setBooks } = makeBot();
-  setBooks(START + 10_000);
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
-  const position = bot.state.positions[0];
-
-  setBooks(START + 20_000, { downBid: 0.81 });
-  bot.processHighPricePullbackExit(window, START + 20_000);
-  setBooks(START + 21_000, { downBid: 0.2 });
-  assert.equal(bot.processHardStopExit(window, START + 21_000), false);
-  assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 300);
-});
-
-test('a stale feed does not cause an intra-window sale', async () => {
-  const { bot, window, setBooks, setFeedFresh } = makeBot();
-  setBooks(START + 10_000);
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
-  const position = bot.state.positions[0];
-
-  bot.marketData.getBook = async (tokenId) => tokenId === 'down-token'
-    ? { bids: [{ price: 0.2, size: 1000 }], asks: [{ price: 0.21, size: 1000 }] }
-    : { bids: [{ price: 0.49, size: 1000 }], asks: [{ price: 0.5, size: 1000 }] };
-  setFeedFresh(false);
+  setNow(START + 20_000);
+  setBooks(START + 20_000, { upAsk: 0.39 });
   await bot.tick(START + 20_000);
-
-  assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 300);
-});
-
-test('fresh entries can trigger at 4:30 and 4:59 but not after window end', async () => {
-  for (const elapsed of [270_000, 299_999]) {
-    const now = START + elapsed;
-    const { bot, window, setBooks, setNow } = makeBot(now);
-    setNow(now);
-    setBooks(now, { downAsk: 0.75 });
-    bot.handleSignalFlip(window, flip('BUY', 'UP', now), now);
-    await bot.processPendingActions(window, now);
-    assert.equal(bot.state.positions.length, 1);
-    assert.equal(bot.state.positions[0].side, 'DOWN');
-  }
-
-  const now = START + 299_999;
-  const { bot, window, setBooks, setNow } = makeBot(now);
-  setNow(now);
-  setBooks(now);
-  bot.handleSignalFlip(window, flip('BUY', 'UP', now), now);
-  await bot.processPendingActions(window, now);
-  assert.equal(bot.state.positions.length, 1);
-  setNow(START + 300_000);
-  await bot.processPendingActions(window, START + 300_000);
-  assert.equal(bot.state.positions.length, 1);
-  assert.equal(window.pendingSignal, null);
-});
-
-test('all-or-none plan uses asks above the former maximum and leaves the book unchanged', () => {
-  const book = {
-    asks: [
-      { price: 0.5, size: 200, availableSize: 200 },
-      { price: 0.71, size: 1000, availableSize: 1000 },
-    ],
-  };
-  const plan = BtcSupertrendFlipBot.fixedShareBuyPlan(book, 300, {
-    rate: 0,
-    exponent: 1,
-    source: 'test',
-  });
-  assert.ok(plan);
-  assert.equal(plan.shares, 300);
-  assert.equal(plan.notional, 171);
-  assert.equal(plan.totalCost, 171);
-  assert.equal(plan.fills.length, 2);
-  assert.equal(book.asks[0].availableSize, 200);
-  assert.equal(book.asks[1].availableSize, 1000);
-});
-
-test('a fixed 300-share entry includes its actual taker fees in cash cost', () => {
-  const plan = BtcSupertrendFlipBot.fixedShareBuyPlan({
-    asks: [{ price: 0.5, size: 1000, availableSize: 1000 }],
-  }, 300, { rate: 0.05, exponent: 1, source: 'test' });
-  assert.ok(plan);
-  assert.equal(plan.shares, 300);
-  assert.equal(plan.notional, 150);
-  assert.ok(plan.totalCost > plan.notional);
-  assert.ok(plan.fees > 0);
-  assert.equal(plan.totalCost, plan.notional + plan.fees);
-});
-
-test('fixed-share entries do not partially fill when visible depth is short', () => {
-  const plan = BtcSupertrendFlipBot.fixedShareBuyPlan({
-    asks: [{ price: 0.5, size: 299, availableSize: 299 }],
-  }, 300, { rate: 0, exponent: 1, source: 'test' });
-  assert.equal(plan, null);
-});
-
-test('fixed-share entry waits when cash cannot cover all shares and fees', async () => {
-  const { bot, window, setBooks } = makeBot();
-  bot.state.account.cash = 149;
-  setBooks(START + 10_000);
-  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
-  await bot.processPendingActions(window, START + 10_000);
+  assert.equal(window.dipLevels.UP[0].state, 'ARMED');
   assert.equal(bot.state.positions.length, 0);
-  assert.equal(window.status, 'WAITING_FOR_PAPER_CASH');
-  assert.match(window.entryBlockedReason, /all 300 shares/i);
+
+  setNow(START + 21_000);
+  setBooks(START + 21_000, { upAsk: 0.56 });
+  await bot.tick(START + 21_000);
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].openedAt, START + 21_000);
+});
+
+test('CLOB book events arm and enter without waiting for the polling tick', () => {
+  const { bot, window, setNow } = makeBot();
+  setNow(START + 20_000);
+  bot.handleMarketMessage({
+    event_type: 'book',
+    asset_id: 'up-token',
+    bids: [{ price: '0.38', size: '1000' }],
+    asks: [{ price: '0.39', size: '1000' }],
+  });
+  assert.equal(window.dipLevels.UP[0].state, 'ARMED');
+
+  setNow(START + 21_000);
+  bot.handleMarketMessage({
+    event_type: 'book',
+    asset_id: 'up-token',
+    bids: [{ price: '0.55', size: '1000' }],
+    asks: [{ price: '0.56', size: '1000' }],
+  });
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].openedAt, START + 21_000);
+});
+
+test('a dip below $0.35 arms both reached levels and enters each once', () => {
+  const { bot, window } = makeBot();
+  dipAndRecover(bot, window, 'UP', 0.34, 0.56);
+  assert.equal(bot.state.positions.length, 2);
+  assert.deepEqual(
+    bot.state.positions.map((position) => [position.dipLevel, position.shares]).sort(),
+    [['dip-35', 200], ['dip-40', 100]],
+  );
+  assert.equal(window.triggerCounts.UP, 2);
+  assert.equal(window.dipLevels.UP[0].state, 'FILLED');
+  assert.equal(window.dipLevels.UP[1].state, 'FILLED');
+});
+
+test('UP and DOWN arm and enter independently in the same window', () => {
+  const { bot, window } = makeBot();
+  const dipAt = START + 20_000;
+  bot.applyBook('UP', { bids: [{ price: 0.38, size: 2000 }], asks: [{ price: 0.39, size: 2000 }] }, dipAt);
+  bot.applyBook('DOWN', { bids: [{ price: 0.36, size: 2000 }], asks: [{ price: 0.37, size: 2000 }] }, dipAt);
+  bot.observeDipLevels(window, dipAt);
+  const recoveryAt = dipAt + 1000;
+  bot.applyBook('UP', { bids: [{ price: 0.55, size: 2000 }], asks: [{ price: 0.56, size: 2000 }] }, recoveryAt);
+  bot.applyBook('DOWN', { bids: [{ price: 0.55, size: 2000 }], asks: [{ price: 0.56, size: 2000 }] }, recoveryAt);
+  bot.processDipRecoveryEntries(window, recoveryAt);
+  assert.deepEqual(new Set(bot.state.positions.map((position) => position.side)), new Set(['UP', 'DOWN']));
+  assert.equal(window.triggerCounts.UP, 1);
+  assert.equal(window.triggerCounts.DOWN, 1);
+});
+
+test('entry ask must be strictly above $0.55 and may equal $0.60', () => {
+  const low = makeBot();
+  dipAndRecover(low.bot, low.window, 'UP', 0.39, 0.55);
+  assert.equal(low.bot.state.positions.length, 0);
+
+  const high = makeBot();
+  dipAndRecover(high.bot, high.window, 'UP', 0.39, 0.6001);
+  assert.equal(high.bot.state.positions.length, 0);
+
+  const inclusiveHigh = makeBot();
+  dipAndRecover(inclusiveHigh.bot, inclusiveHigh.window, 'UP', 0.39, 0.60);
+  assert.equal(inclusiveHigh.bot.state.positions.length, 1);
+});
+
+test('a side cannot enter in the recovery band without having dipped below a rung', () => {
+  const { bot, window } = makeBot();
+  bot.applyBook('UP', { bids: [{ price: 0.55, size: 1000 }], asks: [{ price: 0.56, size: 1000 }] }, START + 20_000);
+  bot.processDipRecoveryEntries(window, START + 20_000);
+  assert.equal(bot.state.positions.length, 0);
+});
+
+test('all-or-none entry waits for complete depth and retries while still in the band', () => {
+  const { bot, window, setBooks } = makeBot();
+  setBooks(START + 20_000, { upAsk: 0.39 });
+  bot.observeDipLevels(window, START + 20_000);
+  setBooks(START + 21_000, { upAsk: 0.56, upAskSize: 99 });
+  bot.processDipRecoveryEntries(window, START + 21_000);
+  assert.equal(bot.state.positions.length, 0);
+  assert.equal(window.dipLevels.UP[0].state, 'ARMED');
+  assert.match(window.dipLevels.UP[0].blockedReason, /Full 100-share depth/);
+
+  setBooks(START + 22_000, { upAsk: 0.56, upAskSize: 100 });
+  bot.processDipRecoveryEntries(window, START + 22_000);
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].shares, 100);
+});
+
+test('every filled rung is one-time even after a second dip and recovery', () => {
+  const { bot, window, setBooks } = makeBot();
+  dipAndRecover(bot, window, 'UP', 0.39, 0.56);
+  setBooks(START + 22_000, { upAsk: 0.39 });
+  bot.observeDipLevels(window, START + 22_000);
+  setBooks(START + 23_000, { upAsk: 0.56 });
+  bot.processDipRecoveryEntries(window, START + 23_000);
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(window.triggerCounts.UP, 1);
+});
+
+test('hard stop sells at or below $0.20 and records visible bid execution', () => {
+  const { bot, window, setBooks } = makeBot();
+  dipAndRecover(bot, window, 'UP', 0.39, 0.56);
+  const position = bot.state.positions[0];
+  setBooks(START + 22_000, { upBid: 0.20, upAsk: 0.21, upBidSize: 1000 });
+  assert.equal(bot.processHardStopExit(window, START + 22_000), true);
+  assert.equal(position.status, 'STOP_LOSS_EXIT');
+  assert.equal(position.remainingShares, 0);
+  assert.equal(position.exitAveragePrice, 0.20);
+  assert.equal(position.stopLossState, 'FILLED');
+  assert.equal(bot.state.trades[0].exitReason, 'HARD_STOP_LOSS');
+});
+
+test('hard stop stays latched through a partial sell and retries the remainder', () => {
+  const { bot, window, setBooks } = makeBot();
+  dipAndRecover(bot, window, 'UP', 0.39, 0.56);
+  const position = bot.state.positions[0];
+  setBooks(START + 22_000, { upBid: 0.20, upAsk: 0.21, upBidSize: 40 });
+  assert.equal(bot.processHardStopExit(window, START + 22_000), true);
+  assert.equal(position.status, 'OPEN');
+  assert.equal(position.remainingShares, 60);
+  assert.equal(position.stopLossState, 'PENDING');
+
+  setBooks(START + 23_000, { upBid: 0.19, upAsk: 0.20, upBidSize: 100 });
+  assert.equal(bot.processHardStopExit(window, START + 23_000), true);
+  assert.equal(position.status, 'STOP_LOSS_EXIT');
+  assert.equal(position.remainingShares, 0);
+  assert.equal(position.stopLossState, 'FILLED');
+});
+
+test('a best bid above $0.20 does not trigger the hard stop', () => {
+  const { bot, window, setBooks } = makeBot();
+  dipAndRecover(bot, window, 'UP', 0.39, 0.56);
+  const position = bot.state.positions[0];
+  setBooks(START + 22_000, { upBid: 0.21, upAsk: 0.22 });
+  assert.equal(bot.processHardStopExit(window, START + 22_000), false);
+  assert.equal(position.status, 'OPEN');
+});
+
+test('pending dip levels expire at window end while open positions await official resolution', async () => {
+  const { bot, window, setBooks } = makeBot();
+  dipAndRecover(bot, window, 'UP', 0.39, 0.56);
+  setBooks(START + 30_000, { downAsk: 0.34 });
+  bot.observeDipLevels(window, START + 30_000);
+  await bot.finishExpiredWindows(window.end);
+  assert.equal(window.dipLevels.DOWN[0].state, 'EXPIRED');
+  assert.equal(bot.state.positions[0].status, 'PENDING_RESOLUTION');
+  assert.equal(window.closedAt, window.end);
+});
+
+test('a dip level and its fill survive a ledger restart', async () => {
+  const { bot, window } = makeBot();
+  dipAndRecover(bot, window, 'DOWN', 0.39, 0.57);
+  const saved = structuredClone(bot.state);
+  const restored = new BtcDipRecoveryBot({
+    now: () => START + 22_000,
+    marketData: {
+      getBtcMarket: async () => null,
+      getBook: async () => ({ bids: [], asks: [] }),
+      connectMarketStream: () => ({ close() {} }),
+    },
+    store: { load: () => saved, save() {} },
+  });
+  await restored.initialize();
+  assert.equal(restored.state.windows[0].dipLevels.DOWN[0].state, 'FILLED');
+  assert.equal(restored.state.positions[0].dipLevel, 'dip-40');
 });

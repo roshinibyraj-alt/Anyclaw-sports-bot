@@ -28,9 +28,7 @@ function startServer(bot, port, { listen = true } = {}) {
         now: state.now,
         strategyId: state.strategy?.id,
         feedStatus: state.marketFeed?.status || state.feed?.marketStatus,
-        binanceStatus: state.feed?.status || state.binance?.status,
-        signalTimeframe: state.strategy?.signalSource,
-        currentTrend: state.supertrend?.currentTrend,
+        priceSource: state.priceSource || state.strategy?.signalSource,
         liveOrderSubmission: false,
       });
       return;

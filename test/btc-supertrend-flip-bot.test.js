@@ -160,7 +160,7 @@ test('window leaves the stale-candle state when Binance data becomes fresh', asy
   assert.equal(window.status, 'WATCHING_FOR_SUPERTREND_FLIP');
 });
 
-test('a new window waits for a fresh flip even when the existing Supertrend trend is UP', async () => {
+test('a new window carries the active Supertrend direction until a fresh flip updates it', async () => {
   const now = START + 300_000 + 10_000;
   const { bot, window, setBooks, setCandles } = makeBot(now);
   const previousWindowCandles = candlesForTrend(START + 300_000, 'UP');
@@ -170,15 +170,19 @@ test('a new window waits for a fresh flip even when the existing Supertrend tren
   await bot.tick(now);
 
   assert.equal(window.carryForwardPending, false);
-  assert.equal(window.lastSignal, null);
+  assert.equal(window.lastSignal.source, 'CARRY_FORWARD');
+  assert.equal(window.lastSignal.signalSide, 'UP');
   assert.equal(window.pendingSignal, null);
-  assert.equal(bot.state.positions.length, 0);
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].entrySignal.source, 'CARRY_FORWARD');
+  assert.equal(bot.state.positions[0].side, 'DOWN');
 
   bot.activationAt = now - 10_000;
   bot.state.lastProcessedCandleEndAt = now - 10_000;
   bot.processSignalRows(window, [flip('BUY', 'UP', now)], now);
   assert.equal(window.lastSignal.signalSide, 'UP');
-  assert.equal(window.pendingSignal.entrySide, 'DOWN');
+  assert.equal(window.lastSignal.source, undefined);
+  assert.equal(window.pendingSignal, null);
 });
 
 test('each confirmed flip targets the opposite side and a later flip replaces a waiting entry', async () => {
@@ -234,7 +238,7 @@ test('entry waits below $0.35 and fills when the ask reaches the inclusive lower
   assert.equal(bot.state.positions[0].totalEntryCost, 150);
 });
 
-test('a reversal sells the old side outside the entry band before buying the new side', async () => {
+test('a reversal holds an unprofitable position and sells it once fills can net a profit', async () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 10_000);
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
@@ -247,18 +251,25 @@ test('a reversal sells the old side outside the entry band before buying the new
   assert.equal(window.pendingExitPositionId, original.id);
   await bot.processPendingActions(window, START + 20_000);
 
+  assert.equal(original.status, 'OPEN');
+  assert.equal(original.remainingShares, 300);
+  assert.equal(original.realizedPnl, 0);
+  assert.equal(window.status, 'REVERSAL_EXIT_PENDING');
+
+  setBooks(START + 21_000, { downBid: 0.55, upAsk: 0.5 });
+  await bot.processPendingActions(window, START + 21_000);
   assert.equal(original.status, 'FLIP_EXIT');
-  assert.equal(original.exitAveragePrice, 0.25);
-  assert.equal(original.realizedPnl, -75);
+  assert.equal(original.exitAveragePrice, 0.55);
+  assert.ok(original.realizedPnl > 0);
   assert.equal(bot.state.positions.length, 2);
   assert.equal(bot.state.positions[0].side, 'UP');
   assert.equal(bot.state.positions[0].status, 'OPEN');
   const sell = bot.state.orders.find((order) => order.type === 'MARKETABLE_SELL');
   assert.equal(sell.status, 'FILLED');
-  assert.equal(sell.fills[0].price, 0.25);
+  assert.equal(sell.fills[0].price, 0.55);
 });
 
-test('a partial reversal sale blocks the new entry until the old side is fully closed', async () => {
+test('a partial profitable reversal sale blocks the new entry until the old side is fully closed', async () => {
   const { bot, window, setBooks } = makeBot();
   setBooks(START + 10_000);
   bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
@@ -266,7 +277,7 @@ test('a partial reversal sale blocks the new entry until the old side is fully c
   const original = bot.state.positions[0];
 
   bot.applyBook('DOWN', {
-    bids: [{ price: 0.21, size: 100 }],
+    bids: [{ price: 0.55, size: 100 }],
     asks: [{ price: 0.5, size: 1000 }],
   }, START + 20_000);
   bot.handleSignalFlip(window, flip('SELL', 'DOWN', START + 20_000), START + 20_000);
@@ -277,7 +288,7 @@ test('a partial reversal sale blocks the new entry until the old side is fully c
   assert.equal(window.status, 'REVERSAL_EXIT_PENDING');
 
   bot.applyBook('DOWN', {
-    bids: [{ price: 0.22, size: 1000 }],
+    bids: [{ price: 0.56, size: 1000 }],
     asks: [{ price: 0.5, size: 1000 }],
   }, START + 21_000);
   bot.applyBook('UP', {
@@ -379,6 +390,24 @@ test('after a best bid above $0.80, a flip does not sell until price returns to 
   assert.equal(position.exitReason, 'HIGH_PRICE_PULLBACK');
   assert.equal(position.exitAveragePrice, 0.7);
   assert.equal(bot.state.trades[0].outcome, 'PULLBACK_EXIT');
+});
+
+test('an armed pullback exit waits when the pullback price would realize a loss', async () => {
+  const { bot, window, setBooks } = makeBot();
+  setBooks(START + 10_000, { downAsk: 0.69 });
+  bot.handleSignalFlip(window, flip('BUY', 'UP'), START + 10_000);
+  await bot.processPendingActions(window, START + 10_000);
+  const position = bot.state.positions[0];
+  assert.equal(position.allInAveragePrice, 0.69);
+  const sharesBeforeExit = position.remainingShares;
+
+  setBooks(START + 20_000, { downBid: 0.81 });
+  bot.processHighPricePullbackExit(window, START + 20_000);
+  setBooks(START + 21_000, { downBid: 0.68 });
+  assert.equal(bot.processHighPricePullbackExit(window, START + 21_000), false);
+  assert.equal(position.status, 'OPEN');
+  assert.equal(position.remainingShares, sharesBeforeExit);
+  assert.equal(window.pendingExitReason, null);
 });
 
 test('the pullback exit requires the $0.65–$0.70 band but stays latched after a partial sale', async () => {

@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { archivePreviousLedger, startApplication } = require('../index');
+const BtcSupertrendFlipBot = require('../btc-supertrend-flip-bot');
 const {
   BtcLimitMartingaleBot,
   STRATEGY,
@@ -688,6 +689,57 @@ test('startup archives the active perps ledger and starts a fresh $2,000 BTC str
     assert.equal(activeLedger.account.startingCapital, 2000);
     assert.deepEqual(activeLedger.trades, []);
     assert.deepEqual(activeLedger.positions, []);
+  } finally {
+    if (application) await application.bot.stopAndFlush();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('requested history reset archives the active BTC ledger and starts clean', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'anyclaw-btc-repeat-reset-'));
+  const ledgerPath = path.join(directory, 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1.json');
+  const previous = {
+    schemaVersion: 1,
+    strategyId: 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1',
+    historyReset: { requestId: 'prior-reset-v1', archived: true },
+    account: { startingCapital: 2000, cash: 1190, realizedPnl: -810, totalEntryCost: 0, totalFees: 12 },
+    positions: [{ id: 'open-position', status: 'OPEN', remainingShares: 100 }],
+    trades: [{ id: 'closed-trade', realizedPnl: -50 }],
+    windows: [],
+    orders: [],
+    events: [],
+    equityCurve: [],
+    lastEquitySampleAt: 0,
+    lastProcessedCandleEndAt: 0,
+    marketFeed: {},
+    supertrend: {},
+    persistence: {},
+  };
+  await fs.writeFile(ledgerPath, JSON.stringify(previous));
+  let application;
+  try {
+    application = await startApplication({
+      env: { BOT_STATE_DIR: directory },
+      port: 0,
+      api: quietMarketData,
+      binanceFeed: quietBinanceFeed,
+      listen: false,
+    });
+    const state = application.bot.snapshot();
+    assert.equal(state.account.startingCapital, 2000);
+    assert.equal(state.account.cash, 2000);
+    assert.equal(state.account.realizedPnl, 0);
+    assert.equal(state.account.totalTrades, 0);
+    assert.equal(state.account.openPositions, 0);
+    assert.deepEqual(state.trades, []);
+    assert.deepEqual(state.positions, []);
+    assert.equal(state.historyReset.archived, true);
+    assert.equal(state.historyReset.requestId, BtcSupertrendFlipBot.RESET_REQUEST_ID);
+    assert.equal(state.historyReset.previousTradeCount, 1);
+    assert.equal(state.historyReset.previousOpenPositionCount, 1);
+    assert.deepEqual(JSON.parse(await fs.readFile(
+      path.join(directory, state.historyReset.archiveName), 'utf8',
+    )), previous);
   } finally {
     if (application) await application.bot.stopAndFlush();
     await fs.rm(directory, { recursive: true, force: true });

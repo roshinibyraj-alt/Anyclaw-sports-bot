@@ -57,6 +57,16 @@ async function startApplication({
   const legacyPerpsLedgerPath = path.resolve(env.PERPS_EXHAUSTION_LEDGER_PATH
     || path.join(stateDir, 'anyclaw-perps-exhaustion-15m-ledger-v1.json'));
   let historyReset = existingLedger?.historyReset || null;
+  if (!bot && existingLedger
+    && existingLedger.historyReset?.requestId !== BtcSupertrendFlipBot.RESET_REQUEST_ID) {
+    historyReset = await archivePreviousLedger(
+      ledgerPath,
+      BtcSupertrendFlipBot.RESET_REQUEST_ID,
+      Date.now(),
+    );
+    console.log(`[paper-state] archived active BTC history to ${historyReset.archiveName}; `
+      + `${historyReset.previousTradeCount} trades, ${historyReset.previousOpenPositionCount} open positions.`);
+  }
   if (!existingLedger && !bot) {
     try {
       historyReset = await archivePreviousLedger(

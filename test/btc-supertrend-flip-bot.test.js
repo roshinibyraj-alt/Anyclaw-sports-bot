@@ -83,12 +83,13 @@ test('strategy is paper-only and exposes the requested independent dip ladder', 
   const { bot } = makeBot();
   const state = bot.snapshot();
   assert.equal(state.mode, 'PAPER ONLY');
-  assert.equal(state.strategy.id, 'anyclaw-btc5m-independent-dip-recovery-ladder-paper-v1');
+  assert.equal(state.strategy.id, 'anyclaw-btc5m-independent-dip-recovery-settlement-only-paper-v1');
   assert.equal(state.strategy.startingCapital, 10_000);
   assert.equal(state.account.cash, 10_000);
   assert.equal(state.strategy.entryBandMinAsk, 0.55);
   assert.equal(state.strategy.entryBandMaxAsk, 0.60);
-  assert.equal(state.strategy.hardStopBestBid, 0.20);
+  assert.match(state.strategy.exitRule, /No stop loss/);
+  assert.match(state.strategy.exitRule, /official market settlement/);
   assert.equal(state.strategy.liveOrderSubmission, false);
   assert.deepEqual(BtcDipRecoveryBot.DIP_LEVELS.map(({ threshold, shares }) => [threshold, shares]), [
     [0.40, 100], [0.35, 200], [0.30, 300], [0.25, 400],
@@ -223,43 +224,19 @@ test('every filled rung is one-time even after a second dip and recovery', () =>
   assert.equal(window.triggerCounts.UP, 1);
 });
 
-test('hard stop sells at or below $0.20 and records visible bid execution', () => {
+test('positions remain open through low bids and settle at window end without a stop', async () => {
   const { bot, window, setBooks } = makeBot();
   dipAndRecover(bot, window, 'UP', 0.39, 0.56);
   const position = bot.state.positions[0];
-  setBooks(START + 22_000, { upBid: 0.20, upAsk: 0.21, upBidSize: 1000 });
-  assert.equal(bot.processHardStopExit(window, START + 22_000), true);
-  assert.equal(position.status, 'STOP_LOSS_EXIT');
-  assert.equal(position.remainingShares, 0);
-  assert.equal(position.exitAveragePrice, 0.20);
-  assert.equal(position.stopLossState, 'FILLED');
-  assert.equal(bot.state.trades[0].exitReason, 'HARD_STOP_LOSS');
-});
-
-test('hard stop stays latched through a partial sell and retries the remainder', () => {
-  const { bot, window, setBooks } = makeBot();
-  dipAndRecover(bot, window, 'UP', 0.39, 0.56);
-  const position = bot.state.positions[0];
-  setBooks(START + 22_000, { upBid: 0.20, upAsk: 0.21, upBidSize: 40 });
-  assert.equal(bot.processHardStopExit(window, START + 22_000), true);
+  setBooks(START + 22_000, { upBid: 0.01, upAsk: 0.02 });
+  await bot.tick(START + 22_000);
   assert.equal(position.status, 'OPEN');
-  assert.equal(position.remainingShares, 60);
-  assert.equal(position.stopLossState, 'PENDING');
+  assert.equal(position.remainingShares, 100);
+  assert.equal('stopLossState' in position, false);
+  assert.equal(bot.state.orders.some((order) => order.type.includes('SELL')), false);
 
-  setBooks(START + 23_000, { upBid: 0.19, upAsk: 0.20, upBidSize: 100 });
-  assert.equal(bot.processHardStopExit(window, START + 23_000), true);
-  assert.equal(position.status, 'STOP_LOSS_EXIT');
-  assert.equal(position.remainingShares, 0);
-  assert.equal(position.stopLossState, 'FILLED');
-});
-
-test('a best bid above $0.20 does not trigger the hard stop', () => {
-  const { bot, window, setBooks } = makeBot();
-  dipAndRecover(bot, window, 'UP', 0.39, 0.56);
-  const position = bot.state.positions[0];
-  setBooks(START + 22_000, { upBid: 0.21, upAsk: 0.22 });
-  assert.equal(bot.processHardStopExit(window, START + 22_000), false);
-  assert.equal(position.status, 'OPEN');
+  await bot.finishExpiredWindows(window.end);
+  assert.equal(position.status, 'PENDING_RESOLUTION');
 });
 
 test('pending dip levels expire at window end while open positions await official resolution', async () => {

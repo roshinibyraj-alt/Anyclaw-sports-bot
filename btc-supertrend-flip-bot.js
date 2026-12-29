@@ -8,7 +8,7 @@ const {
 } = require('./btc-volatility-edge-strategy');
 
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-independent-dip-recovery-ladder-paper-v1',
+  id: 'anyclaw-btc5m-independent-dip-recovery-settlement-only-paper-v1',
   name: 'BTC 5m · independent dip-recovery ladder',
   mode: 'PAPER ONLY',
   market: 'BTC 5-minute UP/DOWN',
@@ -21,7 +21,6 @@ const STRATEGY = Object.freeze({
   dipStep: 0.05,
   sharesPerDipStep: 100,
   maxDipLevels: 8,
-  hardStopBestBid: 0.20,
   windowMs: 5 * 60_000,
   pollIntervalMs: 500,
   equitySampleMs: 30_000,
@@ -30,12 +29,12 @@ const STRATEGY = Object.freeze({
   maxAskForFill: 0.60,
   entryRule: 'Monitor UP and DOWN independently. Arm each side’s dip level when its best ask falls strictly below $0.40, $0.35, $0.30, $0.25, $0.20, $0.15, $0.10, or $0.05. Each reached level can enter once per side and window after recovery, only when the best ask is above $0.55 and at or below $0.60. Level sizes are 100, 200, 300, 400, 500, 600, 700, and 800 shares respectively. Require full visible ask depth through $0.60 and enough paper cash including fees; never record partial buys.',
   reversalRule: 'UP and DOWN dip levels are independent. A dip below multiple levels arms every reached level; each gets its own one-time entry when that side’s ask recovers into the entry band.',
-  exitRule: 'For each open position, trigger a hard stop when that side’s best bid is at or below $0.20. Sell available visible bid depth and keep retrying any remainder on fresh books. Positions not stopped out remain open for official settlement.',
+  exitRule: 'No stop loss or intrawindow sale. Hold every filled position to the official market settlement.',
   paperOnly: true,
   liveOrderSubmission: false,
 });
 
-const RESET_REQUEST_ID = 'anyclaw-btc5m-independent-dip-recovery-reset-20261229-v1';
+const RESET_REQUEST_ID = 'anyclaw-btc5m-no-stop-settlement-reset-20261229-v1';
 const SIDES = ['UP', 'DOWN'];
 const MAX_ROWS = 5000;
 const MAX_WINDOWS = 1500;
@@ -219,9 +218,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       for (const window of this.state.windows) {
         window.dipLevels ||= createDipLevelStates();
       }
-      for (const position of this.state.positions) {
-        position.stopLossState ||= 'ARMED';
-      }
     } else {
       this.state = createInitialState(this.now(), this.initialHistoryReset);
       this.entrySequence = 0;
@@ -259,7 +255,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     if (!window || !this.windowHasLiveMarket(window)) return;
     this.observeDipLevels(window, now);
     this.processDipRecoveryEntries(window, now);
-    this.processHardStopExit(window, now);
   }
 
   async persist() {
@@ -317,178 +312,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     this.closeMarketStream?.();
     while (this.busy) await new Promise((resolve) => setTimeout(resolve, 10));
     await this.persist();
-  }
-
-  processHardStopExit(window, now) {
-    if (!window || window.closedAt || now >= window.end || !this.windowHasLiveMarket(window)) return false;
-    let stopActive = false;
-    const positions = this.state.positions.filter((item) =>
-      item.windowStart === window.start
-      && item.status === 'OPEN'
-      && Number(item.remainingShares) > EPSILON);
-    for (const position of positions) {
-      const alreadyTriggered = ['TRIGGERED', 'PENDING'].includes(position.stopLossState);
-      const quote = this.freshQuote(position.side, now);
-      const bestBid = Number(quote?.bestBid);
-      if (!alreadyTriggered
-        && (!Number.isFinite(bestBid) || bestBid > STRATEGY.hardStopBestBid)) continue;
-
-      if (!alreadyTriggered) {
-        position.stopLossState = 'TRIGGERED';
-        position.exitReason = 'HARD_STOP_LOSS';
-        position.exitRequestedAt ||= now;
-        this.log('HARD_STOP_TRIGGERED', {
-          windowStart: window.start,
-          positionId: position.id,
-          side: position.side,
-          dipLevel: position.dipLevel,
-          bestBid,
-          stopPrice: STRATEGY.hardStopBestBid,
-          execution: 'Sell against visible bid depth; retry any remainder on fresh books.',
-        });
-      }
-
-      stopActive = true;
-      const closed = this.sellPosition(window, position, now, 'HARD_STOP_LOSS');
-      if (closed) {
-        position.stopLossState = 'FILLED';
-        continue;
-      }
-      position.stopLossState = 'PENDING';
-      window.status = 'HARD_STOP_EXIT_PENDING';
-    }
-    return stopActive;
-  }
-
-  sellPosition(window, position, now, reason = 'HARD_STOP_LOSS') {
-    if (reason !== 'HARD_STOP_LOSS') return false;
-    const quote = this.freshQuote(position.side, now);
-    const book = this.books?.[position.side];
-    const bookAge = book ? now - Number(book.updatedAt) : Infinity;
-    if (!quote || !book || bookAge < 0 || bookAge > STRATEGY.bookMaxAgeMs
-      || !Array.isArray(book.bids) || !book.bids.length) return false;
-    const order = position.exitOrderId
-      ? this.state.orders.find((item) => item.id === position.exitOrderId)
-      : null;
-    const activeOrder = order || {
-      id: `btc-${reason.toLowerCase()}-sell-${position.id}-${now}`,
-      strategyId: STRATEGY.id,
-      type: 'MARKETABLE_SELL',
-      side: position.side,
-      positionId: position.id,
-      windowStart: window.start,
-      requestedShares: round(position.remainingShares),
-      filledShares: 0,
-      totalProceeds: 0,
-      totalFees: 0,
-      fills: [],
-      status: 'PENDING',
-      reason: 'Hard stop triggered at or below $0.20 best bid; sell only against visible bids.',
-      createdAt: now,
-    };
-    if (!order) {
-      this.state.orders.unshift(activeOrder);
-      position.exitOrderId = activeOrder.id;
-    }
-    const schedule = feeScheduleFor(this.market);
-    activeOrder.feeRate = schedule.rate;
-    activeOrder.feeExponent = schedule.exponent;
-    activeOrder.feeSource = schedule.source;
-    activeOrder.exitReason = reason;
-    let remaining = Number(position.remainingShares);
-    let grossTotal = 0;
-    let feeTotal = 0;
-    const basisBefore = Number(position.remainingCostBasis);
-    const sharesBefore = remaining;
-    for (const level of book.bids) {
-      const price = Number(level.price);
-      const available = Number(level.availableSize ?? level.size);
-      if (!(price > 0 && price < 1) || !(available > EPSILON) || !(remaining > EPSILON)) continue;
-      const shares = Math.min(remaining, available);
-      const gross = shares * price;
-      const fee = round(shares * takerFeePerShare(price, schedule), 5);
-      const allocatedBasis = shares >= remaining - EPSILON
-        ? Number(position.remainingCostBasis)
-        : Number(position.remainingCostBasis) * (shares / Number(position.remainingShares));
-      const realized = gross - fee - allocatedBasis;
-      position.remainingShares = round(Number(position.remainingShares) - shares);
-      position.remainingCostBasis = round(Math.max(0, Number(position.remainingCostBasis) - allocatedBasis));
-      position.realizedPnl = round(Number(position.realizedPnl || 0) + realized);
-      position.exitFees = round(Number(position.exitFees || 0) + fee, 5);
-      position.settlementProceeds = round(Number(position.settlementProceeds || 0) + gross);
-      position.updatedAt = now;
-      position.exitFills ||= [];
-      position.exitFills.push({
-        price,
-        shares: round(shares),
-        notional: round(gross),
-        fee,
-        allocatedCostBasis: round(allocatedBasis),
-        realizedPnl: round(realized),
-        at: now,
-        visibleBidSize: available,
-      });
-      this.state.account.cash = round(Number(this.state.account.cash) + gross - fee);
-      this.state.account.realizedPnl = round(Number(this.state.account.realizedPnl) + realized);
-      this.state.account.totalFees = round(Number(this.state.account.totalFees) + fee, 5);
-      activeOrder.fills.push(position.exitFills.at(-1));
-      activeOrder.filledShares = round(Number(activeOrder.filledShares) + shares);
-      activeOrder.totalProceeds = round(Number(activeOrder.totalProceeds) + gross);
-      activeOrder.totalFees = round(Number(activeOrder.totalFees) + fee, 5);
-      grossTotal += gross;
-      feeTotal += fee;
-      remaining = Number(position.remainingShares);
-      level.availableSize = Math.max(0, available - shares);
-      level.size = Math.max(0, Number(level.size) - shares);
-    }
-    if (grossTotal <= EPSILON) return false;
-    activeOrder.updatedAt = now;
-    activeOrder.completedAt = null;
-    const fullyClosed = Number(position.remainingShares) <= EPSILON;
-    activeOrder.status = fullyClosed ? 'FILLED' : 'PARTIAL_FILL_PENDING';
-    activeOrder.averageFillPrice = activeOrder.filledShares > EPSILON
-      ? round(activeOrder.totalProceeds / activeOrder.filledShares) : null;
-    activeOrder.reason = fullyClosed
-      ? 'Hard stop closed the position by selling visible bids at or below the $0.20 trigger.'
-      : 'Hard stop triggered; only available bid depth filled, so the remaining shares stay open and the stop remains latched.';
-    if (fullyClosed) {
-      position.remainingShares = 0;
-      position.remainingCostBasis = 0;
-      const outcome = 'STOP_LOSS_EXIT';
-      position.status = outcome;
-      position.closedBy = reason;
-      position.updatedAt = now;
-      position.exitReason = reason;
-      position.exitAveragePrice = activeOrder.averageFillPrice;
-      position.exitAt = now;
-      position.stopLossState = 'FILLED';
-      this.finishPosition(position, outcome, now);
-      activeOrder.completedAt = now;
-      this.log('POSITION_HARD_STOP_EXIT', {
-        positionId: position.id,
-        side: position.side,
-        shares: activeOrder.filledShares,
-        averageExitPrice: activeOrder.averageFillPrice,
-        proceeds: round(grossTotal),
-        exitFees: round(feeTotal, 5),
-        realizedPnl: position.realizedPnl,
-        basisBefore,
-        sharesBefore,
-        exitOutsideBandAllowed: true,
-        exitReason: reason,
-      });
-      return true;
-    }
-    this.log('POSITION_PARTIAL_HARD_STOP_EXIT', {
-      positionId: position.id,
-      side: position.side,
-      soldShares: activeOrder.filledShares,
-      remainingShares: position.remainingShares,
-      averageExitPrice: activeOrder.averageFillPrice,
-      exitOutsideBandAllowed: true,
-      exitReason: reason,
-    });
-    return false;
   }
 
   observeDipLevels(window, now) {
@@ -632,7 +455,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       averageEntryPrice: plan.averagePrice,
       allInAveragePrice: plan.allInAveragePrice,
       entryFees: plan.fees,
-      exitFees: 0,
       settlementProceeds: 0,
       realizedPnl: 0,
       openedAt: executionAt,
@@ -641,8 +463,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       entryFills: fills,
       markBid: this.quotes?.[side]?.bestBid ?? null,
       markUpdatedAt: this.quotes?.[side]?.updatedAt ?? null,
-      stopLossState: 'ARMED',
-      exitOrderId: null,
       resolutionWinner: null,
     };
     const order = {
@@ -739,14 +559,11 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       } else {
         this.observeDipLevels(window, now);
         this.processDipRecoveryEntries(window, now);
-        this.processHardStopExit(window, now);
         const currentWindowPositions = this.state.positions.filter((position) =>
           position.windowStart === window.start
           && position.status === 'OPEN'
           && Number(position.remainingShares) > EPSILON);
-        const pendingStop = currentWindowPositions.some((position) => position.stopLossState === 'PENDING');
-        window.status = pendingStop ? 'HARD_STOP_EXIT_PENDING'
-          : currentWindowPositions.length ? 'POSITION_OPEN' : 'WATCHING_FOR_DIPS';
+        window.status = currentWindowPositions.length ? 'POSITION_OPEN' : 'WATCHING_FOR_DIPS';
       }
       await this.resolvePendingPositions(now);
       this.updateEquityCurve(now);
@@ -775,8 +592,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
     const openPositions = this.state.positions.filter((position) =>
       position.windowStart === window.start && position.status === 'OPEN'
       && Number(position.remainingShares) > EPSILON);
-    const pendingStops = openPositions.filter((position) => position.stopLossState === 'PENDING').length;
-    if (pendingStops) return `Hard stop active for ${pendingStops} position(s); waiting for fresh visible bids to finish the exits.`;
     const armed = SIDES.flatMap((side) => window.dipLevels?.[side] || [])
       .filter((level) => level.state === 'ARMED');
     if (armed.length) {
@@ -785,7 +600,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
       return `${armed.length} dip level(s) armed${side ? ` on ${side}` : ''}; waiting for ask >$0.55 and ≤$0.60.`;
     }
     if (openPositions.length) {
-      return `${openPositions.length} independent position(s) open; stop each one at its side’s best bid ≤$0.20, otherwise settle officially.`;
+      return `${openPositions.length} independent position(s) open; all are held to official settlement with no intrawindow exits.`;
     }
     const quotesReady = SIDES.every((side) => Boolean(this.freshQuote(side, now)));
     return quotesReady
@@ -801,17 +616,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
           item.windowStart === window.start
           && item.status === 'OPEN'
           && Number(item.remainingShares) > EPSILON)) {
-          const exitOrder = position.exitOrderId
-            ? this.state.orders.find((order) => order.id === position.exitOrderId)
-            : null;
-          if (exitOrder && ['PENDING', 'PARTIALLY_FILLED', 'PARTIAL_FILL_PENDING'].includes(exitOrder.status)) {
-            exitOrder.status = 'CANCELLED_WINDOW_END';
-            exitOrder.cancelledAt = now;
-            exitOrder.unfilledShares = Math.max(
-              0,
-              Number(exitOrder.requestedShares) - Number(exitOrder.filledShares || 0),
-            );
-          }
           position.status = 'PENDING_RESOLUTION';
           position.pendingResolutionSince = now;
           position.markBid = null;
@@ -821,7 +625,6 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
             side: position.side,
             dipLevel: position.dipLevel,
             remainingShares: position.remainingShares,
-            stopLossState: position.stopLossState,
           });
         }
         window.closedAt = now;
@@ -933,7 +736,7 @@ class BtcSupertrendFlipBot extends BtcVolatilityValueBot {
         ...position,
         markBid,
         floatingPnl: pnl,
-        exitPolicy: 'HARD_STOP_AT_0.20_THEN_SETTLEMENT',
+        exitPolicy: 'HOLD_TO_SETTLEMENT_NO_STOP',
       };
     });
     const quotes = Object.fromEntries(SIDES.map((side) => {

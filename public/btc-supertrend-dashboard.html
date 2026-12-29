@@ -161,15 +161,14 @@
           <div class="detail"><div class="label">Shares by level</div><b>100 shares, then +100 for each deeper level</b></div>
           <div class="detail"><div class="label">Level entries</div><b>Each reached level enters once per side per window</b></div>
           <div class="detail"><div class="label">Order fill</div><b>Full requested shares; visible asks capped at $0.60; fees included</b></div>
-          <div class="detail"><div class="label">Hard stop</div><b>Sell when that side’s best bid is at or below $0.20</b></div>
-          <div class="detail"><div class="label">After stop</div><b>Retry visible bids; otherwise hold to official settlement</b></div>
+          <div class="detail"><div class="label">Position exit</div><b>No stop loss or intrawindow sale; hold to official settlement</b></div>
         </div>
       </article>
     </section>
 
     <section class="grid two">
       <article class="panel">
-        <div class="panel-head"><div><h2>Active positions</h2><div class="small">Every filled dip level is managed and stopped independently</div></div></div>
+        <div class="panel-head"><div><h2>Active positions</h2><div class="small">Every filled dip level stays open until official settlement</div></div></div>
         <div id="positions" class="empty">No open paper positions.</div>
       </article>
       <article class="panel">
@@ -270,7 +269,7 @@
       }).join('');
       const positions = state.positions || [];
       document.getElementById('positions').innerHTML = positions.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Side / level</th><th>Shares left</th><th>Entry avg</th><th>Mark bid</th><th>Floating P&amp;L</th><th>Stop state</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>${safe(p.side)}</b><small>${safe(p.dipLevel || '—')}</small></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>${safe(p.stopLossState || 'ARMED')} · bid ≤ $0.20</td></tr>`).join('')}</tbody></table></div>`
+        ? `<div class="table-wrap"><table><thead><tr><th>Side / level</th><th>Shares</th><th>Entry avg</th><th>Mark bid</th><th>Floating P&amp;L</th><th>Status</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>${safe(p.side)}</b><small>${safe(p.dipLevel || '—')}</small></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>${safe(p.status)}</td></tr>`).join('')}</tbody></table></div>`
         : '<div class="empty">No open paper positions.</div>';
       document.getElementById('tradeTable').innerHTML = trades.length
         ? `<table><thead><tr><th>Closed</th><th>Side / level</th><th>Result</th><th>Shares</th><th>Entry avg</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody>${trades.slice(0, 20).map((t) => `<tr><td>${time(t.closedAt)}</td><td>${safe(t.side)}<small>${safe(t.dipLevel || '—')}</small></td><td>${safe(t.outcome)}</td><td>${fmt(t.entryShares, 3)}</td><td>${money(t.averageEntryPrice)}</td><td>${safe(t.exitReason || t.resolutionWinner || '—')}</td><td class="${Number(t.realizedPnl) >= 0 ? 'positive' : 'negative'}">${money(t.realizedPnl)}</td></tr>`).join('')}</tbody></table>`

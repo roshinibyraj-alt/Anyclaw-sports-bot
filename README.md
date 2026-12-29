@@ -1,16 +1,15 @@
-# Anyclaw BTC 5-Minute Dipped-Side Paper Bot
+# Anyclaw BTC 5-Minute Independent Dip-Recovery Paper Bot
 
 This service runs a paper-only strategy on Polymarket BTC five-minute UP/DOWN markets. It does not sign transactions or submit live orders.
 
 ## Strategy
 
-- Track UP and DOWN CLOB best asks. Arm a signal-side level when its ask falls strictly below $0.40, $0.35, $0.30, $0.25, $0.20, $0.15, $0.10, or $0.05.
-- A reached level can trigger once when that same side's ask recovers into the inclusive $0.53–$0.57 entry band.
-- Buy the dipped-and-recovered side: an UP dip buys UP; a DOWN dip buys DOWN. Level sizes are 100 through 800 shares in +100-share steps.
-- The first filled position locks that window to its purchased side. Later entries can only buy that same side; triggers on the other side are blocked.
-- Sweep visible asks through $0.99 and record actual visible fill prices. Require full depth and enough paper cash including fees; do not record partial entries.
-- Never sell a position intra-window. Hold positions on the locked side to the official five-minute market resolution.
-- Each position settles for $1 per share if its side wins and $0 if it loses. Paper positions can therefore lose their full entry cost.
+- Observe both UP and DOWN CLOB best asks from window open. Arm a side when its ask falls strictly below $0.40.
+- Do not enter during the first 30 seconds. After that, buy the same side once when its ask is inclusively between $0.70 and $0.72.
+- Buy exactly 300 shares per qualifying side. UP and DOWN are independent, so one window can have one UP and one DOWN entry.
+- Sweep visible asks only through $0.72. Require all 300 shares and fees; record actual visible fills and do not simulate a partial buy.
+- A same-side best bid at or below $0.50 triggers a marketable paper sell against visible bids. Record actual exit prices and fees; an unsold remainder keeps its stop active and can settle if depth remains unavailable.
+- Positions not stopped settle for $1 per share if their side wins and $0 if it loses.
 
 ## Account and history
 
@@ -18,7 +17,7 @@ The strategy starts with $10,000 paper capital. On this release, the existing le
 
 ## Dashboard and API
 
-The mobile-friendly dashboard shows UP/DOWN quotes, trigger-side levels, same-side purchases, current window, paper account, positions, equity curve, recent trades, and the archive marker.
+The mobile-friendly dashboard shows UP/DOWN quotes, dip/recovery state, first-entry and second-entry win rates, current window, positions, stop status, equity, recent trades, and the archive marker.
 
 - `npm start` starts the service.
 - `npm test` runs the test suite.

@@ -665,7 +665,7 @@ test('startup archives the active perps ledger and starts a fresh $10,000 BTC st
       listen: false,
     });
     const state = application.bot.snapshot();
-    assert.equal(state.strategy.id, 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v3');
+    assert.equal(state.strategy.id, 'anyclaw-btc5m-independent-dip-recovery-stop-050-paper-v4');
     assert.equal(state.mode, 'PAPER ONLY');
     assert.equal(state.account.startingCapital, 10_000);
     assert.equal(state.account.cash, 10_000);

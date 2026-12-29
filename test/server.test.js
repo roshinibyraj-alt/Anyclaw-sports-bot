@@ -25,7 +25,7 @@ test('health endpoint reports a running paper service without secrets', async (t
       mode: 'PAPER ONLY',
       status: 'running',
       now: 123,
-      strategy: { id: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v3', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
+      strategy: { id: 'anyclaw-btc5m-independent-dip-recovery-stop-050-paper-v4', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
       marketFeed: { status: 'CONNECTED' },
       priceSource: 'POLYMARKET_CLOB',
     }),
@@ -39,7 +39,7 @@ test('health endpoint reports a running paper service without secrets', async (t
     mode: 'PAPER ONLY',
     status: 'running',
     now: 123,
-    strategyId: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v3',
+    strategyId: 'anyclaw-btc5m-independent-dip-recovery-stop-050-paper-v4',
     feedStatus: 'CONNECTED',
     priceSource: 'POLYMARKET_CLOB',
     liveOrderSubmission: false,
@@ -52,7 +52,7 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
       mode: 'PAPER ONLY',
       status: 'waiting',
       now: 123,
-      strategy: { id: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v3', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
+      strategy: { id: 'anyclaw-btc5m-independent-dip-recovery-stop-050-paper-v4', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
       marketFeed: { status: 'WAITING' },
     }),
   }, 0);
@@ -65,28 +65,30 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
     mode: 'PAPER ONLY',
     status: 'waiting',
     now: 123,
-    strategyId: 'anyclaw-btc5m-purchased-side-locked-dip-recovery-paper-v3',
+    strategyId: 'anyclaw-btc5m-independent-dip-recovery-stop-050-paper-v4',
     feedStatus: 'WAITING',
     priceSource: 'Polymarket CLOB UP/DOWN best asks',
     liveOrderSubmission: false,
   });
 });
 
-test('dashboard shows the purchased-side lock, sweep limit, and mobile layout', async (t) => {
+test('dashboard shows independent entry rules, entry win rates, stop loss, and mobile layout', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC 5-minute dip-recovery ladder/);
-  assert.match(html, /Dip triggers · first fill locks purchased side/);
-  assert.match(html, /Trigger-side ask from \$0.53 through \$0.57/);
-  assert.match(html, /UP dip buys UP; DOWN dip buys DOWN/);
-  assert.match(html, /Only triggers on the locked side may enter/);
-  assert.match(html, /Visible asks swept through \$0.99/);
-  assert.match(html, /Strictly below \$0.40, then every \$0.05 down to \$0.05/);
-  assert.match(html, /No stop loss or intrawindow sale; hold to official settlement/);
+  assert.match(html, /BTC 5-minute independent dip recovery/);
+  assert.match(html, /Independent dip triggers/);
+  assert.match(html, /First entry win rate/);
+  assert.match(html, /Second entry win rate/);
+  assert.match(html, /Same-side ask from \$0.70 through \$0.72/);
+  assert.match(html, /No entry in first 30 seconds/);
+  assert.match(html, /300 shares per side, once each/);
+  assert.match(html, /one UP plus one DOWN entry/);
+  assert.match(html, /best bid ≤ \$0.50/);
+  assert.match(html, /visible asks no higher than \$0.72/);
   assert.match(html, /dipLadder/);
   assert.match(html, /archived separately/);
   assert.match(html, /api\/state/);

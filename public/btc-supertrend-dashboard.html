@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101b35">
-  <title>BTC 5m Dip-Recovery Paper Bot</title>
+  <title>BTC 5m Independent Dip-Recovery Paper Bot</title>
   <style>
     :root {
       color-scheme: light;
@@ -30,6 +30,7 @@
     .wrap { width: min(1100px, calc(100% - 28px)); margin: 16px auto 40px; }
     .grid { display: grid; gap: 14px; }
     .summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .entry-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }
     .two { grid-template-columns: minmax(0, 1.4fr) minmax(280px, .9fr); margin-top: 14px; }
     .quotes { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 14px; }
     .panel, .metric, .quote {
@@ -85,7 +86,7 @@
     .ladder-state { color: var(--muted); font-weight: 750; text-align: right; }
     .ladder-state.armed { color: var(--amber); }
     .ladder-state.filled { color: var(--green); }
-    .ladder-state.locked { color: #7c6b90; }
+    .ladder-state.stop { color: var(--red); }
     .ladder-state.expired { color: #8791a5; }
     .foot { text-align: center; color: #8791a5; font-size: 11px; padding: 20px; }
     @media (max-width: 760px) {
@@ -118,8 +119,8 @@
   <header>
     <div class="topline">
       <div>
-        <h1>BTC 5-minute dip-recovery ladder</h1>
-        <p class="subtitle">First purchased side locks each window · paper only</p>
+        <h1>BTC 5-minute independent dip recovery</h1>
+        <p class="subtitle">UP and DOWN qualify separately · paper only</p>
       </div>
       <div class="mode">PAPER ONLY</div>
     </div>
@@ -129,7 +130,12 @@
       <div class="metric"><div class="label">Account equity</div><div class="value" id="equity">$10,000.00</div><div class="small" id="equitySub">Fresh paper ledger</div></div>
       <div class="metric"><div class="label">Realized P&amp;L</div><div class="value" id="realized">$0.00</div><div class="small" id="cash">Cash $10,000.00</div></div>
       <div class="metric"><div class="label">Wins / losses</div><div class="value" id="winLoss">0 / 0</div><div class="small" id="tradeCount">0 closed trades</div></div>
-      <div class="metric"><div class="label">Open positions</div><div class="value" id="openCount">0</div><div class="small" id="openSub">Only one purchased side per window</div></div>
+      <div class="metric"><div class="label">Open positions</div><div class="value" id="openCount">0</div><div class="small" id="openSub">Up to one entry per side</div></div>
+    </section>
+
+    <section class="grid entry-stats" aria-label="Win rate by entry order">
+      <div class="metric"><div class="label">First entry win rate</div><div class="value" id="firstEntryWinRate">—</div><div class="small" id="firstEntryWinSub">No closed first entries</div></div>
+      <div class="metric"><div class="label">Second entry win rate</div><div class="value" id="secondEntryWinRate">—</div><div class="small" id="secondEntryWinSub">No closed second entries</div></div>
     </section>
 
     <section class="grid quotes">
@@ -148,7 +154,7 @@
     <section class="grid two">
       <article class="panel">
         <div class="panel-head">
-          <div><h2>Dip triggers · first fill locks purchased side</h2><div class="small">Only triggers on the locked side may enter.</div></div>
+          <div><h2>Independent dip triggers</h2><div class="small">Each side may enter once; both sides can fill in one window.</div></div>
           <span class="tag" id="clobStatus"><i class="dot"></i>CLOB</span>
         </div>
         <div id="dipLadder" class="ladder-grid"></div>
@@ -156,22 +162,23 @@
       <article class="panel">
         <div class="panel-head"><div><h2>Window &amp; entry</h2><div class="small" id="windowTitle">Discovering market</div></div><span class="tag" id="windowTimer">—</span></div>
         <div class="statusline" id="statusMessage">Starting paper bot…</div>
-        <div class="statusline" id="sideLockStatus" style="margin-top:9px">First successful purchase locks this window to that side.</div>
+        <div class="statusline" id="windowEntryStatus" style="margin-top:9px">Maximum one UP and one DOWN entry per window.</div>
         <div class="details" style="margin-top:11px">
-          <div class="detail"><div class="label">Same-side recovery band</div><b>Trigger-side ask from $0.53 through $0.57</b></div>
-          <div class="detail"><div class="label">Dip levels</div><b>Strictly below $0.40, then every $0.05 down to $0.05</b></div>
-          <div class="detail"><div class="label">Shares by level</div><b>100 shares, then +100 for each deeper level</b></div>
-          <div class="detail"><div class="label">Side mapping</div><b>UP dip buys UP; DOWN dip buys DOWN</b></div>
-          <div class="detail"><div class="label">Purchased-side lock</div><b>After the first fill, later entries can only buy that same side</b></div>
-          <div class="detail"><div class="label">Order fill</div><b>Visible asks swept through $0.99; actual fill levels and fees recorded</b></div>
-          <div class="detail"><div class="label">Position exit</div><b>No stop loss or intrawindow sale; hold to official settlement</b></div>
+          <div class="detail"><div class="label">Dip monitor</div><b>Starts at window open; arm a side below $0.40</b></div>
+          <div class="detail"><div class="label">Entry timing</div><b>No entry in first 30 seconds</b></div>
+          <div class="detail"><div class="label">Recovery ask</div><b>Same-side ask from $0.70 through $0.72</b></div>
+          <div class="detail"><div class="label">Entry size</div><b>300 shares per side, once each</b></div>
+          <div class="detail"><div class="label">Window limit</div><b>Up to one UP plus one DOWN entry</b></div>
+          <div class="detail"><div class="label">Order fill</div><b>Require all 300 shares; sweep visible asks no higher than $0.72</b></div>
+          <div class="detail"><div class="label">Stop loss</div><b>At best bid ≤ $0.50; sell visible bids at actual prices</b></div>
+          <div class="detail"><div class="label">If depth is short</div><b>Keep the stop active for the unsold shares; they can settle</b></div>
         </div>
       </article>
     </section>
 
     <section class="grid two">
       <article class="panel">
-        <div class="panel-head"><div><h2>Active positions</h2><div class="small">All positions remain on the first purchased side and settle officially</div></div></div>
+        <div class="panel-head"><div><h2>Active positions</h2><div class="small">Shows entry order, remaining shares, stop status, and mark-to-market</div></div></div>
         <div id="positions" class="empty">No open paper positions.</div>
       </article>
       <article class="panel">
@@ -181,7 +188,7 @@
     </section>
 
     <section class="panel" style="margin-top:14px">
-        <div class="panel-head"><div><h2>Recent paper trades</h2><div class="small">Official five-minute market resolutions</div></div></div>
+        <div class="panel-head"><div><h2>Recent paper trades</h2><div class="small">Entry order and realized result after stop or settlement</div></div></div>
       <div class="table-wrap" id="tradeTable"></div>
     </section>
 
@@ -239,6 +246,16 @@
       document.getElementById('winLoss').textContent = `${wins} / ${losses}`;
       document.getElementById('tradeCount').textContent = `${account.totalTrades ?? trades.length} closed · ${pct(account.winRate)} profitable`;
       document.getElementById('openSub').textContent = `${account.openPositions ?? 0} currently open`;
+      const entryStats = account.entryWinRates || {};
+      for (const [key, label] of [['first', 'First'], ['second', 'Second']]) {
+        const stats = entryStats[key] || {};
+        const suffix = key === 'first' ? 'first' : 'second';
+        document.getElementById(`${suffix}EntryWinRate`).textContent =
+          validNumber(stats.winRate) ? pct(stats.winRate) : '—';
+        document.getElementById(`${suffix}EntryWinSub`).textContent = stats.closedTrades
+          ? `${stats.wins || 0}W · ${stats.losses || 0}L · ${stats.breakeven || 0} BE · ${stats.closedTrades} closed`
+          : `No closed ${suffix} entries`;
+      }
       for (const side of ['UP', 'DOWN']) {
         const quote = state.currentWindow?.quotes?.[side] || {};
         const prefix = side.toLowerCase();
@@ -254,37 +271,38 @@
       document.getElementById('windowTitle').textContent = window?.marketTitle || window?.marketSlug || 'Discovering market';
       document.getElementById('windowTimer').textContent = window ? `${window.secondsRemaining}s left` : '—';
       document.getElementById('statusMessage').innerHTML = `<strong>${safe(state.status || 'WAITING')}:</strong> ${safe(state.statusMessage || '')}`;
-      document.getElementById('sideLockStatus').innerHTML = window?.lockedSide
-        ? `<strong>Window locked to buying ${safe(window.lockedSide)}.</strong> Entries on the other side are blocked.`
-        : 'No position entered yet. The first successful purchase locks this window to that side.';
+       const entriesBySide = window?.entriesBySide || {};
+       document.getElementById('windowEntryStatus').innerHTML = window
+         ? `<strong>${window.entryCount || 0}/2 entries filled.</strong> UP ${entriesBySide.UP || 0}/1 · DOWN ${entriesBySide.DOWN || 0}/1; neither side blocks the other.`
+         : 'Maximum one UP and one DOWN entry per window.';
       const ladder = window?.dipLevels || {};
       document.getElementById('dipLadder').innerHTML = ['UP', 'DOWN'].map((signalSide) => {
         const levels = ladder[signalSide] || [];
         const boughtSide = signalSide;
         const rows = levels.length ? levels.map((level) => {
-          const stateClass = level.state === 'ARMED' ? 'armed' : level.state === 'FILLED' ? 'filled' : level.state === 'EXPIRED' ? 'expired' : level.state === 'LOCKED_OUT' ? 'locked' : '';
-          const statusText = level.state === 'LOCKED_OUT'
-            ? `LOCKED · buy ${safe(window?.lockedSide || '—')}`
-            : level.state === 'ARMED'
-            ? `ARMED · ask ${money(level.lowestAsk)}`
+          const stateClass = level.state === 'ARMED' ? 'armed' : level.state === 'FILLED' ? 'filled' : level.state === 'EXPIRED' ? 'expired' : '';
+          const waitingForDelay = level.state === 'ARMED'
+            && Number(window?.elapsedMs || 0) < Number(state.strategy?.entryStartDelayMs || 30000);
+          const statusText = level.state === 'ARMED'
+            ? waitingForDelay ? `ARMED · unlocks at 30s` : `ARMED · low ${money(level.lowestAsk)}`
             : level.state === 'FILLED'
               ? `FILLED · ${time(level.enteredAt)}`
               : level.state === 'EXPIRED'
                 ? 'EXPIRED'
                 : 'WATCHING';
-          return `<div class="ladder-row"><div><b>${signalSide} ask dipped below ${money(level.threshold)}</b><small>${safe(level.id)} · buy ${boughtSide} · ${fmt(level.shares, 0)} shares</small></div><div class="ladder-state ${stateClass}">${safe(statusText)}</div><div class="ladder-state">${level.positionId ? `#${safe(level.positionId.slice(-6))}` : '—'}</div></div>`;
+          const blockText = level.blockedReason ? ` · ${safe(level.blockedReason)}` : '';
+          return `<div class="ladder-row"><div><b>${signalSide} ask dipped below ${money(level.threshold)}</b><small>${safe(level.id)} · buy ${boughtSide} · ${fmt(level.shares, 0)} shares${blockText}</small></div><div class="ladder-state ${stateClass}">${safe(statusText)}</div><div class="ladder-state">${level.entryNumberInWindow ? `Entry #${safe(level.entryNumberInWindow)}` : '—'}</div></div>`;
         }).join('') : '<div class="empty">Waiting for this market’s quotes.</div>';
-        const heading = window?.lockedSide
-          ? `${signalSide} trigger → buy ${boughtSide} · ${window.lockedSide === boughtSide ? 'allowed side' : 'blocked side'}`
-          : `${signalSide} trigger → buy ${boughtSide} · first fill locks window`;
+        const used = entriesBySide[signalSide] || 0;
+        const heading = `${signalSide} trigger → buy ${boughtSide} · ${used}/1 used`;
         return `<div class="ladder-side"><div class="ladder-title">${heading}</div>${rows}</div>`;
       }).join('');
       const positions = state.positions || [];
       document.getElementById('positions').innerHTML = positions.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Bought / trigger</th><th>Shares</th><th>Entry avg</th><th>Mark bid</th><th>Floating P&amp;L</th><th>Status</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>Buy ${safe(p.side)}</b><small>${safe(p.signalSide || '—')} trigger · ${safe(p.dipLevel || '—')}</small></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>${safe(p.status)}</td></tr>`).join('')}</tbody></table></div>`
+         ? `<div class="table-wrap"><table><thead><tr><th>Entry / side</th><th>Shares</th><th>Entry avg</th><th>Mark bid</th><th>Floating P&amp;L</th><th>Stop / status</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>Entry #${safe(p.entryNumberInWindow || '—')} · Buy ${safe(p.side)}</b><small>${safe(p.signalSide || '—')} dip · ${safe(p.dipLevel || '—')}</small></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>${safe(p.stopLossState || 'ARMED')} · ${safe(p.status)}</td></tr>`).join('')}</tbody></table></div>`
         : '<div class="empty">No open paper positions.</div>';
       document.getElementById('tradeTable').innerHTML = trades.length
-        ? `<table><thead><tr><th>Closed</th><th>Bought / trigger</th><th>Result</th><th>Shares</th><th>Entry avg</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody>${trades.slice(0, 20).map((t) => `<tr><td>${time(t.closedAt)}</td><td>Buy ${safe(t.side)}<small>${safe(t.signalSide || '—')} trigger · ${safe(t.dipLevel || '—')}</small></td><td>${safe(t.outcome)}</td><td>${fmt(t.entryShares, 3)}</td><td>${money(t.averageEntryPrice)}</td><td>${safe(t.exitReason || t.resolutionWinner || '—')}</td><td class="${Number(t.realizedPnl) >= 0 ? 'positive' : 'negative'}">${money(t.realizedPnl)}</td></tr>`).join('')}</tbody></table>`
+         ? `<table><thead><tr><th>Closed</th><th>Entry / side</th><th>Result</th><th>Shares</th><th>Entry avg</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody>${trades.slice(0, 20).map((t) => `<tr><td>${time(t.closedAt)}</td><td>Entry #${safe(t.entryNumberInWindow || '—')} · Buy ${safe(t.side)}<small>${safe(t.signalSide || '—')} dip · ${safe(t.dipLevel || '—')}</small></td><td>${safe(t.outcome)}</td><td>${fmt(t.entryShares, 3)}</td><td>${money(t.averageEntryPrice)}</td><td>${safe(t.exitReason || t.resolutionWinner || '—')}</td><td class="${Number(t.realizedPnl) >= 0 ? 'positive' : 'negative'}">${money(t.realizedPnl)}</td></tr>`).join('')}</tbody></table>`
         : '<div class="empty">Fresh ledger. No closed trades yet.</div>';
       const equityPoints = (state.equityCurve || []).map((p) => ({ at: p.at, value: Number(p.equity) }));
       lineChart(document.getElementById('equityChart'), equityPoints, '#8057db');

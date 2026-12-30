@@ -85,6 +85,7 @@
     .ladder-row small { display: block; color: var(--muted); margin-top: 2px; }
     .ladder-state { color: var(--muted); font-weight: 750; text-align: right; }
     .ladder-state.armed { color: var(--amber); }
+    .ladder-state.pending { color: #2178b8; }
     .ladder-state.filled { color: var(--green); }
     .ladder-state.stop { color: var(--red); }
     .ladder-state.expired { color: #8791a5; }
@@ -166,12 +167,12 @@
         <div class="details" style="margin-top:11px">
           <div class="detail"><div class="label">Dip monitor</div><b>Starts at window open; arm a side below $0.40</b></div>
           <div class="detail"><div class="label">Entry timing</div><b>No entry in first 30 seconds</b></div>
-          <div class="detail"><div class="label">Recovery ask</div><b>Same-side ask from $0.70 through $0.72</b></div>
+          <div class="detail"><div class="label">Recovery trigger</div><b>Same-side ask reaches $0.70 or higher</b></div>
           <div class="detail"><div class="label">Entry size</div><b>300 shares per side, once each</b></div>
           <div class="detail"><div class="label">Window limit</div><b>Up to one UP plus one DOWN entry</b></div>
-          <div class="detail"><div class="label">Order fill</div><b>Require all 300 shares; sweep visible asks no higher than $0.72</b></div>
-          <div class="detail"><div class="label">Stop loss</div><b>At best bid ≤ $0.50; sell visible bids at actual prices</b></div>
-          <div class="detail"><div class="label">If depth is short</div><b>Keep the stop active for the unsold shares; they can settle</b></div>
+          <div class="detail"><div class="label">Resting entry</div><b>Post a 300-share buy limit at $0.50; fill only when ask and full visible depth reach it</b></div>
+          <div class="detail"><div class="label">Stop loss</div><b>At best bid ≤ $0.20; sell visible bids at actual prices</b></div>
+          <div class="detail"><div class="label">Unfilled order</div><b>Remain resting through the window, then expire if still unfilled</b></div>
         </div>
       </article>
     </section>
@@ -272,26 +273,30 @@
       document.getElementById('windowTimer').textContent = window ? `${window.secondsRemaining}s left` : '—';
       document.getElementById('statusMessage').innerHTML = `<strong>${safe(state.status || 'WAITING')}:</strong> ${safe(state.statusMessage || '')}`;
        const entriesBySide = window?.entriesBySide || {};
+       const restingCount = (window?.orders || []).filter((order) =>
+         order.type === 'LIMIT_BUY' && order.status === 'OPEN').length;
        document.getElementById('windowEntryStatus').innerHTML = window
-         ? `<strong>${window.entryCount || 0}/2 entries filled.</strong> UP ${entriesBySide.UP || 0}/1 · DOWN ${entriesBySide.DOWN || 0}/1; neither side blocks the other.`
+         ? `<strong>${window.entryCount || 0}/2 entries filled · ${restingCount} resting limit order(s).</strong> UP ${entriesBySide.UP || 0}/1 · DOWN ${entriesBySide.DOWN || 0}/1; neither side blocks the other.`
          : 'Maximum one UP and one DOWN entry per window.';
       const ladder = window?.dipLevels || {};
       document.getElementById('dipLadder').innerHTML = ['UP', 'DOWN'].map((signalSide) => {
         const levels = ladder[signalSide] || [];
         const boughtSide = signalSide;
         const rows = levels.length ? levels.map((level) => {
-          const stateClass = level.state === 'ARMED' ? 'armed' : level.state === 'FILLED' ? 'filled' : level.state === 'EXPIRED' ? 'expired' : '';
+          const stateClass = level.state === 'ARMED' ? 'armed' : level.state === 'FILLED' ? 'filled' : level.state === 'LIMIT_ORDER_OPEN' ? 'pending' : level.state === 'EXPIRED' ? 'expired' : '';
           const waitingForDelay = level.state === 'ARMED'
             && Number(window?.elapsedMs || 0) < Number(state.strategy?.entryStartDelayMs || 30000);
           const statusText = level.state === 'ARMED'
             ? waitingForDelay ? `ARMED · unlocks at 30s` : `ARMED · low ${money(level.lowestAsk)}`
+            : level.state === 'LIMIT_ORDER_OPEN'
+              ? `LIMIT RESTING · ${money(state.strategy?.limitBuyPrice)} · ask trigger ${money(level.triggerAsk)}`
             : level.state === 'FILLED'
               ? `FILLED · ${time(level.enteredAt)}`
               : level.state === 'EXPIRED'
                 ? 'EXPIRED'
                 : 'WATCHING';
           const blockText = level.blockedReason ? ` · ${safe(level.blockedReason)}` : '';
-          return `<div class="ladder-row"><div><b>${signalSide} ask dipped below ${money(level.threshold)}</b><small>${safe(level.id)} · buy ${boughtSide} · ${fmt(level.shares, 0)} shares${blockText}</small></div><div class="ladder-state ${stateClass}">${safe(statusText)}</div><div class="ladder-state">${level.entryNumberInWindow ? `Entry #${safe(level.entryNumberInWindow)}` : '—'}</div></div>`;
+          return `<div class="ladder-row"><div><b>${signalSide} ask dipped below ${money(level.threshold)}</b><small>${safe(level.id)} · trigger at ≥ ${money(state.strategy?.recoveryTriggerAsk)} · buy ${boughtSide} · ${fmt(level.shares, 0)} shares${blockText}</small></div><div class="ladder-state ${stateClass}">${safe(statusText)}</div><div class="ladder-state">${level.entryNumberInWindow ? `Entry #${safe(level.entryNumberInWindow)}` : level.state === 'LIMIT_ORDER_OPEN' ? 'Awaiting fill' : '—'}</div></div>`;
         }).join('') : '<div class="empty">Waiting for this market’s quotes.</div>';
         const used = entriesBySide[signalSide] || 0;
         const heading = `${signalSide} trigger → buy ${boughtSide} · ${used}/1 used`;

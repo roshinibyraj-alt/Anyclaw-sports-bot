@@ -25,7 +25,7 @@ test('health endpoint reports a running paper service without secrets', async (t
       mode: 'PAPER ONLY',
       status: 'running',
       now: 123,
-      strategy: { id: 'anyclaw-btc5m-independent-dip-recovery-stop-050-paper-v4', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
+      strategy: { id: 'anyclaw-btc5m-independent-dip-recovery-limit-050-stop-020-paper-v5', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
       marketFeed: { status: 'CONNECTED' },
       priceSource: 'POLYMARKET_CLOB',
     }),
@@ -39,7 +39,7 @@ test('health endpoint reports a running paper service without secrets', async (t
     mode: 'PAPER ONLY',
     status: 'running',
     now: 123,
-    strategyId: 'anyclaw-btc5m-independent-dip-recovery-stop-050-paper-v4',
+    strategyId: 'anyclaw-btc5m-independent-dip-recovery-limit-050-stop-020-paper-v5',
     feedStatus: 'CONNECTED',
     priceSource: 'POLYMARKET_CLOB',
     liveOrderSubmission: false,
@@ -52,7 +52,7 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
       mode: 'PAPER ONLY',
       status: 'waiting',
       now: 123,
-      strategy: { id: 'anyclaw-btc5m-independent-dip-recovery-stop-050-paper-v4', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
+      strategy: { id: 'anyclaw-btc5m-independent-dip-recovery-limit-050-stop-020-paper-v5', signalSource: 'Polymarket CLOB UP/DOWN best asks' },
       marketFeed: { status: 'WAITING' },
     }),
   }, 0);
@@ -65,7 +65,7 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
     mode: 'PAPER ONLY',
     status: 'waiting',
     now: 123,
-    strategyId: 'anyclaw-btc5m-independent-dip-recovery-stop-050-paper-v4',
+    strategyId: 'anyclaw-btc5m-independent-dip-recovery-limit-050-stop-020-paper-v5',
     feedStatus: 'WAITING',
     priceSource: 'Polymarket CLOB UP/DOWN best asks',
     liveOrderSubmission: false,
@@ -83,12 +83,13 @@ test('dashboard shows independent entry rules, entry win rates, stop loss, and m
   assert.match(html, /Independent dip triggers/);
   assert.match(html, /First entry win rate/);
   assert.match(html, /Second entry win rate/);
-  assert.match(html, /Same-side ask from \$0.70 through \$0.72/);
+  assert.match(html, /Same-side ask reaches \$0.70 or higher/);
   assert.match(html, /No entry in first 30 seconds/);
   assert.match(html, /300 shares per side, once each/);
   assert.match(html, /one UP plus one DOWN entry/);
-  assert.match(html, /best bid ≤ \$0.50/);
-  assert.match(html, /visible asks no higher than \$0.72/);
+  assert.match(html, /best bid ≤ \$0.20/);
+  assert.match(html, /buy limit at \$0.50/);
+  assert.match(html, /expire if still unfilled/);
   assert.match(html, /dipLadder/);
   assert.match(html, /archived separately/);
   assert.match(html, /api\/state/);

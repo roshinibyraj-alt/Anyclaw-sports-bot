@@ -5,10 +5,10 @@ This service runs a paper-only strategy on Polymarket BTC five-minute UP/DOWN ma
 ## Strategy
 
 - Observe both UP and DOWN CLOB best asks from window open. Arm a side when its ask falls strictly below $0.40.
-- Do not enter during the first 30 seconds. After that, buy the same side once when its ask is inclusively between $0.70 and $0.72.
+- Monitor both sides for dips below $0.40 from window open. After the first 30 seconds, when a dipped side's ask reaches $0.70 or higher, post one resting buy limit at $0.50.
 - Buy exactly 300 shares per qualifying side. UP and DOWN are independent, so one window can have one UP and one DOWN entry.
-- Sweep visible asks only through $0.72. Require all 300 shares and fees; record actual visible fills and do not simulate a partial buy.
-- A same-side best bid at or below $0.50 triggers a marketable paper sell against visible bids. Record actual exit prices and fees; an unsold remainder keeps its stop active and can settle if depth remains unavailable.
+- Keep the limit order resting until the ask is at or below $0.50 and the full 300-share visible depth and fees are available. Record the entry at the $0.50 limit; cancel an unfilled order when the window ends.
+- A same-side best bid at or below $0.20 triggers a marketable paper sell against visible bids. Record actual exit prices and fees; an unsold remainder keeps its stop active and can settle if depth remains unavailable.
 - Positions not stopped settle for $1 per share if their side wins and $0 if it loses.
 
 ## Account and history

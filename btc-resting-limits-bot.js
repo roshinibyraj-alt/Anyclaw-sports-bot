@@ -31,7 +31,7 @@ const STRATEGY = Object.freeze({
   startingCapitalPerStrategy: STARTING_CAPITAL,
   cancelAfterMs: CANCEL_AFTER_MS,
   plans: PLANS,
-  entryRule: 'At window open each strategy rests a 300-share buy on UP and on DOWN. A buy fills at its limit only when the best ask drops at least one cent below it. Unfilled buys cancel at 3:00. Each side enters at most once per window per strategy.',
+  entryRule: 'At window open each strategy rests a 300-share buy on UP and on DOWN. A buy fills at its limit only when the best ask drops at least one cent below it. Unfilled buys cancel at 3:00. When one side fills, that strategy cancels its other side, so each strategy enters at most once per window.',
   exitRule: 'A resting sell at the target fills only when the best bid rises at least one cent above it. A best bid at or below the stop sells into visible bids with a taker fee. Otherwise the position settles with the market.',
   paperOnly: true,
   liveOrderSubmission: false,
@@ -182,6 +182,7 @@ class BtcRestingLimitsBot extends MarketBot {
 
   expireOrders(window, now) {
     const elapsed = now - window.start;
+    this.cancelOtherSides(window);
     for (const order of window.orders) {
       if (order.status === 'WAITING' && elapsed >= PLACE_WITHIN_MS) {
         order.status = 'SKIPPED';
@@ -198,6 +199,16 @@ class BtcRestingLimitsBot extends MarketBot {
     order.note = note;
     this.state.accounts[order.plan].cancelled += 1;
     this.dirty = true;
+  }
+
+  // One cancels the other: a strategy's first fill ends its buying for the window.
+  cancelOtherSides(window) {
+    const filled = new Set(window.orders.filter((o) => o.status === 'FILLED').map((o) => o.plan));
+    for (const order of window.orders) {
+      if (filled.has(order.plan) && ['WAITING', 'RESTING'].includes(order.status)) {
+        this.cancelOrder(order, 'Other side filled first.');
+      }
+    }
   }
 
   reservedCash(planKey) {
@@ -232,6 +243,7 @@ class BtcRestingLimitsBot extends MarketBot {
     order.filledAt = now;
     account.cash = round(account.cash - cost);
     account.fills += 1;
+    this.cancelOtherSides(window);
     this.state.positions.unshift({
       id: `${order.plan}-${window.start}-${order.side}`,
       plan: order.plan,

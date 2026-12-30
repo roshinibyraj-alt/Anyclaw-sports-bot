@@ -56,6 +56,19 @@ test('a touch does not fill; one cent through fills at the limit with no fee', a
   assert.equal(f.strategy('s25').positions.length, 0);
 });
 
+test('a fill cancels only that strategy\'s other side, even after the trade closes', async () => {
+  const f = await fixture();
+  f.quote('UP', 10_000, 0.37, 0.39);
+  assert.deepEqual(f.strategy('s40').orders.map((o) => o.status), ['FILLED', 'CANCELLED']);
+  assert.deepEqual(f.strategy('s25').orders.map((o) => o.status), ['RESTING', 'RESTING']);
+  f.quote('UP', 12_000, 0.53, 0.54);
+  f.quote('DOWN', 13_000, 0.37, 0.39);
+  assert.equal(f.strategy('s40').positions.length, 0);
+  assert.equal(f.strategy('s40').account.fills, 1);
+  f.quote('DOWN', 14_000, 0.23, 0.24);
+  assert.deepEqual(f.strategy('s25').orders.map((o) => o.status), ['CANCELLED', 'FILLED']);
+});
+
 test('target needs the bid one cent through and pays exactly the target, once per side', async () => {
   const f = await fixture();
   f.quote('UP', 10_000, 0.37, 0.39);

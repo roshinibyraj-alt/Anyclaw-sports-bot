@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
-const BtcRestingLimitsBot = require('./btc-resting-limits-bot');
+const BtcEntryZoneBot = require('./btc-entry-zone-bot');
 const startServer = require('./server');
 const marketData = require('./wick-market-data');
 
@@ -47,22 +47,22 @@ async function startApplication({
   const stateDir = path.resolve(env.DATA_DIR || (railwayRuntime
     ? '/data' : (env.BOT_STATE_DIR || path.join(__dirname, '.data'))));
   await fs.promises.mkdir(stateDir, { recursive: true });
-  const ledgerPath = path.resolve(env.BTC_RESTING_LEDGER_PATH
-    || path.join(stateDir, 'anyclaw-btc5m-resting-limits-v1.json'));
-  const previousLedgerPath = path.join(stateDir, 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1.json');
+  const ledgerPath = path.resolve(env.BTC_ZONE_LEDGER_PATH
+    || path.join(stateDir, 'anyclaw-btc5m-entry-zone-v1.json'));
+  const previousLedgerPath = path.join(stateDir, 'anyclaw-btc5m-resting-limits-v1.json');
   const resolvedStore = store || new PaperLedgerStore(ledgerPath);
   let historyReset = null;
   // A missing new ledger means this is the first start: archive the previous strategy once.
   if (!bot && !resolvedStore.load?.()) {
     try {
-      historyReset = await archivePreviousLedger(previousLedgerPath, 'resting-limits-reset');
+      historyReset = await archivePreviousLedger(previousLedgerPath, 'entry-zone-reset');
       console.log(`[paper-state] archived previous history to ${historyReset.archiveName}; `
         + `${historyReset.previousTradeCount} trades, ${historyReset.previousOpenPositionCount} open positions.`);
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  const resolvedBot = bot || new BtcRestingLimitsBot({
+  const resolvedBot = bot || new BtcEntryZoneBot({
     marketData: api,
     store: resolvedStore,
     historyReset,
@@ -71,8 +71,8 @@ async function startApplication({
   await resolvedBot.initialize();
   const server = startServer(resolvedBot, port, { listen });
   resolvedBot.start();
-  console.log(`MODE: PAPER ONLY — ${BtcRestingLimitsBot.STRATEGY.name}; no live order submission.`);
-  console.log(`[paper-state] ledger ${ledgerPath}; $10,000 per strategy.`);
+  console.log(`MODE: PAPER ONLY — ${BtcEntryZoneBot.STRATEGY.name}; no live order submission.`);
+  console.log(`[paper-state] ledger ${ledgerPath}; $10,000 paper account.`);
 
   const shutdown = async () => {
     try {
@@ -90,7 +90,7 @@ async function startApplication({
 
 if (require.main === module) {
   startApplication().catch((error) => {
-    console.error('Fatal BTC resting-limit paper bot startup error:', error);
+    console.error('Fatal BTC entry-zone paper bot startup error:', error);
     process.exit(1);
   });
 }

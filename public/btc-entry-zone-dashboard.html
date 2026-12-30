@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BTC 5m Resting-Limit Paper Bot</title>
+  <title>BTC 5m Entry-Zone Paper Bot</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;background:#f3f6fb;color:#17233d;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -23,8 +23,8 @@
 </head>
 <body>
 <main>
-  <h1>BTC 5-minute resting limits</h1>
-  <div class="muted">PAPER ONLY · two strategies with separate accounts · 300 shares per order</div>
+  <h1>BTC 5-minute entry zone</h1>
+  <div class="muted">PAPER ONLY · buy $0.83–$0.85 · stop $0.64 · target $1 · 300 shares</div>
   <section class="card">
     <h2 id="title">Loading…</h2>
     <div class="muted" id="status"></div>
@@ -33,9 +33,9 @@
       <div class="box"><span>DOWN bid / ask</span><b id="down">—</b></div>
     </div>
   </section>
-  <div id="strategies"></div>
+  <div id="strategy"></div>
   <section class="card muted">
-    <b>Fill rules.</b> A resting buy fills at its price once the ask is at or below it. If the price is already there when the order is placed, it fills immediately at the ask prices. A target sell fills at the target once the bid is at or above it. A stop sells into visible bids and can fill lower than the stop. Fees apply to stops and to buys that fill immediately. When one side fills, that strategy cancels its other side. Unfilled buys cancel at 3:00. Positions that hit neither level settle with the market.
+    <b>Rules.</b> Buys the first side whose ask is from $0.83 to $0.85, once per window. If there is not enough size shown, the rest counts as filled at $0.85. A bid at or below $0.64 sells into visible bids and can fill lower. Otherwise the position is held to settlement, where a winning share pays $1. Fees apply to the buy and to stops.
     <div id="reset"></div>
   </section>
 </main>
@@ -49,36 +49,30 @@
   const tone = (v) => v > 0 ? 'good' : v < 0 ? 'bad' : '';
   const box = (label, value, cls = '') => `<div class="box"><span>${label}</span><b class="${cls}">${value}</b></div>`;
   const row = (title, sub, right, cls = '') => `<div class="row"><div><b>${title}</b><small>${sub}</small></div><strong class="${cls}">${right}</strong></div>`;
-  const reasons = { TAKE_PROFIT: 'Target hit', STOP_LOSS: 'Stopped', SETTLEMENT_WIN: 'Settled win', SETTLEMENT_LOSS: 'Settled loss' };
+  const reasons = { STOP_LOSS: 'Stopped', SETTLEMENT_WIN: 'Won at $1', SETTLEMENT_LOSS: 'Settled loss' };
 
-  function strategyCard(s) {
-    const a = s.account;
-    const orders = s.orders.map((o) => row(`${o.side} buy ${price(o.limitPrice)}`,
-      esc(o.note || (o.filledAt ? `Filled ${time(o.filledAt)}` : o.placedAt ? `Placed ${time(o.placedAt)}` : 'Waiting to place')),
-      o.status, o.status === 'FILLED' ? 'good' : o.status === 'RESTING' ? 'wait' : '')).join('') || '<div class="muted">No orders yet.</div>';
-    const positions = s.positions.map((p) => row(`${p.side} · ${Math.round(p.remainingShares)} shares @ ${price(p.entryPrice)}`,
+  function card(state) {
+    const a = state.account;
+    const positions = state.positions.map((p) => row(`${p.side} · ${Math.round(p.remainingShares)} shares @ ${price(p.entryPrice)}`,
       p.status === 'PENDING_RESOLUTION' ? 'Waiting for market result'
         : p.stopTriggeredAt ? 'Stop triggered · selling'
-          : `Bid ${price(p.markBid)} · selling at ${price(s.takeProfit)} · stop ${price(s.stop)}`,
+          : `Bid ${price(p.markBid)} · target $1.00 · stop $0.64`,
       money(p.floatingPnl), tone(p.floatingPnl))).join('') || '<div class="muted">No open positions.</div>';
-    const trades = s.trades.map((t) => row(`${t.side} · ${reasons[t.reason] || esc(t.reason)}`,
-      `${time(t.closedAt)} · ${Math.round(t.shares)} shares · ${price(t.entryPrice)} → ${price(t.exitPrice)}${t.fees ? ` · fee ${money(t.fees)}` : ''}`,
+    const trades = state.trades.map((t) => row(`${t.side} · ${reasons[t.reason] || esc(t.reason)}`,
+      `${time(t.closedAt)} · ${Math.round(t.shares)} shares · ${price(t.entryPrice)} → ${price(t.exitPrice)} · fee ${money(t.fees)}`,
       money(t.pnl), tone(t.pnl))).join('') || '<div class="muted">No closed trades yet.</div>';
     return `<section class="card">
-      <h2>${esc(s.name)}</h2>
-      <div class="muted">Sell ${price(s.takeProfit)} · stop ${price(s.stop)}</div>
       <div class="grid">
         ${box('Equity', money(a.equity))}
         ${box('Realized P&L', money(a.realizedPnl), tone(a.realizedPnl))}
         ${box('Floating P&L', money(a.floatingPnl), tone(a.floatingPnl))}
         ${box('Wins / losses', `${a.wins} / ${a.losses}`)}
         ${box('Win rate', a.winRate == null ? '—' : `${a.winRate}%`)}
-        ${box('Filled / cancelled', `${a.fills} / ${a.cancelled}`)}
-        ${box('Targets / stops', `${a.takeProfits} / ${a.stops}`)}
-        ${box('Settled / fees', `${a.settlements} / ${money(a.fees)}`)}
+        ${box('Entries', a.entries)}
+        ${box('Stops / settled', `${a.stops} / ${a.settlements}`)}
+        ${box('Fees on closed', money(a.fees))}
       </div>
-      <h3>This window's orders</h3>${orders}
-      <h3>Open positions</h3>${positions}
+      <h3>Open position</h3>${positions}
       <h3>Recent trades</h3>${trades}
     </section>`;
   }
@@ -91,7 +85,7 @@
       const q = w?.quotes?.[side] || {};
       $(side.toLowerCase()).textContent = `${price(q.bestBid)} / ${price(q.bestAsk)}`;
     }
-    $('strategies').innerHTML = (state.strategies || []).map(strategyCard).join('');
+    $('strategy').innerHTML = state.account ? card(state) : '';
     const r = state.historyReset;
     $('reset').textContent = r?.archived ? `Previous strategy archived: ${r.previousTradeCount} closed trades, ${r.previousOpenPositionCount} open positions.` : '';
   }

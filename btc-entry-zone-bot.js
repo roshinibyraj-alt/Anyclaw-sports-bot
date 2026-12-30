@@ -1,37 +1,34 @@
 'use strict';
 
-// Paper-only BTC five-minute resting-limit strategies, run side by side with
-// separate accounts. Market discovery and the CLOB book/stream come from MarketBot.
+// Paper-only BTC five-minute entry-zone strategy. Market discovery and the CLOB book/stream come from MarketBot.
 const { BtcLimitMartingaleBot: MarketBot } = require('./btc-limit-martingale-bot');
 const { feeScheduleFor, takerFeePerShare } = require('./btc-volatility-edge-strategy');
 
 const WINDOW_MS = 300_000;
-const CANCEL_AFTER_MS = 180_000;
-const PLACE_WITHIN_MS = 30_000;
 const SHARES = 300;
 const STARTING_CAPITAL = 10_000;
+const ENTRY_MIN = 0.83;
+const ENTRY_MAX = 0.85;
+const STOP = 0.64;
 const EPS = 1e-8;
 const SIDES = ['UP', 'DOWN'];
 const MAX_TRADES = 5000;
 const MAX_WINDOWS = 300;
 const MAX_POSITIONS = 500;
 
-const PLANS = Object.freeze([
-  Object.freeze({ key: 's25', name: 'Strategy 1 · buy $0.25', entry: 0.25, takeProfit: 0.35, stop: 0.15 }),
-  Object.freeze({ key: 's40', name: 'Strategy 2 · buy $0.40', entry: 0.40, takeProfit: 0.52, stop: 0.30 }),
-]);
-
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-resting-limits-paper-v1',
-  name: 'BTC 5m · two resting-limit strategies',
+  id: 'anyclaw-btc5m-entry-zone-083-085-paper-v1',
+  name: 'BTC 5m · entry zone $0.83–$0.85',
   mode: 'PAPER ONLY',
   signalSource: 'Polymarket CLOB UP/DOWN order books',
-  sharesPerOrder: SHARES,
-  startingCapitalPerStrategy: STARTING_CAPITAL,
-  cancelAfterMs: CANCEL_AFTER_MS,
-  plans: PLANS,
-  entryRule: 'At window open each strategy rests a 300-share buy on UP and on DOWN. A buy fills once the best ask is at or below its limit: at the limit if it was resting, or immediately at the visible ask prices with a taker fee if the price was already there when placed. Unfilled buys cancel at 3:00. When one side fills, that strategy cancels its other side, so each strategy enters at most once per window.',
-  exitRule: 'A resting sell at the target fills once the best bid is at or above it. A best bid at or below the stop sells into visible bids with a taker fee. Otherwise the position settles with the market.',
+  shares: SHARES,
+  startingCapital: STARTING_CAPITAL,
+  entryMin: ENTRY_MIN,
+  entryMax: ENTRY_MAX,
+  stop: STOP,
+  takeProfit: 1,
+  entryRule: 'Buy 300 shares of the first side whose best ask is from $0.83 to $0.85, at any time in the window. One trade per window.',
+  exitRule: 'A best bid at or below $0.64 sells into visible bids. Otherwise the position is held to market settlement, where a winning share pays $1. Taker fees apply to the buy and to a stop.',
   paperOnly: true,
   liveOrderSubmission: false,
 });
@@ -47,11 +44,9 @@ function newAccount() {
     cash: STARTING_CAPITAL,
     realizedPnl: 0,
     fees: 0,
-    fills: 0,
-    cancelled: 0,
+    entries: 0,
     wins: 0,
     losses: 0,
-    takeProfits: 0,
     stops: 0,
     settlements: 0,
   };
@@ -65,7 +60,7 @@ function createState(now, historyReset = null) {
     updatedAt: now,
     status: 'running',
     statusMessage: 'Waiting for the next BTC five-minute market.',
-    accounts: Object.fromEntries(PLANS.map((plan) => [plan.key, newAccount()])),
+    account: newAccount(),
     currentWindowStart: null,
     windows: [],
     positions: [],
@@ -77,7 +72,7 @@ function createState(now, historyReset = null) {
   };
 }
 
-class BtcRestingLimitsBot extends MarketBot {
+class BtcEntryZoneBot extends MarketBot {
   constructor(options = {}) {
     super({ ...options, windowMs: WINDOW_MS, pollIntervalMs: options.pollIntervalMs || 500 });
     this.state = createState(this.now(), options.historyReset || null);
@@ -88,8 +83,8 @@ class BtcRestingLimitsBot extends MarketBot {
     const saved = this.store?.load?.();
     if (saved) {
       if (saved.schemaVersion !== 1 || saved.strategyId !== STRATEGY.id
-        || !PLANS.every((plan) => Number.isFinite(Number(saved.accounts?.[plan.key]?.cash)))) {
-        throw new Error('The saved ledger does not match the resting-limit strategies; it was left untouched.');
+        || !Number.isFinite(Number(saved.account?.cash))) {
+        throw new Error('The saved ledger does not match the entry-zone strategy; it was left untouched.');
       }
       this.state = saved;
     }
@@ -125,16 +120,7 @@ class BtcRestingLimitsBot extends MarketBot {
         marketTitle: null,
         status: 'WAITING_FOR_MARKET',
         closedAt: null,
-        orders: PLANS.flatMap((plan) => SIDES.map((side) => ({
-          plan: plan.key,
-          side,
-          limitPrice: plan.entry,
-          shares: SHARES,
-          status: 'WAITING',
-          placedAt: null,
-          filledAt: null,
-          note: null,
-        }))),
+        entry: null,
       };
       this.state.windows.push(window);
       this.state.windows = this.state.windows.slice(-MAX_WINDOWS);
@@ -165,13 +151,8 @@ class BtcRestingLimitsBot extends MarketBot {
   evaluate(now) {
     const window = this.currentWindow;
     if (!window || window.closedAt || now >= window.end) return;
-    this.expireOrders(window, now);
     if (!this.windowHasLiveMarket(window)) return;
-    for (const order of window.orders) {
-      const quote = this.usableQuote(order.side, now);
-      if (order.status === 'WAITING') this.placeOrder(window, order, quote, now);
-      else if (order.status === 'RESTING') this.fillOrder(window, order, quote, now);
-    }
+    for (const side of SIDES) this.tryEntry(window, side, now);
     for (const position of this.state.positions) {
       if (position.status === 'OPEN' && position.windowStart === window.start) {
         this.managePosition(position, now);
@@ -179,104 +160,44 @@ class BtcRestingLimitsBot extends MarketBot {
     }
   }
 
-  expireOrders(window, now) {
-    const elapsed = now - window.start;
-    this.cancelOtherSides(window);
-    for (const order of window.orders) {
-      if (order.status === 'WAITING' && elapsed >= PLACE_WITHIN_MS) {
-        order.status = 'SKIPPED';
-        order.note = 'Not placed: bot or market data was not ready in the first 30 seconds.';
-        this.dirty = true;
-      } else if (order.status === 'RESTING' && elapsed >= CANCEL_AFTER_MS) {
-        this.cancelOrder(order, 'Not filled within 3 minutes.');
-      }
-    }
-  }
-
-  cancelOrder(order, note) {
-    order.status = 'CANCELLED';
-    order.note = note;
-    this.state.accounts[order.plan].cancelled += 1;
-    this.dirty = true;
-  }
-
-  // One cancels the other: a strategy's first fill ends its buying for the window.
-  cancelOtherSides(window) {
-    const filled = new Set(window.orders.filter((o) => o.status === 'FILLED').map((o) => o.plan));
-    for (const order of window.orders) {
-      if (filled.has(order.plan) && ['WAITING', 'RESTING'].includes(order.status)) {
-        this.cancelOrder(order, 'Other side filled first.');
-      }
-    }
-  }
-
-  reservedCash(planKey) {
-    const window = this.currentWindow;
-    return (window?.orders || [])
-      .filter((order) => order.plan === planKey && order.status === 'RESTING')
-      .reduce((sum, order) => sum + order.shares * order.limitPrice, 0);
-  }
-
-  placeOrder(window, order, quote, now) {
-    if (now - window.start >= PLACE_WITHIN_MS || quote?.bestAsk == null) return;
-    const available = this.state.accounts[order.plan].cash - this.reservedCash(order.plan);
-    if (available + EPS < order.shares * order.limitPrice) {
-      order.status = 'SKIPPED';
-      order.note = 'Not enough paper cash.';
-    } else {
-      order.status = 'RESTING';
-      order.placedAt = now;
-      if (quote.bestAsk <= order.limitPrice + EPS) this.executeBuy(window, order, quote, now, true);
-    }
-    this.dirty = true;
-  }
-
-  fillOrder(window, order, quote, now) {
-    if (quote?.bestAsk == null || quote.updatedAt < order.placedAt
-      || quote.bestAsk > order.limitPrice + EPS) return;
-    this.executeBuy(window, order, quote, now, false);
-  }
-
-  // Price paid by an order that crosses on arrival: visible asks up to the limit,
-  // with any size beyond them filled at the limit itself.
-  marketableFill(order, quote) {
+  // Visible asks up to the top of the zone, with any size beyond them at $0.85.
+  buyPrice(side, bestAsk) {
     const schedule = feeScheduleFor(this.market);
-    let levels = (this.books[order.side]?.asks || [])
-      .filter((level) => level.price <= order.limitPrice + EPS && level.price >= quote.bestAsk - EPS);
-    if (!levels.length) levels = [{ price: quote.bestAsk, size: order.shares }];
-    let remaining = order.shares;
+    let levels = (this.books[side]?.asks || [])
+      .filter((level) => level.price >= bestAsk - EPS && level.price <= ENTRY_MAX + EPS);
+    if (!levels.length) levels = [{ price: bestAsk, size: SHARES }];
+    let remaining = SHARES;
     let cost = 0;
     let fee = 0;
-    for (const level of [...levels, { price: order.limitPrice, size: order.shares }]) {
+    for (const level of [...levels, { price: ENTRY_MAX, size: SHARES }]) {
       const shares = Math.min(remaining, Number(level.size));
       if (!(shares > EPS)) continue;
       cost += shares * level.price;
       fee += shares * takerFeePerShare(level.price, schedule);
       remaining -= shares;
     }
-    return { price: round(cost / order.shares), fee: round(fee, 5) };
+    return { price: round(cost / SHARES), fee: round(fee, 5) };
   }
 
-  executeBuy(window, order, quote, now, marketable) {
-    const account = this.state.accounts[order.plan];
-    const { price, fee } = marketable
-      ? this.marketableFill(order, quote) : { price: order.limitPrice, fee: 0 };
-    const cost = order.shares * price;
-    order.status = 'FILLED';
-    order.filledAt = now;
-    account.cash = round(account.cash - cost - fee);
-    account.fills += 1;
-    this.cancelOtherSides(window);
+  tryEntry(window, side, now) {
+    if (window.entry) return;
+    const ask = this.usableQuote(side, now)?.bestAsk;
+    if (ask == null || ask < ENTRY_MIN - EPS || ask > ENTRY_MAX + EPS) return;
+    const account = this.state.account;
+    const { price, fee } = this.buyPrice(side, ask);
+    if (account.cash + EPS < SHARES * price + fee) return;
+    window.entry = { side, price, at: now };
+    account.cash = round(account.cash - SHARES * price - fee);
+    account.entries += 1;
     this.state.positions.unshift({
-      id: `${order.plan}-${window.start}-${order.side}`,
-      plan: order.plan,
-      side: order.side,
+      id: `${window.start}-${side}`,
+      side,
       windowStart: window.start,
       windowEnd: window.end,
       marketId: window.marketId,
       status: 'OPEN',
-      shares: order.shares,
-      remainingShares: order.shares,
+      shares: SHARES,
+      remainingShares: SHARES,
       entryPrice: price,
       proceeds: 0,
       fees: fee,
@@ -284,32 +205,22 @@ class BtcRestingLimitsBot extends MarketBot {
       stopConsumed: {},
       openedAt: now,
     });
-    this.log('BUY_FILLED', {
-      plan: order.plan, side: order.side, price, fee, shares: order.shares, observedAsk: quote.bestAsk,
-    });
+    this.log('BUY_FILLED', { side, price, fee, shares: SHARES, observedAsk: ask });
   }
 
   managePosition(position, now) {
-    const plan = PLANS.find((item) => item.key === position.plan);
     const quote = this.usableQuote(position.side, now);
     if (quote?.bestBid == null) return;
     if (!position.stopTriggeredAt) {
-      if (quote.bestBid >= plan.takeProfit - EPS) {
-        position.proceeds = round(position.remainingShares * plan.takeProfit);
-        this.state.accounts[plan.key].cash = round(this.state.accounts[plan.key].cash + position.proceeds);
-        position.remainingShares = 0;
-        this.closePosition(position, 'TAKE_PROFIT', now);
-        return;
-      }
-      if (quote.bestBid > plan.stop + EPS) return;
+      if (quote.bestBid > STOP + EPS) return;
       position.stopTriggeredAt = now;
-      this.log('STOP_TRIGGERED', { plan: plan.key, side: position.side, bestBid: quote.bestBid });
+      this.log('STOP_TRIGGERED', { side: position.side, bestBid: quote.bestBid });
     }
     this.sellStop(position, quote, now);
   }
 
   sellStop(position, quote, now) {
-    const account = this.state.accounts[position.plan];
+    const account = this.state.account;
     const schedule = feeScheduleFor(this.market);
     for (const level of this.books[position.side]?.bids || []) {
       if (position.remainingShares <= EPS) break;
@@ -330,7 +241,7 @@ class BtcRestingLimitsBot extends MarketBot {
   }
 
   closePosition(position, reason, now, winner = null) {
-    const account = this.state.accounts[position.plan];
+    const account = this.state.account;
     const pnl = round(position.proceeds - position.fees - position.shares * position.entryPrice);
     const exitPrice = round(position.proceeds / position.shares);
     Object.assign(position, { status: 'CLOSED', remainingShares: 0 });
@@ -338,12 +249,10 @@ class BtcRestingLimitsBot extends MarketBot {
     account.fees = round(account.fees + position.fees, 5);
     if (pnl > EPS) account.wins += 1;
     else if (pnl < -EPS) account.losses += 1;
-    if (reason === 'TAKE_PROFIT') account.takeProfits += 1;
-    else if (reason === 'STOP_LOSS') account.stops += 1;
+    if (reason === 'STOP_LOSS') account.stops += 1;
     else account.settlements += 1;
     this.state.trades.unshift({
       id: position.id,
-      plan: position.plan,
       side: position.side,
       windowStart: position.windowStart,
       shares: position.shares,
@@ -357,13 +266,13 @@ class BtcRestingLimitsBot extends MarketBot {
       closedAt: now,
     });
     this.state.trades.length = Math.min(this.state.trades.length, MAX_TRADES);
-    this.log('POSITION_CLOSED', { plan: position.plan, side: position.side, reason, exitPrice, pnl });
+    this.log('POSITION_CLOSED', { side: position.side, reason, exitPrice, pnl });
   }
 
   finalizePositionResolution(position, winner, now) {
     const won = position.side === winner;
     const payout = won ? position.remainingShares : 0;
-    const account = this.state.accounts[position.plan];
+    const account = this.state.account;
     account.cash = round(account.cash + payout);
     position.proceeds = round(position.proceeds + payout);
     this.closePosition(position, won ? 'SETTLEMENT_WIN' : 'SETTLEMENT_LOSS', now, winner);
@@ -372,10 +281,6 @@ class BtcRestingLimitsBot extends MarketBot {
   finishExpiredWindows(now) {
     for (const window of this.state.windows) {
       if (window.closedAt || now < window.end) continue;
-      for (const order of window.orders) {
-        if (order.status === 'RESTING') this.cancelOrder(order, 'Window ended.');
-        else if (order.status === 'WAITING') order.status = 'SKIPPED';
-      }
       for (const position of this.state.positions) {
         if (position.windowStart === window.start && position.status === 'OPEN') {
           position.status = 'PENDING_RESOLUTION';
@@ -397,7 +302,6 @@ class BtcRestingLimitsBot extends MarketBot {
     try {
       this.finishExpiredWindows(now);
       const window = this.getOrCreateWindow(Math.floor(now / WINDOW_MS) * WINDOW_MS);
-      this.expireOrders(window, now);
       await this.discoverMarket(window, now);
       await this.refreshBooks(now);
       this.evaluate(this.now());
@@ -423,11 +327,8 @@ class BtcRestingLimitsBot extends MarketBot {
     if (!this.windowHasLiveMarket(window)) {
       return window.marketError || 'Waiting for the current BTC five-minute market.';
     }
-    const resting = window.orders.filter((order) => order.status === 'RESTING').length;
-    const left = Math.ceil((window.start + CANCEL_AFTER_MS - now) / 1000);
-    return left > 0
-      ? `${resting} buy order(s) resting · unfilled orders cancel in ${left}s.`
-      : 'Unfilled buys cancelled · open positions are still managed.';
+    if (window.entry) return `${window.entry.side} bought this window.`;
+    return 'Watching for an ask from $0.83 to $0.85.';
   }
 
   snapshot(now = this.now()) {
@@ -436,44 +337,28 @@ class BtcRestingLimitsBot extends MarketBot {
       const quote = this.windowHasLiveMarket(window) ? this.freshQuote(side, now) : null;
       return [side, { bestBid: quote?.bestBid ?? null, bestAsk: quote?.bestAsk ?? null }];
     }));
-    const strategies = PLANS.map((plan) => {
-      const account = this.state.accounts[plan.key];
-      let floatingPnl = 0;
-      let openValue = 0;
-      let unpriced = 0;
-      const positions = this.state.positions
-        .filter((item) => item.plan === plan.key && item.status !== 'CLOSED')
-        .map((position) => {
-          const bid = position.windowStart === window?.start && position.status === 'OPEN'
-            ? quotes[position.side].bestBid : null;
-          const cost = position.remainingShares * position.entryPrice;
-          const pnl = bid == null ? null : round(position.remainingShares * bid - cost, 2);
-          if (pnl == null) {
-            unpriced += 1;
-            openValue += cost;
-          } else {
-            floatingPnl += pnl;
-            openValue += cost + pnl;
-          }
-          const { stopConsumed, ...visible } = position;
-          return { ...visible, markBid: bid, floatingPnl: pnl };
-        });
-      const closed = account.takeProfits + account.stops + account.settlements;
-      return {
-        ...plan,
-        account: {
-          ...account,
-          floatingPnl: round(floatingPnl, 2),
-          unpricedPositions: unpriced,
-          equity: round(account.cash + openValue, 2),
-          closedTrades: closed,
-          winRate: closed ? round(account.wins / closed * 100, 1) : null,
-        },
-        orders: (window?.orders || []).filter((order) => order.plan === plan.key),
-        positions,
-        trades: this.state.trades.filter((trade) => trade.plan === plan.key).slice(0, 30),
-      };
-    });
+    const account = this.state.account;
+    let floatingPnl = 0;
+    let openValue = 0;
+    let unpriced = 0;
+    const positions = this.state.positions
+      .filter((item) => item.status !== 'CLOSED')
+      .map((position) => {
+        const bid = position.windowStart === window?.start && position.status === 'OPEN'
+          ? quotes[position.side].bestBid : null;
+        const cost = position.remainingShares * position.entryPrice;
+        const pnl = bid == null ? null : round(position.remainingShares * bid - cost, 2);
+        if (pnl == null) {
+          unpriced += 1;
+          openValue += cost;
+        } else {
+          floatingPnl += pnl;
+          openValue += cost + pnl;
+        }
+        const { stopConsumed, ...visible } = position;
+        return { ...visible, markBid: bid, floatingPnl: pnl };
+      });
+    const closed = account.stops + account.settlements;
     return {
       now,
       mode: STRATEGY.mode,
@@ -492,7 +377,16 @@ class BtcRestingLimitsBot extends MarketBot {
         secondsRemaining: Math.max(0, Math.ceil((window.end - now) / 1000)),
         quotes,
       } : null,
-      strategies,
+      account: {
+        ...account,
+        floatingPnl: round(floatingPnl, 2),
+        unpricedPositions: unpriced,
+        equity: round(account.cash + openValue, 2),
+        closedTrades: closed,
+        winRate: closed ? round(account.wins / closed * 100, 1) : null,
+      },
+      positions,
+      trades: this.state.trades.slice(0, 50),
       historyReset: this.state.historyReset,
       persistence: { ...this.state.persistence },
       events: this.state.events.slice(0, 30),
@@ -500,6 +394,6 @@ class BtcRestingLimitsBot extends MarketBot {
   }
 }
 
-BtcRestingLimitsBot.STRATEGY = STRATEGY;
+BtcEntryZoneBot.STRATEGY = STRATEGY;
 
-module.exports = BtcRestingLimitsBot;
+module.exports = BtcEntryZoneBot;

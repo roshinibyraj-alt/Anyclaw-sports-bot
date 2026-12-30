@@ -2,7 +2,7 @@
   "name": "anyclaw-polymarket-btc5m-supertrend-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only Polymarket BTC five-minute resting-limit strategies.",
+  "description": "Paper-only Polymarket BTC five-minute entry-zone strategy.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
-const BtcSupertrendFlipBot = require('./btc-supertrend-flip-bot');
+const BtcRestingLimitsBot = require('./btc-resting-limits-bot');
 const startServer = require('./server');
 const marketData = require('./wick-market-data');
 
@@ -47,60 +47,32 @@ async function startApplication({
   const stateDir = path.resolve(env.DATA_DIR || (railwayRuntime
     ? '/data' : (env.BOT_STATE_DIR || path.join(__dirname, '.data'))));
   await fs.promises.mkdir(stateDir, { recursive: true });
-  const ledgerPath = path.resolve(env.BTC_SUPERTREND_LEDGER_PATH
-    || path.join(stateDir, 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1.json'));
+  const ledgerPath = path.resolve(env.BTC_RESTING_LEDGER_PATH
+    || path.join(stateDir, 'anyclaw-btc5m-resting-limits-v1.json'));
+  const previousLedgerPath = path.join(stateDir, 'anyclaw-btc5m-supertrend-opposite-flip-paper-v1.json');
   const resolvedStore = store || new PaperLedgerStore(ledgerPath);
-  const existingLedger = resolvedStore.load?.();
-  const legacyPerpsLedgerPath = path.resolve(env.PERPS_EXHAUSTION_LEDGER_PATH
-    || path.join(stateDir, 'anyclaw-perps-exhaustion-15m-ledger-v1.json'));
-  let historyReset = existingLedger?.historyReset || null;
-  if (!bot && existingLedger
-    && existingLedger.historyReset?.requestId !== BtcSupertrendFlipBot.RESET_REQUEST_ID) {
-    historyReset = await archivePreviousLedger(
-      ledgerPath,
-      BtcSupertrendFlipBot.RESET_REQUEST_ID,
-      Date.now(),
-    );
-    console.log(`[paper-state] archived active BTC history to ${historyReset.archiveName}; `
-      + `${historyReset.previousTradeCount} trades, ${historyReset.previousOpenPositionCount} open positions.`);
-  }
-  if (!existingLedger && !bot) {
+  let historyReset = null;
+  // A missing new ledger means this is the first start: archive the previous strategy once.
+  if (!bot && !resolvedStore.load?.()) {
     try {
-      historyReset = await archivePreviousLedger(
-        legacyPerpsLedgerPath,
-        BtcSupertrendFlipBot.RESET_REQUEST_ID,
-        Date.now(),
-      );
-      console.log(`[paper-state] archived legacy perps history to ${historyReset.archiveName}; `
+      historyReset = await archivePreviousLedger(previousLedgerPath, 'resting-limits-reset');
+      console.log(`[paper-state] archived previous history to ${historyReset.archiveName}; `
         + `${historyReset.previousTradeCount} trades, ${historyReset.previousOpenPositionCount} open positions.`);
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
-      historyReset = {
-        requestId: BtcSupertrendFlipBot.RESET_REQUEST_ID,
-        archived: false,
-        archiveName: null,
-        previousStrategyId: null,
-        previousTradeCount: 0,
-        previousPositionRecordCount: 0,
-        previousOpenPositionCount: 0,
-        previousCash: null,
-        at: Date.now(),
-        note: 'No legacy perps ledger file was present at release startup.',
-      };
     }
   }
-  const resolvedBot = bot || new BtcSupertrendFlipBot({
+  const resolvedBot = bot || new BtcRestingLimitsBot({
     marketData: api,
     store: resolvedStore,
     historyReset,
-    pollIntervalMs: Number(env.BTC_SUPERTREND_POLL_INTERVAL_MS || 500),
   });
 
   await resolvedBot.initialize();
   const server = startServer(resolvedBot, port, { listen });
   resolvedBot.start();
-  console.log(`MODE: PAPER ONLY — ${BtcSupertrendFlipBot.STRATEGY.name}; no live order submission.`);
-  console.log(`[paper-state] BTC five-minute ledger ${ledgerPath}; starting capital $10,000.`);
+  console.log(`MODE: PAPER ONLY — ${BtcRestingLimitsBot.STRATEGY.name}; no live order submission.`);
+  console.log(`[paper-state] ledger ${ledgerPath}; $10,000 per strategy.`);
 
   const shutdown = async () => {
     try {
@@ -118,7 +90,7 @@ async function startApplication({
 
 if (require.main === module) {
   startApplication().catch((error) => {
-    console.error('Fatal BTC CLOB dip-recovery paper bot startup error:', error);
+    console.error('Fatal BTC resting-limit paper bot startup error:', error);
     process.exit(1);
   });
 }

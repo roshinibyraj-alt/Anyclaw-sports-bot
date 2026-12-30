@@ -72,29 +72,17 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
   });
 });
 
-test('dashboard shows opposite-side entries, settlement-only exits, and mobile layout', async (t) => {
+test('dashboard is mobile-first and states the resting-limit fill rules', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC 5-minute opposite-side dip recovery/);
-  assert.match(html, /Independent dip triggers/);
-  assert.match(html, /First entry win rate/);
-  assert.match(html, /Second entry win rate/);
-  assert.match(html, /Signal-side ask reaches \$0.70 or higher/);
-  assert.match(html, /No entry in first 30 seconds/);
-  assert.match(html, /300 shares per qualifying signal, once per signal side/);
-  assert.match(html, /At most one trigger per signal side/);
-  assert.match(html, /no price ceiling/);
-  assert.match(html, /No stop loss/);
-  assert.match(html, /official settlement/);
-  assert.match(html, /dipLadder/);
-  assert.match(html, /archived separately/);
-  assert.match(html, /api\/state/);
-  assert.match(html, /viewport/);
-  assert.doesNotMatch(html, /order signing|connect wallet|live trading/i);
+  for (const text of [/BTC 5-minute resting limits/, /PAPER ONLY/, /separate accounts/,
+    /ask drops 1¢ below/, /bid rises 1¢ above/, /Fees apply to stops only/, /cancel at 3:00/,
+    /This window's orders/, /Open positions/, /Floating P&L/, /viewport/, /api\/state/]) assert.match(html, text);
+  assert.doesNotThrow(() => new (require('node:vm').Script)(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
 });
 
 test('unknown dashboard paths still return 404', async (t) => {

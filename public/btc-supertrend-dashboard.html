@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101b35">
-  <title>BTC 5m Independent Dip-Recovery Paper Bot</title>
+  <title>BTC 5m Opposite-Side Dip-Recovery Paper Bot</title>
   <style>
     :root {
       color-scheme: light;
@@ -120,8 +120,8 @@
   <header>
     <div class="topline">
       <div>
-        <h1>BTC 5-minute independent dip recovery</h1>
-        <p class="subtitle">UP and DOWN qualify separately · paper only</p>
+        <h1>BTC 5-minute opposite-side dip recovery</h1>
+        <p class="subtitle">A qualified signal buys the opposite side immediately · paper only</p>
       </div>
       <div class="mode">PAPER ONLY</div>
     </div>
@@ -131,7 +131,7 @@
       <div class="metric"><div class="label">Account equity</div><div class="value" id="equity">$10,000.00</div><div class="small" id="equitySub">Fresh paper ledger</div></div>
       <div class="metric"><div class="label">Realized P&amp;L</div><div class="value" id="realized">$0.00</div><div class="small" id="cash">Cash $10,000.00</div></div>
       <div class="metric"><div class="label">Wins / losses</div><div class="value" id="winLoss">0 / 0</div><div class="small" id="tradeCount">0 closed trades</div></div>
-      <div class="metric"><div class="label">Open positions</div><div class="value" id="openCount">0</div><div class="small" id="openSub">Up to one entry per side</div></div>
+        <div class="metric"><div class="label">Open positions</div><div class="value" id="openCount">0</div><div class="small" id="openSub">Up to one trigger per signal side</div></div>
     </section>
 
     <section class="grid entry-stats" aria-label="Win rate by entry order">
@@ -155,7 +155,7 @@
     <section class="grid two">
       <article class="panel">
         <div class="panel-head">
-          <div><h2>Independent dip triggers</h2><div class="small">Each side may enter once; both sides can fill in one window.</div></div>
+          <div><h2>Independent dip triggers</h2><div class="small">Each signal side may trigger once; both may qualify in one window.</div></div>
           <span class="tag" id="clobStatus"><i class="dot"></i>CLOB</span>
         </div>
         <div id="dipLadder" class="ladder-grid"></div>
@@ -167,19 +167,19 @@
         <div class="details" style="margin-top:11px">
           <div class="detail"><div class="label">Dip monitor</div><b>Starts at window open; arm a side below $0.40</b></div>
           <div class="detail"><div class="label">Entry timing</div><b>No entry in first 30 seconds</b></div>
-          <div class="detail"><div class="label">Recovery trigger</div><b>Same-side ask reaches $0.70 or higher</b></div>
-          <div class="detail"><div class="label">Entry size</div><b>300 shares per side, once each</b></div>
-          <div class="detail"><div class="label">Window limit</div><b>Up to one UP plus one DOWN entry</b></div>
-          <div class="detail"><div class="label">Resting entry</div><b>Post a 300-share buy limit at $0.50; fill only when ask and full visible depth reach it</b></div>
-          <div class="detail"><div class="label">Stop loss</div><b>At best bid ≤ $0.20; sell visible bids at actual prices</b></div>
-          <div class="detail"><div class="label">Unfilled order</div><b>Remain resting through the window, then expire if still unfilled</b></div>
+          <div class="detail"><div class="label">Recovery trigger</div><b>Signal-side ask reaches $0.70 or higher</b></div>
+          <div class="detail"><div class="label">Entry size</div><b>300 shares per qualifying signal, once per signal side</b></div>
+          <div class="detail"><div class="label">Window limit</div><b>At most one trigger per signal side, up to two entries</b></div>
+          <div class="detail"><div class="label">Entry execution</div><b>Immediately sweep the opposite ask book for 300 shares; no price ceiling; record actual prices</b></div>
+          <div class="detail"><div class="label">Stop loss</div><b>No stop loss; filled positions are held to official settlement</b></div>
+          <div class="detail"><div class="label">Insufficient book or cash</div><b>Keep the qualified trigger pending and retry at current asks; expire at window end</b></div>
         </div>
       </article>
     </section>
 
     <section class="grid two">
       <article class="panel">
-        <div class="panel-head"><div><h2>Active positions</h2><div class="small">Shows entry order, remaining shares, stop status, and mark-to-market</div></div></div>
+        <div class="panel-head"><div><h2>Active positions</h2><div class="small">Shows the signal side, opposite-side fill, remaining shares, and mark-to-market</div></div></div>
         <div id="positions" class="empty">No open paper positions.</div>
       </article>
       <article class="panel">
@@ -189,7 +189,7 @@
     </section>
 
     <section class="panel" style="margin-top:14px">
-        <div class="panel-head"><div><h2>Recent paper trades</h2><div class="small">Entry order and realized result after stop or settlement</div></div></div>
+        <div class="panel-head"><div><h2>Recent paper trades</h2><div class="small">Actual entry sweep and result after official settlement</div></div></div>
       <div class="table-wrap" id="tradeTable"></div>
     </section>
 
@@ -272,39 +272,40 @@
       document.getElementById('windowTitle').textContent = window?.marketTitle || window?.marketSlug || 'Discovering market';
       document.getElementById('windowTimer').textContent = window ? `${window.secondsRemaining}s left` : '—';
       document.getElementById('statusMessage').innerHTML = `<strong>${safe(state.status || 'WAITING')}:</strong> ${safe(state.statusMessage || '')}`;
-       const entriesBySide = window?.entriesBySide || {};
-       const restingCount = (window?.orders || []).filter((order) =>
-         order.type === 'LIMIT_BUY' && order.status === 'OPEN').length;
+        const entriesBySide = window?.entriesBySignalSide || {};
+        const pendingCount = (window?.orders || []).filter((order) =>
+          order.type === 'MARKETABLE_BUY'
+          && ['WAITING_FOR_BOOK', 'WAITING_FOR_CASH'].includes(order.status)).length;
        document.getElementById('windowEntryStatus').innerHTML = window
-         ? `<strong>${window.entryCount || 0}/2 entries filled · ${restingCount} resting limit order(s).</strong> UP ${entriesBySide.UP || 0}/1 · DOWN ${entriesBySide.DOWN || 0}/1; neither side blocks the other.`
-         : 'Maximum one UP and one DOWN entry per window.';
+          ? `<strong>${window.entryCount || 0}/2 entries filled · ${pendingCount} triggered entry(s) waiting.</strong> UP signal ${entriesBySide.UP || 0}/1 · DOWN signal ${entriesBySide.DOWN || 0}/1.`
+          : 'Maximum one trigger per signal side per window.';
       const ladder = window?.dipLevels || {};
       document.getElementById('dipLadder').innerHTML = ['UP', 'DOWN'].map((signalSide) => {
         const levels = ladder[signalSide] || [];
-        const boughtSide = signalSide;
+        const boughtSide = signalSide === 'UP' ? 'DOWN' : 'UP';
         const rows = levels.length ? levels.map((level) => {
-          const stateClass = level.state === 'ARMED' ? 'armed' : level.state === 'FILLED' ? 'filled' : level.state === 'LIMIT_ORDER_OPEN' ? 'pending' : level.state === 'EXPIRED' ? 'expired' : '';
+          const stateClass = level.state === 'ARMED' ? 'armed' : level.state === 'FILLED' ? 'filled' : level.state === 'OPPOSITE_ENTRY_PENDING' ? 'pending' : level.state === 'EXPIRED' ? 'expired' : '';
           const waitingForDelay = level.state === 'ARMED'
             && Number(window?.elapsedMs || 0) < Number(state.strategy?.entryStartDelayMs || 30000);
           const statusText = level.state === 'ARMED'
             ? waitingForDelay ? `ARMED · unlocks at 30s` : `ARMED · low ${money(level.lowestAsk)}`
-            : level.state === 'LIMIT_ORDER_OPEN'
-              ? `LIMIT RESTING · ${money(state.strategy?.limitBuyPrice)} · ask trigger ${money(level.triggerAsk)}`
+            : level.state === 'OPPOSITE_ENTRY_PENDING'
+              ? `TRIGGERED · opposite ${boughtSide} entry pending · signal ${money(level.triggerAsk)}`
             : level.state === 'FILLED'
               ? `FILLED · ${time(level.enteredAt)}`
               : level.state === 'EXPIRED'
                 ? 'EXPIRED'
                 : 'WATCHING';
           const blockText = level.blockedReason ? ` · ${safe(level.blockedReason)}` : '';
-          return `<div class="ladder-row"><div><b>${signalSide} ask dipped below ${money(level.threshold)}</b><small>${safe(level.id)} · trigger at ≥ ${money(state.strategy?.recoveryTriggerAsk)} · buy ${boughtSide} · ${fmt(level.shares, 0)} shares${blockText}</small></div><div class="ladder-state ${stateClass}">${safe(statusText)}</div><div class="ladder-state">${level.entryNumberInWindow ? `Entry #${safe(level.entryNumberInWindow)}` : level.state === 'LIMIT_ORDER_OPEN' ? 'Awaiting fill' : '—'}</div></div>`;
+          return `<div class="ladder-row"><div><b>${signalSide} ask dipped below ${money(level.threshold)}</b><small>${safe(level.id)} · trigger at ≥ ${money(state.strategy?.recoveryTriggerAsk)} · immediately buy opposite ${boughtSide} · ${fmt(level.shares, 0)} shares, no price ceiling${blockText}</small></div><div class="ladder-state ${stateClass}">${safe(statusText)}</div><div class="ladder-state">${level.entryNumberInWindow ? `Entry #${safe(level.entryNumberInWindow)}` : level.state === 'OPPOSITE_ENTRY_PENDING' ? 'Awaiting book' : '—'}</div></div>`;
         }).join('') : '<div class="empty">Waiting for this market’s quotes.</div>';
         const used = entriesBySide[signalSide] || 0;
-        const heading = `${signalSide} trigger → buy ${boughtSide} · ${used}/1 used`;
+        const heading = `${signalSide} signal → buy ${boughtSide} · ${used}/1 used`;
         return `<div class="ladder-side"><div class="ladder-title">${heading}</div>${rows}</div>`;
       }).join('');
       const positions = state.positions || [];
       document.getElementById('positions').innerHTML = positions.length
-         ? `<div class="table-wrap"><table><thead><tr><th>Entry / side</th><th>Shares</th><th>Entry avg</th><th>Mark bid</th><th>Floating P&amp;L</th><th>Stop / status</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>Entry #${safe(p.entryNumberInWindow || '—')} · Buy ${safe(p.side)}</b><small>${safe(p.signalSide || '—')} dip · ${safe(p.dipLevel || '—')}</small></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>${safe(p.stopLossState || 'ARMED')} · ${safe(p.status)}</td></tr>`).join('')}</tbody></table></div>`
+         ? `<div class="table-wrap"><table><thead><tr><th>Entry / side</th><th>Shares</th><th>Entry avg</th><th>Mark bid</th><th>Floating P&amp;L</th><th>Exit policy / status</th></tr></thead><tbody>${positions.map((p) => `<tr><td><b>Entry #${safe(p.entryNumberInWindow || '—')} · Buy ${safe(p.side)}</b><small>${safe(p.signalSide || '—')} signal · ${safe(p.dipLevel || '—')}</small></td><td>${fmt(p.remainingShares, 3)}</td><td>${money(p.averageEntryPrice)}</td><td>${money(p.markBid)}</td><td class="${Number(p.floatingPnl) >= 0 ? 'positive' : 'negative'}">${money(p.floatingPnl)}</td><td>Hold to settlement · ${safe(p.status)}</td></tr>`).join('')}</tbody></table></div>`
         : '<div class="empty">No open paper positions.</div>';
       document.getElementById('tradeTable').innerHTML = trades.length
          ? `<table><thead><tr><th>Closed</th><th>Entry / side</th><th>Result</th><th>Shares</th><th>Entry avg</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody>${trades.slice(0, 20).map((t) => `<tr><td>${time(t.closedAt)}</td><td>Entry #${safe(t.entryNumberInWindow || '—')} · Buy ${safe(t.side)}<small>${safe(t.signalSide || '—')} dip · ${safe(t.dipLevel || '—')}</small></td><td>${safe(t.outcome)}</td><td>${fmt(t.entryShares, 3)}</td><td>${money(t.averageEntryPrice)}</td><td>${safe(t.exitReason || t.resolutionWinner || '—')}</td><td class="${Number(t.realizedPnl) >= 0 ? 'positive' : 'negative'}">${money(t.realizedPnl)}</td></tr>`).join('')}</tbody></table>`

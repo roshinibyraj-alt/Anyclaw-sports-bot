@@ -9,7 +9,7 @@ const SHARES = 300;
 const STARTING_CAPITAL = 10_000;
 const ENTRY_MIN = 0.83;
 const ENTRY_MAX = 0.85;
-const STOP = 0.64;
+const STOP = 0.69;
 const EPS = 1e-8;
 const SIDES = ['UP', 'DOWN'];
 const MAX_TRADES = 5000;
@@ -28,7 +28,7 @@ const STRATEGY = Object.freeze({
   stop: STOP,
   takeProfit: 1,
   entryRule: 'Buy 300 shares of the first side whose best ask is from $0.83 to $0.85, at any time in the window. One trade per window.',
-  exitRule: 'A best bid at or below $0.64 sells into visible bids. Otherwise the position is held to market settlement, where a winning share pays $1. Taker fees apply to the buy and to a stop.',
+  exitRule: 'A best bid at or below $0.69 sells into visible bids. Otherwise the position is held to market settlement, where a winning share pays $1. Taker fees apply to the buy and to a stop.',
   paperOnly: true,
   liveOrderSubmission: false,
 });

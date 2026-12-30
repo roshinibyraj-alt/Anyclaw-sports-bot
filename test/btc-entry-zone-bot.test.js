@@ -61,15 +61,15 @@ test('both edges of the zone buy', async () => {
 test('stop sells into visible bids with fees, finishes partial size, and does not re-enter', async () => {
   const f = await fixture();
   f.quote('UP', 10_000, 0.83, 0.84);
-  f.quote('UP', 11_000, 0.65, 0.66);
+  f.quote('UP', 11_000, 0.70, 0.71);
   assert.equal(f.snap().trades.length, 0);
-  f.quote('UP', 12_000, 0.64, 0.66, 100);
+  f.quote('UP', 12_000, 0.69, 0.71, 100);
   assert.equal(f.snap().positions[0].remainingShares, 200);
   f.quote('UP', 13_000, 0.60, 0.62);
   const [trade] = f.snap().trades;
   assert.equal(trade.reason, 'STOP_LOSS');
-  const fees = 0.05 * (300 * 0.84 * 0.16 + 100 * 0.64 * 0.36 + 200 * 0.6 * 0.4);
-  assert.ok(Math.abs(trade.pnl - (64 + 120 - 252 - fees)) < 1e-3);
+  const fees = 0.05 * (300 * 0.84 * 0.16 + 100 * 0.69 * 0.31 + 200 * 0.6 * 0.4);
+  assert.ok(Math.abs(trade.pnl - (69 + 120 - 252 - fees)) < 1e-3);
   assert.ok(Math.abs(f.snap().account.cash - (10_000 + trade.pnl)) < 1e-3);
   f.quote('UP', 14_000, 0.83, 0.84);
   assert.equal(f.snap().positions.length, 0);

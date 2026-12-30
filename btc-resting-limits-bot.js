@@ -10,7 +10,6 @@ const CANCEL_AFTER_MS = 180_000;
 const PLACE_WITHIN_MS = 30_000;
 const SHARES = 300;
 const STARTING_CAPITAL = 10_000;
-const TICK = 0.01;
 const EPS = 1e-8;
 const SIDES = ['UP', 'DOWN'];
 const MAX_TRADES = 5000;
@@ -31,8 +30,8 @@ const STRATEGY = Object.freeze({
   startingCapitalPerStrategy: STARTING_CAPITAL,
   cancelAfterMs: CANCEL_AFTER_MS,
   plans: PLANS,
-  entryRule: 'At window open each strategy rests a 300-share buy on UP and on DOWN. A buy fills at its limit only when the best ask drops at least one cent below it. Unfilled buys cancel at 3:00. When one side fills, that strategy cancels its other side, so each strategy enters at most once per window.',
-  exitRule: 'A resting sell at the target fills only when the best bid rises at least one cent above it. A best bid at or below the stop sells into visible bids with a taker fee. Otherwise the position settles with the market.',
+  entryRule: 'At window open each strategy rests a 300-share buy on UP and on DOWN. A buy fills once the best ask is at or below its limit: at the limit if it was resting, or immediately at the visible ask prices with a taker fee if the price was already there when placed. Unfilled buys cancel at 3:00. When one side fills, that strategy cancels its other side, so each strategy enters at most once per window.',
+  exitRule: 'A resting sell at the target fills once the best bid is at or above it. A best bid at or below the stop sells into visible bids with a taker fee. Otherwise the position settles with the market.',
   paperOnly: true,
   liveOrderSubmission: false,
 });
@@ -221,27 +220,51 @@ class BtcRestingLimitsBot extends MarketBot {
   placeOrder(window, order, quote, now) {
     if (now - window.start >= PLACE_WITHIN_MS || quote?.bestAsk == null) return;
     const available = this.state.accounts[order.plan].cash - this.reservedCash(order.plan);
-    if (quote.bestAsk <= order.limitPrice + EPS) {
-      order.status = 'SKIPPED';
-      order.note = 'Price was already at or below the limit, so it could not rest.';
-    } else if (available + EPS < order.shares * order.limitPrice) {
+    if (available + EPS < order.shares * order.limitPrice) {
       order.status = 'SKIPPED';
       order.note = 'Not enough paper cash.';
     } else {
       order.status = 'RESTING';
       order.placedAt = now;
+      if (quote.bestAsk <= order.limitPrice + EPS) this.executeBuy(window, order, quote, now, true);
     }
     this.dirty = true;
   }
 
   fillOrder(window, order, quote, now) {
     if (quote?.bestAsk == null || quote.updatedAt < order.placedAt
-      || quote.bestAsk > order.limitPrice - TICK + EPS) return;
+      || quote.bestAsk > order.limitPrice + EPS) return;
+    this.executeBuy(window, order, quote, now, false);
+  }
+
+  // Price paid by an order that crosses on arrival: visible asks up to the limit,
+  // with any size beyond them filled at the limit itself.
+  marketableFill(order, quote) {
+    const schedule = feeScheduleFor(this.market);
+    let levels = (this.books[order.side]?.asks || [])
+      .filter((level) => level.price <= order.limitPrice + EPS && level.price >= quote.bestAsk - EPS);
+    if (!levels.length) levels = [{ price: quote.bestAsk, size: order.shares }];
+    let remaining = order.shares;
+    let cost = 0;
+    let fee = 0;
+    for (const level of [...levels, { price: order.limitPrice, size: order.shares }]) {
+      const shares = Math.min(remaining, Number(level.size));
+      if (!(shares > EPS)) continue;
+      cost += shares * level.price;
+      fee += shares * takerFeePerShare(level.price, schedule);
+      remaining -= shares;
+    }
+    return { price: round(cost / order.shares), fee: round(fee, 5) };
+  }
+
+  executeBuy(window, order, quote, now, marketable) {
     const account = this.state.accounts[order.plan];
-    const cost = order.shares * order.limitPrice;
+    const { price, fee } = marketable
+      ? this.marketableFill(order, quote) : { price: order.limitPrice, fee: 0 };
+    const cost = order.shares * price;
     order.status = 'FILLED';
     order.filledAt = now;
-    account.cash = round(account.cash - cost);
+    account.cash = round(account.cash - cost - fee);
     account.fills += 1;
     this.cancelOtherSides(window);
     this.state.positions.unshift({
@@ -254,15 +277,15 @@ class BtcRestingLimitsBot extends MarketBot {
       status: 'OPEN',
       shares: order.shares,
       remainingShares: order.shares,
-      entryPrice: order.limitPrice,
+      entryPrice: price,
       proceeds: 0,
-      fees: 0,
+      fees: fee,
       stopTriggeredAt: null,
       stopConsumed: {},
       openedAt: now,
     });
     this.log('BUY_FILLED', {
-      plan: order.plan, side: order.side, price: order.limitPrice, shares: order.shares, observedAsk: quote.bestAsk,
+      plan: order.plan, side: order.side, price, fee, shares: order.shares, observedAsk: quote.bestAsk,
     });
   }
 
@@ -271,7 +294,7 @@ class BtcRestingLimitsBot extends MarketBot {
     const quote = this.usableQuote(position.side, now);
     if (quote?.bestBid == null) return;
     if (!position.stopTriggeredAt) {
-      if (quote.bestBid >= plan.takeProfit + TICK - EPS) {
+      if (quote.bestBid >= plan.takeProfit - EPS) {
         position.proceeds = round(position.remainingShares * plan.takeProfit);
         this.state.accounts[plan.key].cash = round(this.state.accounts[plan.key].cash + position.proceeds);
         position.remainingShares = 0;

@@ -80,7 +80,7 @@ test('dashboard is mobile-first and states the resting-limit fill rules', async 
   const html = await response.text();
   assert.equal(response.status, 200);
   for (const text of [/BTC 5-minute resting limits/, /PAPER ONLY/, /separate accounts/,
-    /ask drops 1¢ below/, /bid rises 1¢ above/, /Fees apply to stops only/, /cancel at 3:00/,
+    /ask is at or below it/, /bid is at or above it/, /fills immediately/, /cancel at 3:00/,
     /This window's orders/, /Open positions/, /Floating P&L/, /viewport/, /api\/state/]) assert.match(html, text);
   assert.doesNotThrow(() => new (require('node:vm').Script)(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
 });

@@ -12,14 +12,14 @@ const { startApplication } = require('../index');
 const START = 1_800_000_000_000;
 const WINDOW = 300_000;
 
-async function fixture({ openAt = 1_000, winner = null, store = null } = {}) {
+async function fixture({ openAt = 1_000, winner = null, store = null, ask = 0.50 } = {}) {
   let clock = START + openAt;
   const marketData = {
     getBtcMarket: async (start) => ({
       id: `m-${start}`, start, end: start + WINDOW, title: 'BTC', tokens: { UP: 'u', DOWN: 'd' },
       feeSchedule: { rate: 0.05, exponent: 1 },
     }),
-    getBook: async () => ({ bids: [{ price: 0.49, size: 1000 }], asks: [{ price: 0.50, size: 1000 }] }),
+    getBook: async () => ({ bids: [{ price: ask - 0.01, size: 1000 }], asks: [{ price: ask, size: 1000 }] }),
     getMarket: async (id) => ({ id }),
     resolvedWinner: () => winner,
   };
@@ -45,11 +45,11 @@ test('both strategies rest a 300-share buy on each side at window open', async (
   }
 });
 
-test('a touch does not fill; one cent through fills at the limit with no fee', async () => {
+test('a resting buy fills at the limit with no fee when the ask touches it', async () => {
   const f = await fixture();
-  f.quote('UP', 10_000, 0.39, 0.40);
+  f.quote('UP', 10_000, 0.40, 0.41);
   assert.equal(f.strategy('s40').positions.length, 0);
-  f.quote('UP', 11_000, 0.37, 0.39);
+  f.quote('UP', 11_000, 0.39, 0.40);
   const [position] = f.strategy('s40').positions;
   assert.equal(position.entryPrice, 0.40);
   assert.equal(f.strategy('s40').account.cash, 9_880);
@@ -69,12 +69,12 @@ test('a fill cancels only that strategy\'s other side, even after the trade clos
   assert.deepEqual(f.strategy('s25').orders.map((o) => o.status), ['CANCELLED', 'FILLED']);
 });
 
-test('target needs the bid one cent through and pays exactly the target, once per side', async () => {
+test('target fills when the bid touches it and pays exactly the target, once per side', async () => {
   const f = await fixture();
   f.quote('UP', 10_000, 0.37, 0.39);
-  f.quote('UP', 12_000, 0.52, 0.53);
+  f.quote('UP', 12_000, 0.51, 0.52);
   assert.equal(f.strategy('s40').positions.length, 1);
-  f.quote('UP', 13_000, 0.60, 0.61);
+  f.quote('UP', 13_000, 0.52, 0.53);
   const { account, trades } = f.strategy('s40');
   assert.equal(trades[0].reason, 'TAKE_PROFIT');
   assert.equal(trades[0].exitPrice, 0.52);
@@ -99,6 +99,18 @@ test('stop sells into visible bids with a taker fee and finishes any remainder',
   assert.ok(Math.abs(trade.fees - fees) < 1e-4);
   assert.ok(Math.abs(trade.pnl - (14 + 24 - 75 - fees)) < 1e-4);
   assert.ok(Math.abs(f.strategy('s25').account.cash - (10_000 + trade.pnl)) < 1e-4);
+});
+
+test('a buy placed when the ask is already at or below its limit fills immediately', async () => {
+  const f = await fixture({ ask: 0.38 });
+  const [position] = f.strategy('s40').positions;
+  assert.equal(position.entryPrice, 0.38);
+  const fee = 300 * 0.05 * 0.38 * 0.62;
+  assert.ok(Math.abs(position.fees - fee) < 1e-4);
+  assert.ok(Math.abs(f.strategy('s40').account.cash - (10_000 - 114 - fee)) < 1e-4);
+  assert.equal(f.strategy('s40').account.fills, 1);
+  assert.deepEqual(f.strategy('s40').orders.map((o) => o.status), ['FILLED', 'CANCELLED']);
+  assert.equal(f.strategy('s25').orders[0].status, 'RESTING');
 });
 
 test('a crossed quote confirms nothing', async () => {

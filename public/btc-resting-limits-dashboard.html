@@ -35,7 +35,7 @@
   </section>
   <div id="strategies"></div>
   <section class="card muted">
-    <b>Fill rules.</b> A buy counts only when the ask drops 1¢ below its price, and fills at its price. A target sell counts only when the bid rises 1¢ above the target, and fills at the target. A stop sells into visible bids and can fill lower than the stop. Fees apply to stops only. When one side fills, that strategy cancels its other side. Unfilled buys cancel at 3:00. Positions that hit neither level settle with the market.
+    <b>Fill rules.</b> A resting buy fills at its price once the ask is at or below it. If the price is already there when the order is placed, it fills immediately at the ask prices. A target sell fills at the target once the bid is at or above it. A stop sells into visible bids and can fill lower than the stop. Fees apply to stops and to buys that fill immediately. When one side fills, that strategy cancels its other side. Unfilled buys cancel at 3:00. Positions that hit neither level settle with the market.
     <div id="reset"></div>
   </section>
 </main>
@@ -75,7 +75,7 @@
         ${box('Win rate', a.winRate == null ? '—' : `${a.winRate}%`)}
         ${box('Filled / cancelled', `${a.fills} / ${a.cancelled}`)}
         ${box('Targets / stops', `${a.takeProfits} / ${a.stops}`)}
-        ${box('Settled / stop fees', `${a.settlements} / ${money(a.fees)}`)}
+        ${box('Settled / fees', `${a.settlements} / ${money(a.fees)}`)}
       </div>
       <h3>This window's orders</h3>${orders}
       <h3>Open positions</h3>${positions}

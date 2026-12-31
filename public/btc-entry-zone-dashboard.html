@@ -24,7 +24,7 @@
 <body>
 <main>
   <h1>BTC 5-minute $0.90 limit</h1>
-  <div class="muted">PAPER ONLY · limit buy $0.90 · stop $0.80 · target $1 · 300 shares · one UP and one DOWN · no entry from 4:30</div>
+  <div class="muted">PAPER ONLY · limit buy $0.90 · stop $0.80 · target $1 · 300 shares · one UP and one DOWN · no entry before 2:00 or from 4:30</div>
   <section class="card">
     <h2 id="title">Loading…</h2>
     <div class="muted" id="status"></div>
@@ -35,7 +35,7 @@
   </section>
   <div id="strategy"></div>
   <section class="card muted">
-    <b>Rules.</b> When a side's ask is $0.90 or higher, a $0.90 limit buy is placed for that side. It counts as filled on a later price update where the mid price is $0.90 or below. Each window allows one UP and one DOWN entry, with none from 4:30, when unfilled orders are cancelled. The stop is $0.80 from the fill: a bid at or below it sells into visible bids and can fill lower. Otherwise the position is held to settlement, where a winning share pays $1. The resting buy has no fee; stops pay one.
+    <b>Rules.</b> When a side's ask is $0.90 or higher, a $0.90 limit buy is placed for that side. It counts as filled on a later price update where the mid price is $0.90 or below. Each window allows one UP and one DOWN entry, with none in the first 120 seconds or from 4:30, when unfilled orders are cancelled. The stop is $0.80 from the fill: a bid at or below it sells into visible bids and can fill lower. Otherwise the position is held to settlement, where a winning share pays $1. The resting buy has no fee; stops pay one.
     <div id="reset"></div>
   </section>
 </main>

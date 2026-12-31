@@ -11,6 +11,7 @@ const TRIGGER = 0.90;
 const LIMIT = 0.90;
 const STOP = 0.80;
 const ENTRY_CUTOFF_MS = 270_000;
+const ENTRY_DELAY_MS = 120_000;
 const EPS = 1e-8;
 const SIDES = ['UP', 'DOWN'];
 const MAX_TRADES = 5000;
@@ -28,8 +29,9 @@ const STRATEGY = Object.freeze({
   limitPrice: LIMIT,
   stop: STOP,
   entryCutoffMs: ENTRY_CUTOFF_MS,
+  entryDelayMs: ENTRY_DELAY_MS,
   takeProfit: 1,
-  entryRule: 'When a side\'s best ask is $0.90 or higher, a $0.90 limit buy for 300 shares is placed. It is filled on a later book update whose mid price is $0.90 or below. One UP and one DOWN entry per window, none from 4:30.',
+  entryRule: 'When a side\'s best ask is $0.90 or higher, a $0.90 limit buy for 300 shares is placed. It is filled on a later book update whose mid price is $0.90 or below. One UP and one DOWN entry per window, none in the first 120 seconds or from 4:30.',
   exitRule: 'The stop is $0.80 from the fill. A best bid at or below the stop sells into visible bids. Otherwise the position is held to market settlement, where a winning share pays $1. The resting buy has no fee; a stop pays the taker fee.',
   paperOnly: true,
   liveOrderSubmission: false,
@@ -164,7 +166,7 @@ class BtcEntryZoneBot extends MarketBot {
 
   // Trigger places a resting buy; only a later book update can fill it.
   tryOrder(window, side, now) {
-    if (now - window.start >= ENTRY_CUTOFF_MS) return;
+    if (now - window.start < ENTRY_DELAY_MS || now - window.start >= ENTRY_CUTOFF_MS) return;
     const quote = this.usableQuote(side, now);
     if (!quote) return;
     const order = window.orders[side];
@@ -326,6 +328,8 @@ class BtcEntryZoneBot extends MarketBot {
     const resting = SIDES.filter((side) => window.orders[side]?.status === 'RESTING');
     const bought = filled.length ? `${filled.join(' and ')} bought this window. ` : '';
     if (now - window.start >= ENTRY_CUTOFF_MS) return `${bought}Entries are closed for this window.`;
+    const wait = Math.ceil((window.start + ENTRY_DELAY_MS - now) / 1000);
+    if (wait > 0) return `No entry for another ${wait}s.`;
     if (resting.length) return `${bought}$0.90 limit resting on ${resting.join(' and ')}.`;
     if (filled.length === SIDES.length) return bought.trim();
     return `${bought}Watching for an ask of $0.90 or higher.`;

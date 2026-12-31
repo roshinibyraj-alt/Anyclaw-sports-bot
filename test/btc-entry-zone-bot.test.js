@@ -39,16 +39,16 @@ async function fixture({ openAt = 1_000, winner = null, store = null, ask = 0.50
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-3, `${a} != ${b}`);
 const buy = (f, side, at) => { f.quote(side, at, 0.90, 0.91); f.quote(side, at + 100, 0.89, 0.90); };
 
-test('an ask of $0.90 places a limit from the first second; a later mid at or below $0.90 fills it', async () => {
+test('an ask of $0.90 places a limit; a later mid at or below $0.90 fills it', async () => {
   const f = await fixture();
-  f.quote('UP', 1_100, 0.88, 0.89);
+  f.quote('UP', 121100, 0.88, 0.89);
   assert.equal(f.snap().currentWindow.orders.length, 0);
-  f.quote('UP', 1_200, 0.89, 0.90);
+  f.quote('UP', 121200, 0.89, 0.90);
   assert.equal(f.snap().currentWindow.orders[0].status, 'RESTING');
-  f.bot.evaluate(START + 1_300); // same book, not a new tick
-  f.quote('UP', 1_400, 0.90, 0.91);
+  f.bot.evaluate(START + 121300); // same book, not a new tick
+  f.quote('UP', 121400, 0.90, 0.91);
   assert.equal(f.snap().positions.length, 0);
-  f.quote('UP', 1_500, 0.89, 0.91);
+  f.quote('UP', 121500, 0.89, 0.91);
   const { positions, account } = f.snap();
   assert.deepEqual([positions.length, positions[0].entryPrice, positions[0].shares, positions[0].fees], [1, 0.90, 300, 0]);
   near(account.cash, 10_000 - 270);
@@ -56,13 +56,22 @@ test('an ask of $0.90 places a limit from the first second; a later mid at or be
 
 test('one UP and one DOWN entry per window, never a second on the same side', async () => {
   const f = await fixture();
-  buy(f, 'UP', 2_000);
-  buy(f, 'DOWN', 3_000);
+  buy(f, 'UP', 122000);
+  buy(f, 'DOWN', 123000);
   assert.equal(f.snap().positions.length, 2);
-  f.quote('UP', 4_000, 0.79, 0.81);
+  f.quote('UP', 124000, 0.79, 0.81);
   assert.equal(f.snap().trades.length, 1);
-  buy(f, 'UP', 5_000);
+  buy(f, 'UP', 125000);
   assert.equal(f.snap().account.entries, 2);
+});
+
+test('no order in the first 120 seconds', async () => {
+  const f = await fixture();
+  f.quote('UP', 1_000, 0.92, 0.93);
+  f.quote('UP', 119_999, 0.92, 0.93);
+  assert.equal(f.snap().currentWindow.orders.length, 0);
+  f.quote('UP', 120_000, 0.92, 0.93);
+  assert.equal(f.snap().currentWindow.orders.length, 1);
 });
 
 test('no new order or fill from 4:30', async () => {
@@ -76,12 +85,12 @@ test('no new order or fill from 4:30', async () => {
 
 test('the $0.80 stop sells into visible bids with fees and finishes partial size', async () => {
   const f = await fixture();
-  buy(f, 'UP', 2_000);
-  f.quote('UP', 3_000, 0.81, 0.83);
+  buy(f, 'UP', 122000);
+  f.quote('UP', 123000, 0.81, 0.83);
   assert.equal(f.snap().trades.length, 0);
-  f.quote('UP', 4_000, 0.80, 0.82, 100);
+  f.quote('UP', 124000, 0.80, 0.82, 100);
   assert.equal(f.snap().positions[0].remainingShares, 200);
-  f.quote('UP', 5_000, 0.60, 0.62);
+  f.quote('UP', 125000, 0.60, 0.62);
   const [trade] = f.snap().trades;
   assert.equal(trade.reason, 'STOP_LOSS');
   const fees = 0.05 * (100 * 0.8 * 0.2 + 200 * 0.6 * 0.4);
@@ -92,8 +101,8 @@ test('the $0.80 stop sells into visible bids with fees and finishes partial size
 test('a held position pays $1 a share when it wins and nothing when it loses', async () => {
   for (const [winner, payout, reason] of [['UP', 300, 'SETTLEMENT_WIN'], ['DOWN', 0, 'SETTLEMENT_LOSS']]) {
     const f = await fixture({ winner });
-    buy(f, 'UP', 2_000);
-    await f.tick(WINDOW + 6_000);
+    buy(f, 'UP', 122000);
+    await f.tick(WINDOW + 126000);
     const [trade] = f.snap().trades;
     assert.equal(trade.reason, reason);
     near(trade.pnl, payout - 270);
@@ -102,7 +111,7 @@ test('a held position pays $1 a share when it wins and nothing when it loses', a
 
 test('a crossed quote places nothing', async () => {
   const f = await fixture();
-  f.quote('UP', 2_000, 0.95, 0.91);
+  f.quote('UP', 122000, 0.95, 0.91);
   assert.equal(f.snap().currentWindow.orders.length, 0);
 });
 

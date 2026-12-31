@@ -67,20 +67,36 @@ test('both edges of the zone buy', async () => {
   }
 });
 
+test('the stop is $0.55 for 30 seconds after the buy, then $0.69', async () => {
+  const f = await fixture();
+  f.quote('UP', 80_000, 0.83, 0.84);
+  f.quote('UP', 90_000, 0.56, 0.58);
+  f.quote('UP', 109_999, 0.69, 0.71);
+  assert.equal(f.snap().trades.length, 0);
+  assert.equal(f.snap().positions[0].stopTriggeredAt, null);
+  f.quote('UP', 110_000, 0.69, 0.71);
+  assert.equal(f.snap().trades[0].reason, 'STOP_LOSS');
+
+  const early = await fixture();
+  early.quote('UP', 80_000, 0.83, 0.84);
+  early.quote('UP', 81_000, 0.55, 0.57);
+  assert.equal(early.snap().trades[0].reason, 'STOP_LOSS');
+});
+
 test('stop sells into visible bids with fees, finishes partial size, and does not re-enter', async () => {
   const f = await fixture();
   f.quote('UP', 80_000, 0.83, 0.84);
-  f.quote('UP', 81_000, 0.70, 0.71);
+  f.quote('UP', 111_000, 0.70, 0.71);
   assert.equal(f.snap().trades.length, 0);
-  f.quote('UP', 82_000, 0.69, 0.71, 100);
+  f.quote('UP', 112_000, 0.69, 0.71, 100);
   assert.equal(f.snap().positions[0].remainingShares, 200);
-  f.quote('UP', 83_000, 0.60, 0.62);
+  f.quote('UP', 113_000, 0.60, 0.62);
   const [trade] = f.snap().trades;
   assert.equal(trade.reason, 'STOP_LOSS');
   const fees = 0.05 * (300 * 0.84 * 0.16 + 100 * 0.69 * 0.31 + 200 * 0.6 * 0.4);
   assert.ok(Math.abs(trade.pnl - (69 + 120 - 252 - fees)) < 1e-3);
   assert.ok(Math.abs(f.snap().account.cash - (10_000 + trade.pnl)) < 1e-3);
-  f.quote('UP', 84_000, 0.83, 0.84);
+  f.quote('UP', 114_000, 0.83, 0.84);
   assert.equal(f.snap().positions.length, 0);
 });
 

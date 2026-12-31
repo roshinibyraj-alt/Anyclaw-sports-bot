@@ -79,7 +79,7 @@ test('dashboard is mobile-first and states the entry-zone rules', async (t) => {
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC 5-minute entry zone/, /PAPER ONLY/, /\$0\.83–\$0\.85/, /stop \$0\.69/, /target \$1/,
+  for (const text of [/BTC 5-minute entry zone/, /PAPER ONLY/, /\$0\.83–\$0\.85/, /stop \$0\.55 for 30s, then \$0\.69/, /target \$1/,
     /Open position/, /Recent trades/, /Floating P&L/, /viewport/, /api\/state/]) assert.match(html, text);
   assert.doesNotThrow(() => new (require('node:vm').Script)(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
 });

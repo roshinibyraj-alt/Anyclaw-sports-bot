@@ -72,14 +72,14 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
   });
 });
 
-test('dashboard is mobile-first and states the entry-zone rules', async (t) => {
+test('dashboard is mobile-first and states the limit-order rules', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC 5-minute entry zone/, /PAPER ONLY/, /\$0\.78–\$0\.80/, /stop \$0\.63/, /target \$1/,
+  for (const text of [/BTC 5-minute \$0\.90 limit/, /PAPER ONLY/, /limit buy \$0\.90/, /stop \$0\.80/, /no entry from 4:30/, /target \$1/,
     /Open position/, /Recent trades/, /Floating P&L/, /viewport/, /api\/state/]) assert.match(html, text);
   assert.doesNotThrow(() => new (require('node:vm').Script)(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
 });

@@ -1,16 +1,16 @@
 'use strict';
 
-// Paper-only BTC five-minute entry-zone strategy. Market discovery and the CLOB book/stream come from MarketBot.
+// Paper-only BTC five-minute $0.90 resting-limit strategy. Market discovery and the CLOB book/stream come from MarketBot.
 const { BtcLimitMartingaleBot: MarketBot } = require('./btc-limit-martingale-bot');
 const { feeScheduleFor, takerFeePerShare } = require('./btc-volatility-edge-strategy');
 
 const WINDOW_MS = 300_000;
 const SHARES = 300;
 const STARTING_CAPITAL = 10_000;
-const ENTRY_MIN = 0.78;
-const ENTRY_MAX = 0.80;
-const STOP = 0.63;
-const ENTRY_DELAY_MS = 70_000;
+const TRIGGER = 0.90;
+const LIMIT = 0.90;
+const STOP = 0.80;
+const ENTRY_CUTOFF_MS = 270_000;
 const EPS = 1e-8;
 const SIDES = ['UP', 'DOWN'];
 const MAX_TRADES = 5000;
@@ -18,19 +18,19 @@ const MAX_WINDOWS = 300;
 const MAX_POSITIONS = 500;
 
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-entry-zone-083-085-paper-v1',
-  name: 'BTC 5m · entry zone $0.78–$0.80',
+  id: 'anyclaw-btc5m-limit-090-paper-v1',
+  name: 'BTC 5m · $0.90 limit buy',
   mode: 'PAPER ONLY',
   signalSource: 'Polymarket CLOB UP/DOWN order books',
   shares: SHARES,
   startingCapital: STARTING_CAPITAL,
-  entryMin: ENTRY_MIN,
-  entryMax: ENTRY_MAX,
+  trigger: TRIGGER,
+  limitPrice: LIMIT,
   stop: STOP,
-  entryDelayMs: ENTRY_DELAY_MS,
+  entryCutoffMs: ENTRY_CUTOFF_MS,
   takeProfit: 1,
-  entryRule: 'Buy 300 shares of the first side whose best ask is from $0.78 to $0.80, from 70 seconds into the window. One trade per window.',
-  exitRule: 'The stop is $0.63 as soon as the buy fills. A best bid at or below the stop sells into visible bids. Otherwise the position is held to market settlement, where a winning share pays $1. Taker fees apply to the buy and to a stop.',
+  entryRule: 'When a side\'s best ask is $0.90 or higher, a $0.90 limit buy for 300 shares is placed. It is filled on a later book update whose mid price is $0.90 or below. One UP and one DOWN entry per window, none from 4:30.',
+  exitRule: 'The stop is $0.80 from the fill. A best bid at or below the stop sells into visible bids. Otherwise the position is held to market settlement, where a winning share pays $1. The resting buy has no fee; a stop pays the taker fee.',
   paperOnly: true,
   liveOrderSubmission: false,
 });
@@ -122,7 +122,7 @@ class BtcEntryZoneBot extends MarketBot {
         marketTitle: null,
         status: 'WAITING_FOR_MARKET',
         closedAt: null,
-        entry: null,
+        orders: {},
       };
       this.state.windows.push(window);
       this.state.windows = this.state.windows.slice(-MAX_WINDOWS);
@@ -154,7 +154,7 @@ class BtcEntryZoneBot extends MarketBot {
     const window = this.currentWindow;
     if (!window || window.closedAt || now >= window.end) return;
     if (!this.windowHasLiveMarket(window)) return;
-    for (const side of SIDES) this.tryEntry(window, side, now);
+    for (const side of SIDES) this.tryOrder(window, side, now);
     for (const position of this.state.positions) {
       if (position.status === 'OPEN' && position.windowStart === window.start) {
         this.managePosition(position, now);
@@ -162,34 +162,27 @@ class BtcEntryZoneBot extends MarketBot {
     }
   }
 
-  // Visible asks up to the top of the zone, with any size beyond them at $0.80.
-  buyPrice(side, bestAsk) {
-    const schedule = feeScheduleFor(this.market);
-    let levels = (this.books[side]?.asks || [])
-      .filter((level) => level.price >= bestAsk - EPS && level.price <= ENTRY_MAX + EPS);
-    if (!levels.length) levels = [{ price: bestAsk, size: SHARES }];
-    let remaining = SHARES;
-    let cost = 0;
-    let fee = 0;
-    for (const level of [...levels, { price: ENTRY_MAX, size: SHARES }]) {
-      const shares = Math.min(remaining, Number(level.size));
-      if (!(shares > EPS)) continue;
-      cost += shares * level.price;
-      fee += shares * takerFeePerShare(level.price, schedule);
-      remaining -= shares;
+  // Trigger places a resting buy; only a later book update can fill it.
+  tryOrder(window, side, now) {
+    if (now - window.start >= ENTRY_CUTOFF_MS) return;
+    const quote = this.usableQuote(side, now);
+    if (!quote) return;
+    const order = window.orders[side];
+    if (!order) {
+      if (quote.bestAsk == null || quote.bestAsk < TRIGGER - EPS) return;
+      window.orders[side] = { status: 'RESTING', price: LIMIT, placedAt: now, bookAt: quote.updatedAt };
+      this.log('LIMIT_PLACED', { side, price: LIMIT, observedAsk: quote.bestAsk });
+      return;
     }
-    return { price: round(cost / SHARES), fee: round(fee, 5) };
-  }
-
-  tryEntry(window, side, now) {
-    if (window.entry || now - window.start < ENTRY_DELAY_MS) return;
-    const ask = this.usableQuote(side, now)?.bestAsk;
-    if (ask == null || ask < ENTRY_MIN - EPS || ask > ENTRY_MAX + EPS) return;
+    if (order.status !== 'RESTING' || !(quote.updatedAt > order.bookAt)) return;
+    if (quote.bestBid == null || quote.bestAsk == null) return;
+    const mid = round((quote.bestBid + quote.bestAsk) / 2);
+    if (mid > LIMIT + EPS) return;
     const account = this.state.account;
-    const { price, fee } = this.buyPrice(side, ask);
-    if (account.cash + EPS < SHARES * price + fee) return;
-    window.entry = { side, price, at: now };
-    account.cash = round(account.cash - SHARES * price - fee);
+    if (account.cash + EPS < SHARES * LIMIT) return;
+    order.status = 'FILLED';
+    order.filledAt = now;
+    account.cash = round(account.cash - SHARES * LIMIT);
     account.entries += 1;
     this.state.positions.unshift({
       id: `${window.start}-${side}`,
@@ -200,14 +193,14 @@ class BtcEntryZoneBot extends MarketBot {
       status: 'OPEN',
       shares: SHARES,
       remainingShares: SHARES,
-      entryPrice: price,
+      entryPrice: LIMIT,
       proceeds: 0,
-      fees: fee,
+      fees: 0,
       stopTriggeredAt: null,
       stopConsumed: {},
       openedAt: now,
     });
-    this.log('BUY_FILLED', { side, price, fee, shares: SHARES, observedAsk: ask });
+    this.log('BUY_FILLED', { side, price: LIMIT, shares: SHARES, mid });
   }
 
   managePosition(position, now) {
@@ -329,10 +322,13 @@ class BtcEntryZoneBot extends MarketBot {
     if (!this.windowHasLiveMarket(window)) {
       return window.marketError || 'Waiting for the current BTC five-minute market.';
     }
-    if (window.entry) return `${window.entry.side} bought this window.`;
-    const wait = Math.ceil((window.start + ENTRY_DELAY_MS - now) / 1000);
-    if (wait > 0) return `No entry for another ${wait}s.`;
-    return 'Watching for an ask from $0.78 to $0.80.';
+    const filled = SIDES.filter((side) => window.orders[side]?.status === 'FILLED');
+    const resting = SIDES.filter((side) => window.orders[side]?.status === 'RESTING');
+    const bought = filled.length ? `${filled.join(' and ')} bought this window. ` : '';
+    if (now - window.start >= ENTRY_CUTOFF_MS) return `${bought}Entries are closed for this window.`;
+    if (resting.length) return `${bought}$0.90 limit resting on ${resting.join(' and ')}.`;
+    if (filled.length === SIDES.length) return bought.trim();
+    return `${bought}Watching for an ask of $0.90 or higher.`;
   }
 
   snapshot(now = this.now()) {
@@ -380,6 +376,11 @@ class BtcEntryZoneBot extends MarketBot {
         secondsElapsed: Math.max(0, Math.floor((now - window.start) / 1000)),
         secondsRemaining: Math.max(0, Math.ceil((window.end - now) / 1000)),
         quotes,
+        orders: SIDES.filter((side) => window.orders[side]).map((side) => {
+          const order = window.orders[side];
+          const expired = order.status === 'RESTING' && now - window.start >= ENTRY_CUTOFF_MS;
+          return { side, price: order.price, status: expired ? 'CANCELLED' : order.status, placedAt: order.placedAt };
+        }),
       } : null,
       account: {
         ...account,

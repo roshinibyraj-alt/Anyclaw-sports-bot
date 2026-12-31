@@ -36,93 +36,86 @@ async function fixture({ openAt = 1_000, winner = null, store = null, ask = 0.50
   return { bot, quote, tick, snap };
 }
 
-test('no entry in the first 70 seconds, then buys only if the ask is still in the zone', async () => {
-  const f = await fixture();
-  f.quote('UP', 10_000, 0.78, 0.79);
-  f.quote('UP', 69_999, 0.78, 0.79);
-  assert.equal(f.snap().positions.length, 0);
-  f.quote('UP', 70_000, 0.78, 0.79);
-  assert.equal(f.snap().positions.length, 1);
-});
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-3, `${a} != ${b}`);
+const buy = (f, side, at) => { f.quote(side, at, 0.90, 0.91); f.quote(side, at + 100, 0.89, 0.90); };
 
-test('buys 300 shares only when the ask is inside the zone, once per window', async () => {
+test('an ask of $0.90 places a limit from the first second; a later mid at or below $0.90 fills it', async () => {
   const f = await fixture();
-  f.quote('UP', 80_000, 0.76, 0.77);
-  f.quote('UP', 81_000, 0.81, 0.82);
+  f.quote('UP', 1_100, 0.88, 0.89);
+  assert.equal(f.snap().currentWindow.orders.length, 0);
+  f.quote('UP', 1_200, 0.89, 0.90);
+  assert.equal(f.snap().currentWindow.orders[0].status, 'RESTING');
+  f.bot.evaluate(START + 1_300); // same book, not a new tick
+  f.quote('UP', 1_400, 0.90, 0.91);
   assert.equal(f.snap().positions.length, 0);
-  f.quote('UP', 82_000, 0.78, 0.79);
-  f.quote('DOWN', 83_000, 0.78, 0.79);
+  f.quote('UP', 1_500, 0.89, 0.91);
   const { positions, account } = f.snap();
-  assert.equal(positions.length, 1);
-  assert.deepEqual([positions[0].side, positions[0].entryPrice, positions[0].shares], ['UP', 0.79, 300]);
-  const fee = 300 * 0.05 * 0.79 * 0.21;
-  assert.ok(Math.abs(account.cash - (10_000 - 237 - fee)) < 1e-4);
+  assert.deepEqual([positions.length, positions[0].entryPrice, positions[0].shares, positions[0].fees], [1, 0.90, 300, 0]);
+  near(account.cash, 10_000 - 270);
 });
 
-test('both edges of the zone buy', async () => {
-  for (const ask of [0.78, 0.80]) {
-    const f = await fixture();
-    f.quote('DOWN', 80_000, ask - 0.01, ask);
-    assert.equal(f.snap().positions[0].entryPrice, ask);
-  }
-});
-
-test('the stop is $0.63 from the moment of the buy', async () => {
+test('one UP and one DOWN entry per window, never a second on the same side', async () => {
   const f = await fixture();
-  f.quote('UP', 80_000, 0.78, 0.79);
-  f.quote('UP', 80_100, 0.64, 0.66);
-  assert.equal(f.snap().trades.length, 0);
-  assert.equal(f.snap().positions[0].stopPrice, 0.63);
-  f.quote('UP', 80_200, 0.63, 0.65);
-  assert.equal(f.snap().trades[0].reason, 'STOP_LOSS');
+  buy(f, 'UP', 2_000);
+  buy(f, 'DOWN', 3_000);
+  assert.equal(f.snap().positions.length, 2);
+  f.quote('UP', 4_000, 0.79, 0.81);
+  assert.equal(f.snap().trades.length, 1);
+  buy(f, 'UP', 5_000);
+  assert.equal(f.snap().account.entries, 2);
 });
 
-test('stop sells into visible bids with fees, finishes partial size, and does not re-enter', async () => {
+test('no new order or fill from 4:30', async () => {
   const f = await fixture();
-  f.quote('UP', 80_000, 0.78, 0.79);
-  f.quote('UP', 111_000, 0.64, 0.66);
+  f.quote('UP', 269_000, 0.92, 0.93);
+  f.quote('UP', 270_000, 0.88, 0.89);
+  f.quote('DOWN', 270_100, 0.92, 0.93);
+  assert.equal(f.snap().positions.length, 0);
+  assert.deepEqual(f.snap().currentWindow.orders.map((o) => [o.side, o.status]), [['UP', 'CANCELLED']]);
+});
+
+test('the $0.80 stop sells into visible bids with fees and finishes partial size', async () => {
+  const f = await fixture();
+  buy(f, 'UP', 2_000);
+  f.quote('UP', 3_000, 0.81, 0.83);
   assert.equal(f.snap().trades.length, 0);
-  f.quote('UP', 112_000, 0.63, 0.65, 100);
+  f.quote('UP', 4_000, 0.80, 0.82, 100);
   assert.equal(f.snap().positions[0].remainingShares, 200);
-  f.quote('UP', 113_000, 0.60, 0.62);
+  f.quote('UP', 5_000, 0.60, 0.62);
   const [trade] = f.snap().trades;
   assert.equal(trade.reason, 'STOP_LOSS');
-  const fees = 0.05 * (300 * 0.79 * 0.21 + 100 * 0.63 * 0.37 + 200 * 0.6 * 0.4);
-  assert.ok(Math.abs(trade.pnl - (63 + 120 - 237 - fees)) < 1e-3);
-  assert.ok(Math.abs(f.snap().account.cash - (10_000 + trade.pnl)) < 1e-3);
-  f.quote('UP', 114_000, 0.78, 0.79);
-  assert.equal(f.snap().positions.length, 0);
+  const fees = 0.05 * (100 * 0.8 * 0.2 + 200 * 0.6 * 0.4);
+  near(trade.pnl, 80 + 120 - 270 - fees);
+  near(f.snap().account.cash, 10_000 + trade.pnl);
 });
 
 test('a held position pays $1 a share when it wins and nothing when it loses', async () => {
   for (const [winner, payout, reason] of [['UP', 300, 'SETTLEMENT_WIN'], ['DOWN', 0, 'SETTLEMENT_LOSS']]) {
     const f = await fixture({ winner });
-    f.quote('UP', 80_000, 0.78, 0.79);
-    f.quote('UP', 90_000, 0.99, 1.0);
-    assert.equal(f.snap().trades.length, 0);
+    buy(f, 'UP', 2_000);
     await f.tick(WINDOW + 6_000);
     const [trade] = f.snap().trades;
     assert.equal(trade.reason, reason);
-    assert.ok(Math.abs(trade.pnl - (payout - 237 - 300 * 0.05 * 0.79 * 0.21)) < 1e-4);
+    near(trade.pnl, payout - 270);
   }
 });
 
-test('a crossed quote confirms nothing', async () => {
+test('a crossed quote places nothing', async () => {
   const f = await fixture();
-  f.quote('UP', 80_000, 0.90, 0.79);
-  assert.equal(f.snap().positions.length, 0);
+  f.quote('UP', 2_000, 0.95, 0.91);
+  assert.equal(f.snap().currentWindow.orders.length, 0);
 });
 
 test('the ledger restores after restart, and first start archives the previous strategy', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'resting-'));
-  const previous = path.join(directory, 'anyclaw-btc5m-resting-limits-v1.json');
+  const previous = path.join(directory, 'anyclaw-btc5m-entry-zone-v1.json');
   await fs.writeFile(previous, JSON.stringify({ trades: [{}, {}], positions: [], account: { cash: 9000 } }));
   const api = { getBtcMarket: async () => null, getBook: async () => ({}), getMarket: async () => null, resolvedWinner: () => null };
   const options = { env: { BOT_STATE_DIR: directory }, api, listen: false };
   const first = await startApplication(options);
   await first.bot.stopAndFlush();
   assert.equal(first.bot.snapshot().historyReset.previousTradeCount, 2);
-  const store = new PaperLedgerStore(path.join(directory, 'anyclaw-btc5m-entry-zone-v1.json'));
+  const store = new PaperLedgerStore(path.join(directory, 'anyclaw-btc5m-limit-090-v1.json'));
   const saved = store.load();
   saved.account.cash = 9_500;
   await store.save(saved);

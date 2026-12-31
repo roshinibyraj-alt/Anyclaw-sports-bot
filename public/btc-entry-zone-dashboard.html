@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BTC 5m Entry-Zone Paper Bot</title>
+  <title>BTC 5m $0.90 Limit Paper Bot</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;background:#f3f6fb;color:#17233d;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -23,8 +23,8 @@
 </head>
 <body>
 <main>
-  <h1>BTC 5-minute entry zone</h1>
-  <div class="muted">PAPER ONLY · buy $0.78–$0.80 · stop $0.63 · target $1 · 300 shares · no entry in first 70s</div>
+  <h1>BTC 5-minute $0.90 limit</h1>
+  <div class="muted">PAPER ONLY · limit buy $0.90 · stop $0.80 · target $1 · 300 shares · one UP and one DOWN · no entry from 4:30</div>
   <section class="card">
     <h2 id="title">Loading…</h2>
     <div class="muted" id="status"></div>
@@ -35,7 +35,7 @@
   </section>
   <div id="strategy"></div>
   <section class="card muted">
-    <b>Rules.</b> Buys the first side whose ask is from $0.78 to $0.80, once per window, and not in the first 70 seconds. If there is not enough size shown, the rest counts as filled at $0.80. The stop is $0.63 as soon as the buy fills. A bid at or below the stop sells into visible bids and can fill lower. Otherwise the position is held to settlement, where a winning share pays $1. Fees apply to the buy and to stops.
+    <b>Rules.</b> When a side's ask is $0.90 or higher, a $0.90 limit buy is placed for that side. It counts as filled on a later price update where the mid price is $0.90 or below. Each window allows one UP and one DOWN entry, with none from 4:30, when unfilled orders are cancelled. The stop is $0.80 from the fill: a bid at or below it sells into visible bids and can fill lower. Otherwise the position is held to settlement, where a winning share pays $1. The resting buy has no fee; stops pay one.
     <div id="reset"></div>
   </section>
 </main>
@@ -61,6 +61,8 @@
     const trades = state.trades.map((t) => row(`${t.side} · ${reasons[t.reason] || esc(t.reason)}`,
       `${time(t.closedAt)} · ${Math.round(t.shares)} shares · ${price(t.entryPrice)} → ${price(t.exitPrice)} · fee ${money(t.fees)}`,
       money(t.pnl), tone(t.pnl))).join('') || '<div class="muted">No closed trades yet.</div>';
+    const orders = (state.currentWindow?.orders || []).map((o) => row(`${o.side} · limit ${price(o.price)}`,
+      `Placed ${time(o.placedAt)}`, o.status === 'RESTING' ? 'Waiting' : o.status === 'FILLED' ? 'Filled' : 'Cancelled')).join('') || '<div class="muted">No limit orders this window.</div>';
     return `<section class="card">
       <div class="grid">
         ${box('Equity', money(a.equity))}
@@ -72,6 +74,7 @@
         ${box('Stops / settled', `${a.stops} / ${a.settlements}`)}
         ${box('Fees on closed', money(a.fees))}
       </div>
+      <h3>Limit orders</h3>${orders}
       <h3>Open position</h3>${positions}
       <h3>Recent trades</h3>${trades}
     </section>`;

@@ -10,6 +10,7 @@ const STARTING_CAPITAL = 10_000;
 const ENTRY_MIN = 0.83;
 const ENTRY_MAX = 0.85;
 const STOP = 0.69;
+const ENTRY_DELAY_MS = 70_000;
 const EPS = 1e-8;
 const SIDES = ['UP', 'DOWN'];
 const MAX_TRADES = 5000;
@@ -26,8 +27,9 @@ const STRATEGY = Object.freeze({
   entryMin: ENTRY_MIN,
   entryMax: ENTRY_MAX,
   stop: STOP,
+  entryDelayMs: ENTRY_DELAY_MS,
   takeProfit: 1,
-  entryRule: 'Buy 300 shares of the first side whose best ask is from $0.83 to $0.85, at any time in the window. One trade per window.',
+  entryRule: 'Buy 300 shares of the first side whose best ask is from $0.83 to $0.85, from 70 seconds into the window. One trade per window.',
   exitRule: 'A best bid at or below $0.69 sells into visible bids. Otherwise the position is held to market settlement, where a winning share pays $1. Taker fees apply to the buy and to a stop.',
   paperOnly: true,
   liveOrderSubmission: false,
@@ -180,7 +182,7 @@ class BtcEntryZoneBot extends MarketBot {
   }
 
   tryEntry(window, side, now) {
-    if (window.entry) return;
+    if (window.entry || now - window.start < ENTRY_DELAY_MS) return;
     const ask = this.usableQuote(side, now)?.bestAsk;
     if (ask == null || ask < ENTRY_MIN - EPS || ask > ENTRY_MAX + EPS) return;
     const account = this.state.account;
@@ -328,6 +330,8 @@ class BtcEntryZoneBot extends MarketBot {
       return window.marketError || 'Waiting for the current BTC five-minute market.';
     }
     if (window.entry) return `${window.entry.side} bought this window.`;
+    const wait = Math.ceil((window.start + ENTRY_DELAY_MS - now) / 1000);
+    if (wait > 0) return `No entry for another ${wait}s.`;
     return 'Watching for an ask from $0.83 to $0.85.';
   }
 

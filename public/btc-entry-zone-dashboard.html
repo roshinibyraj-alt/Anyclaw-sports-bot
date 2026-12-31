@@ -24,7 +24,7 @@
 <body>
 <main>
   <h1>BTC 5-minute entry zone</h1>
-  <div class="muted">PAPER ONLY · buy $0.83–$0.85 · stop $0.69 · target $1 · 300 shares</div>
+  <div class="muted">PAPER ONLY · buy $0.83–$0.85 · stop $0.69 · target $1 · 300 shares · no entry in first 70s</div>
   <section class="card">
     <h2 id="title">Loading…</h2>
     <div class="muted" id="status"></div>
@@ -35,7 +35,7 @@
   </section>
   <div id="strategy"></div>
   <section class="card muted">
-    <b>Rules.</b> Buys the first side whose ask is from $0.83 to $0.85, once per window. If there is not enough size shown, the rest counts as filled at $0.85. A bid at or below $0.69 sells into visible bids and can fill lower. Otherwise the position is held to settlement, where a winning share pays $1. Fees apply to the buy and to stops.
+    <b>Rules.</b> Buys the first side whose ask is from $0.83 to $0.85, once per window, and not in the first 70 seconds. If there is not enough size shown, the rest counts as filled at $0.85. A bid at or below $0.69 sells into visible bids and can fill lower. Otherwise the position is held to settlement, where a winning share pays $1. Fees apply to the buy and to stops.
     <div id="reset"></div>
   </section>
 </main>

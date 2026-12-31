@@ -48,14 +48,14 @@ async function startApplication({
     ? '/data' : (env.BOT_STATE_DIR || path.join(__dirname, '.data'))));
   await fs.promises.mkdir(stateDir, { recursive: true });
   const ledgerPath = path.resolve(env.BTC_LIMIT090_LEDGER_PATH
-    || path.join(stateDir, 'anyclaw-btc5m-limit-090-v1.json'));
-  const previousLedgerPath = path.join(stateDir, 'anyclaw-btc5m-entry-zone-v1.json');
+    || path.join(stateDir, 'anyclaw-btc15m-limit-090-v1.json'));
+  const previousLedgerPath = path.join(stateDir, 'anyclaw-btc5m-limit-090-v1.json');
   const resolvedStore = store || new PaperLedgerStore(ledgerPath);
   let historyReset = null;
   // A missing new ledger means this is the first start: archive the previous strategy once.
   if (!bot && !resolvedStore.load?.()) {
     try {
-      historyReset = await archivePreviousLedger(previousLedgerPath, 'limit-090-reset');
+      historyReset = await archivePreviousLedger(previousLedgerPath, 'btc15m-reset');
       console.log(`[paper-state] archived previous history to ${historyReset.archiveName}; `
         + `${historyReset.previousTradeCount} trades, ${historyReset.previousOpenPositionCount} open positions.`);
     } catch (error) {

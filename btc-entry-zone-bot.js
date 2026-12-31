@@ -1,17 +1,17 @@
 'use strict';
 
-// Paper-only BTC five-minute $0.90 resting-limit strategy. Market discovery and the CLOB book/stream come from MarketBot.
+// Paper-only BTC fifteen-minute $0.90 resting-limit strategy. Market discovery and the CLOB book/stream come from MarketBot.
 const { BtcLimitMartingaleBot: MarketBot } = require('./btc-limit-martingale-bot');
 const { feeScheduleFor, takerFeePerShare } = require('./btc-volatility-edge-strategy');
 
-const WINDOW_MS = 300_000;
+const WINDOW_MS = 900_000;
 const SHARES = 300;
 const STARTING_CAPITAL = 10_000;
 const TRIGGER = 0.90;
 const LIMIT = 0.90;
 const STOP = 0.80;
-const ENTRY_CUTOFF_MS = 270_000;
-const ENTRY_DELAY_MS = 120_000;
+const ENTRY_CUTOFF_MS = 810_000;
+const ENTRY_DELAY_MS = 360_000;
 const EPS = 1e-8;
 const SIDES = ['UP', 'DOWN'];
 const MAX_TRADES = 5000;
@@ -19,8 +19,8 @@ const MAX_WINDOWS = 300;
 const MAX_POSITIONS = 500;
 
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-limit-090-paper-v1',
-  name: 'BTC 5m · $0.90 limit buy',
+  id: 'anyclaw-btc15m-limit-090-paper-v1',
+  name: 'BTC 15m · $0.90 limit buy',
   mode: 'PAPER ONLY',
   signalSource: 'Polymarket CLOB UP/DOWN order books',
   shares: SHARES,
@@ -31,7 +31,7 @@ const STRATEGY = Object.freeze({
   entryCutoffMs: ENTRY_CUTOFF_MS,
   entryDelayMs: ENTRY_DELAY_MS,
   takeProfit: 1,
-  entryRule: 'When a side\'s best ask is $0.90 or higher, a $0.90 limit buy for 300 shares is placed. It is filled on a later book update whose mid price is $0.90 or below. One UP and one DOWN entry per window, none in the first 120 seconds or from 4:30.',
+  entryRule: 'When a side\'s best ask is $0.90 or higher, a $0.90 limit buy for 300 shares is placed. It is filled on a later book update whose mid price is $0.90 or below. One UP and one DOWN entry per window, none in the first 6 minutes or from 13:30.',
   exitRule: 'The stop is $0.80 from the fill. A best bid at or below the stop sells into visible bids. Otherwise the position is held to market settlement, where a winning share pays $1. The resting buy has no fee; a stop pays the taker fee.',
   paperOnly: true,
   liveOrderSubmission: false,
@@ -63,7 +63,7 @@ function createState(now, historyReset = null) {
     createdAt: now,
     updatedAt: now,
     status: 'running',
-    statusMessage: 'Waiting for the next BTC five-minute market.',
+    statusMessage: 'Waiting for the next BTC fifteen-minute market.',
     account: newAccount(),
     currentWindowStart: null,
     windows: [],
@@ -322,7 +322,7 @@ class BtcEntryZoneBot extends MarketBot {
 
   statusMessage(window, now) {
     if (!this.windowHasLiveMarket(window)) {
-      return window.marketError || 'Waiting for the current BTC five-minute market.';
+      return window.marketError || 'Waiting for the current BTC fifteen-minute market.';
     }
     const filled = SIDES.filter((side) => window.orders[side]?.status === 'FILLED');
     const resting = SIDES.filter((side) => window.orders[side]?.status === 'RESTING');

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BTC 5m $0.90 Limit Paper Bot</title>
+  <title>BTC 15m $0.90 Limit Paper Bot</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;background:#f3f6fb;color:#17233d;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -23,8 +23,8 @@
 </head>
 <body>
 <main>
-  <h1>BTC 5-minute $0.90 limit</h1>
-  <div class="muted">PAPER ONLY · limit buy $0.90 · stop $0.80 · target $1 · 300 shares · one UP and one DOWN · no entry before 2:00 or from 4:30</div>
+  <h1>BTC 15-minute $0.90 limit</h1>
+  <div class="muted">PAPER ONLY · limit buy $0.90 · stop $0.80 · target $1 · 300 shares · one UP and one DOWN · no entry before 6:00 or from 13:30</div>
   <section class="card">
     <h2 id="title">Loading…</h2>
     <div class="muted" id="status"></div>
@@ -35,7 +35,7 @@
   </section>
   <div id="strategy"></div>
   <section class="card muted">
-    <b>Rules.</b> When a side's ask is $0.90 or higher, a $0.90 limit buy is placed for that side. It counts as filled on a later price update where the mid price is $0.90 or below. Each window allows one UP and one DOWN entry, with none in the first 120 seconds or from 4:30, when unfilled orders are cancelled. The stop is $0.80 from the fill: a bid at or below it sells into visible bids and can fill lower. Otherwise the position is held to settlement, where a winning share pays $1. The resting buy has no fee; stops pay one.
+    <b>Rules.</b> When a side's ask is $0.90 or higher, a $0.90 limit buy is placed for that side. It counts as filled on a later price update where the mid price is $0.90 or below. Each window allows one UP and one DOWN entry, with none in the first 6 minutes or from 13:30, when unfilled orders are cancelled. The stop is $0.80 from the fill: a bid at or below it sells into visible bids and can fill lower. Otherwise the position is held to settlement, where a winning share pays $1. The resting buy has no fee; stops pay one.
     <div id="reset"></div>
   </section>
 </main>
@@ -83,7 +83,7 @@
   function render(state) {
     const w = state.currentWindow;
     $('title').textContent = w?.marketTitle || 'Waiting for market';
-    $('status').textContent = w ? `${w.secondsRemaining}s left · ${state.statusMessage}` : state.statusMessage;
+    $('status').textContent = w ? `${Math.floor(w.secondsRemaining / 60)}m ${w.secondsRemaining % 60}s left · ${state.statusMessage}` : state.statusMessage;
     for (const side of ['UP', 'DOWN']) {
       const q = w?.quotes?.[side] || {};
       $(side.toLowerCase()).textContent = `${price(q.bestBid)} / ${price(q.bestAsk)}`;

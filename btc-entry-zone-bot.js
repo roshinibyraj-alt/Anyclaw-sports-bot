@@ -7,11 +7,9 @@ const { feeScheduleFor, takerFeePerShare } = require('./btc-volatility-edge-stra
 const WINDOW_MS = 300_000;
 const SHARES = 300;
 const STARTING_CAPITAL = 10_000;
-const ENTRY_MIN = 0.83;
-const ENTRY_MAX = 0.85;
-const STOP = 0.69;
-const EARLY_STOP = 0.55;
-const EARLY_STOP_MS = 30_000;
+const ENTRY_MIN = 0.78;
+const ENTRY_MAX = 0.80;
+const STOP = 0.63;
 const ENTRY_DELAY_MS = 70_000;
 const EPS = 1e-8;
 const SIDES = ['UP', 'DOWN'];
@@ -21,7 +19,7 @@ const MAX_POSITIONS = 500;
 
 const STRATEGY = Object.freeze({
   id: 'anyclaw-btc5m-entry-zone-083-085-paper-v1',
-  name: 'BTC 5m · entry zone $0.83–$0.85',
+  name: 'BTC 5m · entry zone $0.78–$0.80',
   mode: 'PAPER ONLY',
   signalSource: 'Polymarket CLOB UP/DOWN order books',
   shares: SHARES,
@@ -29,17 +27,13 @@ const STRATEGY = Object.freeze({
   entryMin: ENTRY_MIN,
   entryMax: ENTRY_MAX,
   stop: STOP,
-  earlyStop: EARLY_STOP,
-  earlyStopMs: EARLY_STOP_MS,
   entryDelayMs: ENTRY_DELAY_MS,
   takeProfit: 1,
-  entryRule: 'Buy 300 shares of the first side whose best ask is from $0.83 to $0.85, from 70 seconds into the window. One trade per window.',
-  exitRule: 'For the first 30 seconds after the buy the stop is $0.55, then $0.69. A best bid at or below the stop sells into visible bids. Otherwise the position is held to market settlement, where a winning share pays $1. Taker fees apply to the buy and to a stop.',
+  entryRule: 'Buy 300 shares of the first side whose best ask is from $0.78 to $0.80, from 70 seconds into the window. One trade per window.',
+  exitRule: 'The stop is $0.63 as soon as the buy fills. A best bid at or below the stop sells into visible bids. Otherwise the position is held to market settlement, where a winning share pays $1. Taker fees apply to the buy and to a stop.',
   paperOnly: true,
   liveOrderSubmission: false,
 });
-
-const stopFor = (position, now) => (now - position.openedAt < EARLY_STOP_MS ? EARLY_STOP : STOP);
 
 const round = (value, places = 6) => {
   const scale = 10 ** places;
@@ -168,7 +162,7 @@ class BtcEntryZoneBot extends MarketBot {
     }
   }
 
-  // Visible asks up to the top of the zone, with any size beyond them at $0.85.
+  // Visible asks up to the top of the zone, with any size beyond them at $0.80.
   buyPrice(side, bestAsk) {
     const schedule = feeScheduleFor(this.market);
     let levels = (this.books[side]?.asks || [])
@@ -220,10 +214,9 @@ class BtcEntryZoneBot extends MarketBot {
     const quote = this.usableQuote(position.side, now);
     if (quote?.bestBid == null) return;
     if (!position.stopTriggeredAt) {
-      const stop = stopFor(position, now);
-      if (quote.bestBid > stop + EPS) return;
+      if (quote.bestBid > STOP + EPS) return;
       position.stopTriggeredAt = now;
-      this.log('STOP_TRIGGERED', { side: position.side, stop, bestBid: quote.bestBid });
+      this.log('STOP_TRIGGERED', { side: position.side, stop: STOP, bestBid: quote.bestBid });
     }
     this.sellStop(position, quote, now);
   }
@@ -339,7 +332,7 @@ class BtcEntryZoneBot extends MarketBot {
     if (window.entry) return `${window.entry.side} bought this window.`;
     const wait = Math.ceil((window.start + ENTRY_DELAY_MS - now) / 1000);
     if (wait > 0) return `No entry for another ${wait}s.`;
-    return 'Watching for an ask from $0.83 to $0.85.';
+    return 'Watching for an ask from $0.78 to $0.80.';
   }
 
   snapshot(now = this.now()) {
@@ -367,7 +360,7 @@ class BtcEntryZoneBot extends MarketBot {
           openValue += cost + pnl;
         }
         const { stopConsumed, ...visible } = position;
-        return { ...visible, markBid: bid, floatingPnl: pnl, stopPrice: stopFor(position, now) };
+        return { ...visible, markBid: bid, floatingPnl: pnl, stopPrice: STOP };
       });
     const closed = account.stops + account.settlements;
     return {

@@ -38,84 +38,78 @@ async function fixture({ openAt = 1_000, winner = null, store = null, ask = 0.50
 
 test('no entry in the first 70 seconds, then buys only if the ask is still in the zone', async () => {
   const f = await fixture();
-  f.quote('UP', 10_000, 0.83, 0.84);
-  f.quote('UP', 69_999, 0.83, 0.84);
+  f.quote('UP', 10_000, 0.78, 0.79);
+  f.quote('UP', 69_999, 0.78, 0.79);
   assert.equal(f.snap().positions.length, 0);
-  f.quote('UP', 70_000, 0.83, 0.84);
+  f.quote('UP', 70_000, 0.78, 0.79);
   assert.equal(f.snap().positions.length, 1);
 });
 
 test('buys 300 shares only when the ask is inside the zone, once per window', async () => {
   const f = await fixture();
-  f.quote('UP', 80_000, 0.81, 0.82);
-  f.quote('UP', 81_000, 0.86, 0.87);
+  f.quote('UP', 80_000, 0.76, 0.77);
+  f.quote('UP', 81_000, 0.81, 0.82);
   assert.equal(f.snap().positions.length, 0);
-  f.quote('UP', 82_000, 0.83, 0.84);
-  f.quote('DOWN', 83_000, 0.83, 0.84);
+  f.quote('UP', 82_000, 0.78, 0.79);
+  f.quote('DOWN', 83_000, 0.78, 0.79);
   const { positions, account } = f.snap();
   assert.equal(positions.length, 1);
-  assert.deepEqual([positions[0].side, positions[0].entryPrice, positions[0].shares], ['UP', 0.84, 300]);
-  const fee = 300 * 0.05 * 0.84 * 0.16;
-  assert.ok(Math.abs(account.cash - (10_000 - 252 - fee)) < 1e-4);
+  assert.deepEqual([positions[0].side, positions[0].entryPrice, positions[0].shares], ['UP', 0.79, 300]);
+  const fee = 300 * 0.05 * 0.79 * 0.21;
+  assert.ok(Math.abs(account.cash - (10_000 - 237 - fee)) < 1e-4);
 });
 
 test('both edges of the zone buy', async () => {
-  for (const ask of [0.83, 0.85]) {
+  for (const ask of [0.78, 0.80]) {
     const f = await fixture();
     f.quote('DOWN', 80_000, ask - 0.01, ask);
     assert.equal(f.snap().positions[0].entryPrice, ask);
   }
 });
 
-test('the stop is $0.55 for 30 seconds after the buy, then $0.69', async () => {
+test('the stop is $0.63 from the moment of the buy', async () => {
   const f = await fixture();
-  f.quote('UP', 80_000, 0.83, 0.84);
-  f.quote('UP', 90_000, 0.56, 0.58);
-  f.quote('UP', 109_999, 0.69, 0.71);
+  f.quote('UP', 80_000, 0.78, 0.79);
+  f.quote('UP', 80_100, 0.64, 0.66);
   assert.equal(f.snap().trades.length, 0);
-  assert.equal(f.snap().positions[0].stopTriggeredAt, null);
-  f.quote('UP', 110_000, 0.69, 0.71);
+  assert.equal(f.snap().positions[0].stopPrice, 0.63);
+  f.quote('UP', 80_200, 0.63, 0.65);
   assert.equal(f.snap().trades[0].reason, 'STOP_LOSS');
-
-  const early = await fixture();
-  early.quote('UP', 80_000, 0.83, 0.84);
-  early.quote('UP', 81_000, 0.55, 0.57);
-  assert.equal(early.snap().trades[0].reason, 'STOP_LOSS');
 });
 
 test('stop sells into visible bids with fees, finishes partial size, and does not re-enter', async () => {
   const f = await fixture();
-  f.quote('UP', 80_000, 0.83, 0.84);
-  f.quote('UP', 111_000, 0.70, 0.71);
+  f.quote('UP', 80_000, 0.78, 0.79);
+  f.quote('UP', 111_000, 0.64, 0.66);
   assert.equal(f.snap().trades.length, 0);
-  f.quote('UP', 112_000, 0.69, 0.71, 100);
+  f.quote('UP', 112_000, 0.63, 0.65, 100);
   assert.equal(f.snap().positions[0].remainingShares, 200);
   f.quote('UP', 113_000, 0.60, 0.62);
   const [trade] = f.snap().trades;
   assert.equal(trade.reason, 'STOP_LOSS');
-  const fees = 0.05 * (300 * 0.84 * 0.16 + 100 * 0.69 * 0.31 + 200 * 0.6 * 0.4);
-  assert.ok(Math.abs(trade.pnl - (69 + 120 - 252 - fees)) < 1e-3);
+  const fees = 0.05 * (300 * 0.79 * 0.21 + 100 * 0.63 * 0.37 + 200 * 0.6 * 0.4);
+  assert.ok(Math.abs(trade.pnl - (63 + 120 - 237 - fees)) < 1e-3);
   assert.ok(Math.abs(f.snap().account.cash - (10_000 + trade.pnl)) < 1e-3);
-  f.quote('UP', 114_000, 0.83, 0.84);
+  f.quote('UP', 114_000, 0.78, 0.79);
   assert.equal(f.snap().positions.length, 0);
 });
 
 test('a held position pays $1 a share when it wins and nothing when it loses', async () => {
   for (const [winner, payout, reason] of [['UP', 300, 'SETTLEMENT_WIN'], ['DOWN', 0, 'SETTLEMENT_LOSS']]) {
     const f = await fixture({ winner });
-    f.quote('UP', 80_000, 0.83, 0.84);
+    f.quote('UP', 80_000, 0.78, 0.79);
     f.quote('UP', 90_000, 0.99, 1.0);
     assert.equal(f.snap().trades.length, 0);
     await f.tick(WINDOW + 6_000);
     const [trade] = f.snap().trades;
     assert.equal(trade.reason, reason);
-    assert.ok(Math.abs(trade.pnl - (payout - 252 - 300 * 0.05 * 0.84 * 0.16)) < 1e-4);
+    assert.ok(Math.abs(trade.pnl - (payout - 237 - 300 * 0.05 * 0.79 * 0.21)) < 1e-4);
   }
 });
 
 test('a crossed quote confirms nothing', async () => {
   const f = await fixture();
-  f.quote('UP', 80_000, 0.90, 0.84);
+  f.quote('UP', 80_000, 0.90, 0.79);
   assert.equal(f.snap().positions.length, 0);
 });
 

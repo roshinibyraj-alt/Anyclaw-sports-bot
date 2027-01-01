@@ -20,7 +20,7 @@ const MAX_WINDOWS = 1000;
 const MAX_POSITIONS = 2000;
 
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-resolution-ladder-late-opposite-double-paper-v1',
+  id: 'anyclaw-btc5m-resolution-ladder-late-opposite-rungs-paper-v2',
   name: 'BTC 5m · timed opposite ladder',
   mode: 'PAPER ONLY',
   signalSource: 'Polymarket CLOB UP/DOWN order books',
@@ -33,7 +33,7 @@ const STRATEGY = Object.freeze({
   rungStep: RUNG_STEP,
   baseSharesPerRung: BASE_SHARES_PER_RUNG,
   entryCutoffMs: ENTRY_CUTOFF_MS,
-  entryFormula: 'During the first 1:15, each UP or DOWN rung signal buys that same outcome using the existing calculated rung size. At 1:15, cancel any still-unfilled same-side orders while preserving filled shares. After 1:15, each signal places a limit buy on the opposite outcome at the corresponding rung and requests twice that rung’s calculated shares. The 2:30 cutoff still cancels unfilled orders.',
+  entryFormula: 'During the first 1:15, each UP or DOWN rung signal buys that same outcome using the existing calculated rung size. At 1:15, cancel any still-unfilled first-phase orders while preserving filled shares. The independent second-phase ladder then evaluates every UP and DOWN rung again: when a signal side reaches a rung, place a limit buy on the opposite outcome at that rung and request twice the calculated shares. The 2:30 cutoff still cancels unfilled orders.',
   exitRule: 'At the five-minute market cutoff, cancel unfilled buys and hold every filled position until the official market result. No price-based take-profit, stop-loss, recovery carry, or rearming is used.',
   entryFeeModel: 'Resting limit buys have no modeled fee. Positions settle at $1 per winning share and $0 per losing share after official resolution.',
   paperOnly: true,
@@ -66,9 +66,10 @@ function newAccount() {
   };
 }
 
-function newRungOrders() {
+function newRungOrders(phase = 'EARLY') {
   const rungs = () => RUNG_PRICES.map((price) => ({
     price,
+    phase,
     signalSide: null,
     purchaseSide: null,
     status: 'WAITING',
@@ -93,7 +94,8 @@ function newWindow(start) {
     strategySwitchedAt: null,
     entriesClosedAt: null,
     realizedPnl: 0,
-    orders: newRungOrders(),
+    orders: newRungOrders('EARLY'),
+    lateOrders: newRungOrders('LATE'),
   };
 }
 
@@ -134,9 +136,15 @@ class BtcEntryZoneBot extends MarketBot {
       this.state = saved;
     }
     for (const window of this.state.windows) {
+      window.strategySwitchedAt ??= null;
       window.entriesClosedAt ??= null;
       window.realizedPnl = Number(window.realizedPnl) || 0;
-      window.orders ||= newRungOrders();
+      window.orders ||= newRungOrders('EARLY');
+      window.lateOrders ||= newRungOrders('LATE');
+      for (const side of SIDES) {
+        for (const order of window.orders[side] || []) order.phase ||= 'EARLY';
+        for (const order of window.lateOrders[side] || []) order.phase ||= 'LATE';
+      }
     }
     this.state.status = 'running';
     this.state.persistence = { ...this.state.persistence, enabled: Boolean(this.store), error: null };
@@ -204,9 +212,19 @@ class BtcEntryZoneBot extends MarketBot {
       return;
     }
 
-    for (const side of SIDES) this.placeTriggeredRungs(window, side, now);
+    const latePhase = now - window.start >= STRATEGY_SWITCH_MS;
     for (const side of SIDES) {
-      for (const order of window.orders[side].slice().sort((a, b) => b.price - a.price)) {
+      this.placeTriggeredRungs(
+        window,
+        side,
+        now,
+        latePhase ? window.lateOrders[side] : window.orders[side],
+        latePhase,
+      );
+    }
+    for (const side of SIDES) {
+      const orders = [...window.orders[side], ...window.lateOrders[side]];
+      for (const order of orders.sort((a, b) => b.price - a.price)) {
         this.tryFillRung(window, side, order, now);
       }
     }
@@ -218,6 +236,7 @@ class BtcEntryZoneBot extends MarketBot {
     let cancelledOrders = 0;
     let cancelledPartialOrders = 0;
     const cancellableStatuses = new Set([
+      'WAITING',
       'RESTING',
       'PARTIALLY_FILLED',
       'WAITING_FOR_CASH',
@@ -225,11 +244,7 @@ class BtcEntryZoneBot extends MarketBot {
     ]);
     for (const signalSide of SIDES) {
       for (const order of window.orders[signalSide] || []) {
-        const purchaseSide = order.purchaseSide || signalSide;
-        if (!cancellableStatuses.has(order.status)
-          || purchaseSide !== signalSide
-          || !Number.isFinite(Number(order.placedAt))
-          || Number(order.placedAt) >= switchAt) continue;
+        if (!cancellableStatuses.has(order.status)) continue;
         if (Number(order.filledShares || 0) > EPS) cancelledPartialOrders += 1;
         order.status = 'CANCELLED_STRATEGY_SWITCH';
         order.cancelledAt = switchAt;
@@ -246,12 +261,11 @@ class BtcEntryZoneBot extends MarketBot {
     });
   }
 
-  placeTriggeredRungs(window, side, now) {
+  placeTriggeredRungs(window, side, now, orders, latePhase) {
     const quote = this.usableQuote(side, now);
     if (!quote || quote.bestAsk == null) return;
-    for (const order of window.orders[side]) {
+    for (const order of orders) {
       if (order.status !== 'WAITING' || quote.bestAsk > order.price + EPS) continue;
-      const latePhase = now - window.start >= STRATEGY_SWITCH_MS;
       const purchaseSide = latePhase ? (side === 'UP' ? 'DOWN' : 'UP') : side;
       const purchaseQuote = this.usableQuote(purchaseSide, now);
       if (!purchaseQuote) continue;
@@ -265,6 +279,7 @@ class BtcEntryZoneBot extends MarketBot {
         purchaseSide,
         limitPrice: order.price,
         requestedShareMultiplier: latePhase ? STRATEGY.lateEntryShareMultiplier : 1,
+        phase: order.phase,
         windowStart: window.start,
       });
     }
@@ -493,7 +508,7 @@ class BtcEntryZoneBot extends MarketBot {
 
   cancelUnfilledOrders(window, reason) {
     for (const side of SIDES) {
-      for (const order of window.orders[side]) {
+      for (const order of [...window.orders[side], ...window.lateOrders[side]]) {
         if (['WAITING', 'RESTING', 'PARTIALLY_FILLED', 'WAITING_FOR_CASH', 'WAITING_FOR_FRESH_BOOKS']
           .includes(order.status)) {
           order.status = reason;
@@ -617,7 +632,7 @@ class BtcEntryZoneBot extends MarketBot {
     }
     const open = this.state.positions.filter((item) =>
       item.windowStart === window.start && item.status === 'OPEN');
-    const resting = SIDES.flatMap((side) => window.orders[side])
+    const resting = SIDES.flatMap((side) => [...window.orders[side], ...window.lateOrders[side]])
       .filter((order) => ['RESTING', 'PARTIALLY_FILLED', 'WAITING_FOR_CASH'].includes(order.status));
     const strategyPhase = now - window.start < STRATEGY_SWITCH_MS
       ? 'same-side entries until 1:15'
@@ -674,7 +689,7 @@ class BtcEntryZoneBot extends MarketBot {
       });
     const orders = window ? Object.fromEntries(SIDES.map((side) => [
       side,
-      window.orders[side].map((order) => ({ ...order })),
+      [...window.orders[side], ...window.lateOrders[side]].map((order) => ({ ...order })),
     ])) : { UP: [], DOWN: [] };
     return {
       now,

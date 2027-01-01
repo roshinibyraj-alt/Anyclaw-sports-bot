@@ -7,8 +7,8 @@ const BtcEntryZoneBot = require('./btc-entry-zone-bot');
 const startServer = require('./server');
 const marketData = require('./wick-market-data');
 
-const PREVIOUS_STRATEGY_ID = 'anyclaw-btc5m-resolution-ladder-entry-cutoff-paper-v1';
-const HISTORY_RESET_REQUEST_ID = 'anyclaw-btc5m-late-opposite-double-reset-20270101-v1';
+const PREVIOUS_STRATEGY_ID = 'anyclaw-btc5m-resolution-ladder-late-opposite-double-paper-v1';
+const HISTORY_RESET_REQUEST_ID = 'anyclaw-btc5m-opposite-rung-reentry-reset-20270101-v1';
 
 async function archivePreviousLedger(sourcePath, requestId = 'paper-ledger-archive', now = Date.now()) {
   const resolvedPath = path.resolve(sourcePath);

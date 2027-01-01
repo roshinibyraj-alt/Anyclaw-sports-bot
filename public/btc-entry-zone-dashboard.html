@@ -22,7 +22,7 @@
 <body>
 <main>
   <h1>BTC 5-minute · timed opposite ladder</h1>
-  <div class="muted">PAPER ONLY · $0.40 / $0.30 / $0.20 / $0.10 rungs · 500 base shares · first 1:15 same-side · cancel unfilled early orders at 1:15 · then opposite-side at double calculated shares · stop entries at 2:30 · settle at official result</div>
+  <div class="muted">PAPER ONLY · $0.40 / $0.30 / $0.20 / $0.10 rungs · 500 base shares · first 1:15 same-side · cancel unfilled first-phase orders at 1:15 · rerun every rung on both sides, then buy opposite at double calculated shares · stop entries at 2:30 · settle at official result</div>
   <section class="card">
     <h2 id="title">Loading market…</h2>
     <div class="muted" id="status"></div>
@@ -47,7 +47,7 @@
     <div id="trades" class="muted">No closed trades yet.</div>
   </section>
   <section class="card muted">
-    <b>Rules.</b> During the first 1:15, an UP or DOWN rung signal buys that same outcome with the existing rung size. At 1:15, cancel any still-unfilled same-side orders but keep shares already filled. From 1:15 to the 2:30 entry cutoff, new rung signals buy the opposite outcome at the corresponding rung limit and double the calculated rung shares. The base is 500 shares; deeper sizes retain the marked-deficit sizing rule before doubling. Unfilled orders are cancelled at 2:30. There is no price-based take-profit, stop-loss, loss carry, or rearming. Filled positions settle only at the official five-minute market result. Limit buys and resolution payouts have no modeled fees.
+    <b>Rules.</b> During the first 1:15, an UP or DOWN rung signal buys that same outcome with the existing rung size. At 1:15, cancel any still-unfilled first-phase orders but keep shares already filled. Then run a separate second-phase ladder on both signal sides, including rungs already filled in the first phase: when UP reaches a rung, place a limit buy for DOWN at that rung; when DOWN reaches a rung, place a limit buy for UP at that rung. Request twice the calculated rung shares. The base is 500 shares; deeper sizes retain the marked-deficit sizing rule before doubling. Unfilled orders are cancelled at 2:30. There is no price-based take-profit, stop-loss, loss carry, or rearming. Filled positions settle only at the official five-minute market result. Limit buys and resolution payouts have no modeled fees.
     <div id="reset"></div>
   </section>
 </main>
@@ -110,7 +110,7 @@
       ...o, signalSide, purchaseSide: o.purchaseSide || signalSide,
     })));
     $('orders').innerHTML = orders.length
-      ? orders.map((o) => row(`${o.signalSide} signal → ${o.purchaseSide} buy ${price(o.price)}`,
+      ? orders.map((o) => row(`${o.signalSide} signal → ${o.purchaseSide} buy ${price(o.price)}${o.phase === 'LATE' ? ' · after 1:15' : ''}`,
         `${o.filledShares || 0}/${o.requestedShares || '—'} shares · ${time(o.placedAt)}`,
         orderName()[o.status] || esc(o.status), o.status === 'FILLED' ? 'good' : '')).join('')
       : 'No orders yet.';

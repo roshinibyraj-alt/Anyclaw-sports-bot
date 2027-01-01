@@ -7,6 +7,9 @@ const BtcEntryZoneBot = require('./btc-entry-zone-bot');
 const startServer = require('./server');
 const marketData = require('./wick-market-data');
 
+const PREVIOUS_STRATEGY_ID = 'anyclaw-btc5m-combined-round-50-dynamic-rungs-paper-v1';
+const HISTORY_RESET_REQUEST_ID = 'anyclaw-btc5m-resolution-entry-cutoff-reset-v1';
+
 async function archivePreviousLedger(sourcePath, requestId = 'paper-ledger-archive', now = Date.now()) {
   const resolvedPath = path.resolve(sourcePath);
   const previous = JSON.parse(await fs.promises.readFile(resolvedPath, 'utf8'));
@@ -51,9 +54,18 @@ async function startApplication({
     || path.join(stateDir, 'anyclaw-btc5m-round-50-dynamic-v1.json'));
   const previousLedgerPath = path.join(stateDir, 'anyclaw-btc15m-limit-090-v1.json');
   const resolvedStore = store || new PaperLedgerStore(ledgerPath);
+  const saved = !bot ? resolvedStore.load?.() : null;
   let historyReset = null;
-  // A missing new ledger means this is the first start: archive the previous strategy once.
-  if (!bot && !resolvedStore.load?.()) {
+  if (saved && saved.strategyId !== BtcEntryZoneBot.STRATEGY.id) {
+    if (saved.strategyId !== PREVIOUS_STRATEGY_ID || !resolvedStore.filePath) {
+      throw new Error('The saved paper history is not the expected prior strategy; it was left untouched.');
+    }
+    historyReset = await archivePreviousLedger(resolvedStore.filePath, HISTORY_RESET_REQUEST_ID);
+    await fs.promises.unlink(resolvedStore.filePath);
+    console.log(`[paper-state] archived prior strategy to ${historyReset.archiveName}; `
+      + `starting a fresh $10,000 resolution-only ledger.`);
+  } else if (!bot && !saved) {
+    // A missing ledger means this is the first start: archive the older strategy once.
     try {
       historyReset = await archivePreviousLedger(previousLedgerPath, 'btc5m-round-50-reset');
       console.log(`[paper-state] archived previous history to ${historyReset.archiveName}; `

@@ -72,20 +72,21 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
   });
 });
 
-test('dashboard is mobile-first and states the five-minute round-target rules', async (t) => {
+test('dashboard is mobile-first and states the resolution-only entry rules', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC 5-minute/, /PAPER ONLY/, /\$100 plus prior losses/,
-    /500 base shares per rung/, /raising the profit target does not raise the base stake/,
-    /\$0\.40 \/ \$0\.30 \/ \$0\.20 \/ \$0\.10/, /rearm after targets until 2:50 elapsed/,
-    /Base rung size/,
-    /Losses to recover/, /take-profit price recalculates/,
-    /Rung orders/, /Open positions/, /Recent trades/, /Window net P&amp;L/,
+  for (const text of [/BTC 5-minute/, /PAPER ONLY/, /hold to resolution/,
+    /500 base shares/, /stop new entries at 2:30/, /settle at official result/,
+    /no price-based take-profit/, /\$0\.40 \/ \$0\.30 \/ \$0\.20 \/ \$0\.10/,
+    /Base rung size/, /Entry cutoff/, /Rung orders/, /Open positions/,
+    /Paper cash/, /Marked equity/, /Unpriced positions/,
+    /Recent trades/, /Window marked P&amp;L/,
     /viewport/, /api\/state/]) assert.match(html, text);
+  assert.doesNotMatch(html, /Combined target|Losses to recover|rearm after targets|take-profit price/);
   assert.doesNotThrow(() => new (require('node:vm').Script)(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
 });
 

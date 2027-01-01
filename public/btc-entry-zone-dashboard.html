@@ -21,20 +21,18 @@
 </head>
 <body>
 <main>
-  <h1>BTC 5-minute · $100 plus prior losses</h1>
-  <div class="muted">PAPER ONLY · UP and DOWN independent · buy rungs $0.40 / $0.30 / $0.20 / $0.10 · rearm after targets until 2:50 elapsed · exit at 5:00</div>
+  <h1>BTC 5-minute · hold to resolution</h1>
+  <div class="muted">PAPER ONLY · UP and DOWN independent · buy rungs $0.40 / $0.30 / $0.20 / $0.10 · 500 base shares · stop new entries at 2:30 · settle at official result</div>
   <section class="card">
     <h2 id="title">Loading market…</h2>
     <div class="muted" id="status"></div>
     <div class="grid">
       <div class="box"><span>UP bid / ask</span><b id="up">—</b></div>
       <div class="box"><span>DOWN bid / ask</span><b id="down">—</b></div>
-      <div class="box"><span>Window net P&amp;L</span><b id="window-pnl">—</b></div>
-      <div class="box"><span>Combined target</span><b id="round-target">$100.00</b></div>
-      <div class="box"><span>Window cycle</span><b id="cycle">1</b></div>
+      <div class="box"><span>Window marked P&amp;L</span><b id="window-pnl">—</b></div>
+      <div class="box"><span>Entry cutoff</span><b id="entry-cutoff">2:30 elapsed</b></div>
       <div class="box"><span>Base rung size</span><b id="base-shares">500 shares</b></div>
     </div>
-    <div class="muted" id="targets"></div>
   </section>
   <div id="account"></div>
   <section class="card">
@@ -48,7 +46,7 @@
     <div id="trades" class="muted">No closed trades yet.</div>
   </section>
   <section class="card muted">
-    <b>Rules.</b> Each side places resting limit buys at $0.40, $0.30, $0.20, and $0.10 when its ask reaches each rung. Keep the prior $50 sizing basis: 500 base shares per rung. Deeper sizes increase only to cover the combined marked deficit at the next-rung-up price; raising the profit target does not raise the base stake. The target is $100 plus unrecovered net losses from prior rounds. Partial profits reduce carried losses; reaching the adjusted target closes both sides and clears the carry. A fresh cycle can rearm after a target hit until 2:50 elapsed in the window; an active cycle can continue managing until 5:00. The take-profit price recalculates from all open costs, realized P&amp;L, and the other side’s visible liquidation value. At five minutes, unfilled orders cancel and all remaining shares sell into visible bids; any unsold remainder settles at the official result. Limit buys and take-profit fills are modeled without fees; cutoff sells pay taker fees.
+    <b>Rules.</b> Each side independently places resting limit buys at $0.40, $0.30, $0.20, and $0.10 when its ask reaches each rung. The base size remains 500 shares per rung; deeper sizes use the existing marked-deficit sizing rule. New entries stop at 2:30 elapsed, and unfilled orders are cancelled. There is no price-based take-profit, stop-loss, loss carry, or rearming. Hold filled positions through the five-minute window and settle them only at the official market result. Limit buys and resolution payouts have no modeled fees.
     <div id="reset"></div>
   </section>
 </main>
@@ -70,9 +68,8 @@
     WAITING_FOR_CASH: 'Waiting for cash',
     WAITING_FOR_FRESH_BOOKS: 'Waiting for fresh books',
     SKIPPED_INSUFFICIENT_CASH: 'Skipped · cash cap',
-    SKIPPED_TARGET_ALREADY_MET: 'Skipped · target met',
+    CANCELLED_ENTRY_CUTOFF: 'Cancelled · entry cutoff',
     CANCELLED_WINDOW_END: 'Cancelled at cutoff',
-    CANCELLED_TARGET_HIT: 'Cancelled · target hit',
   });
 
   function render(state) {
@@ -88,22 +85,21 @@
     }
     $('window-pnl').textContent = money(w?.combinedPnl);
     $('window-pnl').className = tone(w?.combinedPnl);
-    $('round-target').textContent = money(w?.roundTarget ?? 100);
-    $('cycle').textContent = w ? `${w.cycleNumber || 1} · ${w.targetCyclesCompleted || 0} hit` : '—';
     $('base-shares').textContent = `${state.strategy?.baseSharesPerRung ?? 500} shares`;
-    $('targets').textContent = w
-      ? `Dynamic take-profit · UP ${price(w.targets?.UP)} · DOWN ${price(w.targets?.DOWN)}${w.targetHit ? ` · target closed via ${w.targetHitSide}` : ''}`
-      : '';
+    $('entry-cutoff').textContent = w?.entriesAllowed
+      ? `${Math.ceil(Math.max(0, w.entryCutoffAt - state.now) / 1000)}s left`
+      : 'Passed';
     $('account').innerHTML = `<section class="card"><div class="grid">
-      ${box('Equity', money(a.equity))}
+      ${box('Paper cash', money(a.cash))}
+      ${box('Marked equity', money(a.equity))}
       ${box('Realized P&L', money(a.realizedPnl), tone(a.realizedPnl))}
-      ${box('Floating P&L', money(a.floatingPnl), tone(a.floatingPnl))}
+      ${box('Open mark P&L', money(a.floatingPnl), tone(a.floatingPnl))}
+      ${box('Unpriced positions', a.unpricedPositions || 0)}
       ${box('Wins / losses', `${a.wins || 0} / ${a.losses || 0}`)}
       ${box('Win rate', a.winRate == null ? '—' : `${a.winRate}%`)}
       ${box('Rung fills', a.entries || 0)}
-      ${box('Losses to recover', money(a.unrecoveredLosses || 0))}
-      ${box('Target hits', a.takeProfitRounds || 0)}
-      ${box('Exit fees', money(a.fees))}
+      ${box('Settlements', a.settlements || 0)}
+      ${box('Fees', money(a.fees))}
     </div></section>`;
     const orders = ['UP', 'DOWN'].flatMap((side) => (w?.orders?.[side] || []).map((o) => ({
       ...o, side,
@@ -116,8 +112,9 @@
     const positions = (state.positions || []).filter((p) => p.status !== 'CLOSED');
     $('positions').innerHTML = positions.length
       ? positions.map((p) => row(`${p.side} · ${Number(p.remainingShares).toLocaleString()} shares`,
-        `Rung ${price(p.rungPrice)} · avg ${price(p.totalEntryCost / Math.max(0.000001, p.shares))} · bid ${price(p.markBid)}`,
-        `${price(w?.targets?.[p.side])} TP · ${money(p.floatingPnl)}`, tone(p.floatingPnl))).join('')
+        `Rung ${price(p.rungPrice)} · avg ${price(p.totalEntryCost / Math.max(0.000001, p.shares))} · mark ${price(p.markBid)}`,
+        `${p.status === 'PENDING_RESOLUTION' ? 'Awaiting result' : 'Held to result'} · ${money(p.floatingPnl)}`,
+        tone(p.floatingPnl))).join('')
       : 'No open positions.';
     $('trades').innerHTML = (state.trades || []).length
       ? state.trades.slice(0, 20).map((t) => row(`${esc(t.side)} · ${esc(t.reason)}`,

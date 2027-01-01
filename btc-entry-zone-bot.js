@@ -19,7 +19,7 @@ const MAX_POSITIONS = 2000;
 
 const STRATEGY = Object.freeze({
   id: 'anyclaw-btc5m-combined-round-50-dynamic-rungs-paper-v1',
-  name: 'BTC 5m · combined $50 round target',
+  name: 'BTC 5m · $50 plus unrecovered losses',
   mode: 'PAPER ONLY',
   signalSource: 'Polymarket CLOB UP/DOWN order books',
   windowMs: WINDOW_MS,
@@ -29,7 +29,7 @@ const STRATEGY = Object.freeze({
   rungStep: RUNG_STEP,
   baseSharesPerRung: BASE_SHARES_PER_RUNG,
   entryFormula: 'Start at $0.40, then place one $0.10-spaced limit buy per side at $0.30, $0.20, and $0.10. Base rung size is $50 / $0.10 = 500 shares; increase the next size to account for the combined marked deficit at its one-rung-up anchor.',
-  targetFormula: 'For each side, calculate the limit-sell price that makes the whole window net $50 if every position is closed: include realized P&L, all same-side cost basis, and the other side’s current visible-bid liquidation value and taker fees. Recalculate on fresh books. A reached target closes both sides.',
+  targetFormula: 'The round target is $50 plus unrecovered net losses from prior rounds. For each side, calculate the limit-sell price that makes the whole window net its current target if every position is closed: include realized P&L, all same-side cost basis, and the other side’s current visible-bid liquidation value and taker fees. Recalculate on fresh books. A reached target closes both sides and clears the recovery carry.',
   exitRule: 'At the five-minute cutoff, cancel unfilled buys and sell all open shares into visible bids, charging taker fees. Any unsold remainder waits for official market settlement.',
   entryFeeModel: 'Resting limit buys and take-profit limit fills have no modeled fee. Window-cutoff marketable sells pay taker fees.',
   paperOnly: true,
@@ -54,6 +54,7 @@ function newAccount() {
     startingCapital: STARTING_CAPITAL,
     cash: STARTING_CAPITAL,
     realizedPnl: 0,
+    unrecoveredLosses: 0,
     fees: 0,
     entries: 0,
     wins: 0,
@@ -64,7 +65,7 @@ function newAccount() {
   };
 }
 
-function newWindow(start) {
+function newWindow(start, unrecoveredLosses = 0) {
   const rungs = () => RUNG_PRICES.map((price) => ({
     price,
     status: 'WAITING',
@@ -77,6 +78,9 @@ function newWindow(start) {
   return {
     start,
     end: start + WINDOW_MS,
+    recoveryCarryAtStart: round(unrecoveredLosses, 6),
+    roundTarget: round(ROUND_TARGET + Number(unrecoveredLosses || 0), 6),
+    recoveryApplied: false,
     marketId: null,
     marketSlug: null,
     marketTitle: null,
@@ -126,10 +130,45 @@ class BtcEntryZoneBot extends MarketBot {
       }
       this.state = saved;
     }
+    if (this.state.account.unrecoveredLosses == null
+      || !Number.isFinite(Number(this.state.account.unrecoveredLosses))) {
+      this.state.account.unrecoveredLosses = this.rebuildRecoveryCarryFromHistory();
+    } else {
+      this.state.account.unrecoveredLosses = Math.max(0, Number(this.state.account.unrecoveredLosses));
+    }
+    for (const window of this.state.windows) {
+      if (window.roundTarget == null || !Number.isFinite(Number(window.roundTarget))) {
+        window.recoveryCarryAtStart = this.state.account.unrecoveredLosses;
+        window.roundTarget = ROUND_TARGET + this.state.account.unrecoveredLosses;
+      }
+      if (window.closedAt && window.recoveryApplied == null) window.recoveryApplied = true;
+    }
     this.state.status = 'running';
     this.state.persistence = { ...this.state.persistence, enabled: Boolean(this.store), error: null };
     await this.persist();
     return this;
+  }
+
+  rebuildRecoveryCarryFromHistory() {
+    let carry = 0;
+    const windows = this.state.windows.slice().sort((a, b) => Number(a.start) - Number(b.start));
+    for (const window of windows) {
+      const unsettled = this.state.positions.some((position) =>
+        position.windowStart === window.start
+        && ['OPEN', 'PENDING_RESOLUTION'].includes(position.status));
+      window.recoveryCarryAtStart = round(carry, 6);
+      window.roundTarget = round(ROUND_TARGET + carry, 6);
+      if (!window.closedAt || unsettled) {
+        window.recoveryApplied = false;
+        continue;
+      }
+      const before = carry;
+      carry = Math.max(0, carry - (Number(window.realizedPnl) || 0));
+      window.recoveryApplied = true;
+      window.recoveryCarryBefore = round(before, 6);
+      window.recoveryCarryAfter = round(carry, 6);
+    }
+    return round(carry, 6);
   }
 
   log(type, detail = {}) {
@@ -150,7 +189,7 @@ class BtcEntryZoneBot extends MarketBot {
   getOrCreateWindow(start) {
     let window = this.state.windows.find((item) => Number(item.start) === Number(start));
     if (!window) {
-      window = newWindow(start);
+      window = newWindow(start, this.state.account.unrecoveredLosses);
       this.state.windows.push(window);
       this.state.windows = this.state.windows.slice(-MAX_WINDOWS);
       this.log('WINDOW_STARTED', { windowStart: start, windowEnd: window.end });
@@ -162,6 +201,39 @@ class BtcEntryZoneBot extends MarketBot {
   windowHasLiveMarket(window) {
     return Boolean(window?.marketId && this.market && this.market.start === window.start
       && this.streamMarketId === window.marketId);
+  }
+
+  roundTargetFor(window) {
+    return Math.max(ROUND_TARGET, Number(window?.roundTarget) || ROUND_TARGET);
+  }
+
+  applyRoundRecovery(window) {
+    if (!window?.closedAt || window.recoveryApplied) return false;
+    const unsettled = this.state.positions.some((position) =>
+      position.windowStart === window.start
+      && ['OPEN', 'PENDING_RESOLUTION'].includes(position.status));
+    if (unsettled) return false;
+
+    const before = Math.max(0, Number(this.state.account.unrecoveredLosses) || 0);
+    const pnl = Number(window.realizedPnl) || 0;
+    const after = window.targetHit ? 0 : Math.max(0, before - pnl);
+    this.state.account.unrecoveredLosses = round(after, 6);
+    window.recoveryApplied = true;
+    window.recoveryCarryBefore = round(before, 6);
+    window.recoveryCarryAfter = round(after, 6);
+    for (const active of this.state.windows) {
+      if (!active.closedAt) active.roundTarget = round(ROUND_TARGET + after, 6);
+    }
+    this.log('ROUND_RECOVERY_UPDATED', {
+      windowStart: window.start,
+      roundPnl: round(pnl, 6),
+      previousCarry: round(before, 6),
+      nextCarry: round(after, 6),
+      nextTarget: round(ROUND_TARGET + after, 6),
+      targetHit: Boolean(window.targetHit),
+    });
+    this.dirty = true;
+    return true;
   }
 
   usableQuote(side, now) {
@@ -265,7 +337,7 @@ class BtcEntryZoneBot extends MarketBot {
     if (anchorPrice >= 1) return null;
     const projected = this.projectedNetAtAnchor(window, side, anchorPrice, now);
     if (projected == null) return null;
-    const needed = ROUND_TARGET - projected;
+    const needed = this.roundTargetFor(window) - projected;
     const recoveryShares = needed > EPS ? roundSharesUp(needed / RUNG_STEP) : 0;
     return Math.max(BASE_SHARES_PER_RUNG, recoveryShares);
   }
@@ -395,7 +467,8 @@ class BtcEntryZoneBot extends MarketBot {
       if (!sale) return null;
       oppositeNet = sale.proceeds - sale.fees - opposite.cost;
     }
-    const raw = (ROUND_TARGET - Number(window.realizedPnl || 0) + own.cost - oppositeNet) / own.shares;
+    const raw = (this.roundTargetFor(window) - Number(window.realizedPnl || 0)
+      + own.cost - oppositeNet) / own.shares;
     if (!Number.isFinite(raw) || raw <= 0 || raw > 0.99 + EPS) return null;
     return round(Math.ceil((raw - EPS) * 100) / 100, 2);
   }
@@ -452,7 +525,8 @@ class BtcEntryZoneBot extends MarketBot {
       const quote = this.usableQuote(side, now);
       if (!quote || quote.bestBid == null || quote.bestBid + EPS < targetPrice) continue;
       const plan = this.liquidationPlan(window, side, targetPrice, now);
-      if (!plan.complete || plan.netPnl + EPS < ROUND_TARGET) continue;
+      const roundTarget = this.roundTargetFor(window);
+      if (!plan.complete || plan.netPnl + EPS < roundTarget) continue;
       this.executeLiquidationPlan(window, plan, 'ROUND_TAKE_PROFIT', now);
       window.targetHit = true;
       window.targetHitAt = now;
@@ -465,9 +539,10 @@ class BtcEntryZoneBot extends MarketBot {
         side,
         targetPrice,
         netPnl: round(window.realizedPnl, 2),
-        target: ROUND_TARGET,
+        target: roundTarget,
         windowStart: window.start,
       });
+      this.applyRoundRecovery(window);
       return true;
     }
     return false;
@@ -580,6 +655,7 @@ class BtcEntryZoneBot extends MarketBot {
       item.windowStart === window.start && item.status === 'PENDING_RESOLUTION')
       ? 'PENDING_RESOLUTION' : 'CLOSED';
     if (window.status === 'CLOSED') this.state.account.windowCloseRounds += 1;
+    this.applyRoundRecovery(window);
     this.log('WINDOW_CLOSED', {
       windowStart: window.start,
       status: window.status,
@@ -643,6 +719,7 @@ class BtcEntryZoneBot extends MarketBot {
       }
     }
     this.closePosition(position, winner === position.side ? 'SETTLEMENT_WIN' : 'SETTLEMENT_LOSS', now, winner);
+    if (window) this.applyRoundRecovery(window);
     this.dirty = true;
   }
 
@@ -679,7 +756,7 @@ class BtcEntryZoneBot extends MarketBot {
     if (!this.windowHasLiveMarket(window)) {
       return window.marketError || 'Waiting for the current BTC five-minute market.';
     }
-    if (window.targetHit) return `Combined $${ROUND_TARGET} round target reached; both sides closed.`;
+    if (window.targetHit) return `Combined $${this.roundTargetFor(window).toFixed(2)} target reached; both sides closed.`;
     if (now >= window.end) return 'Window ended; positions are closing or awaiting settlement.';
     const open = this.state.positions.filter((item) =>
       item.windowStart === window.start && item.status === 'OPEN');
@@ -687,7 +764,7 @@ class BtcEntryZoneBot extends MarketBot {
       .filter((order) => ['RESTING', 'PARTIALLY_FILLED', 'WAITING_FOR_CASH'].includes(order.status));
     if (open.length) {
       const net = this.currentWindowNet(window, now);
-      return `Open ladder positions · combined P&L ${net == null ? 'unpriced' : `$${net.toFixed(2)}`} · target $${ROUND_TARGET}.`;
+      return `Open ladder positions · combined P&L ${net == null ? 'unpriced' : `$${net.toFixed(2)}`} · target $${this.roundTargetFor(window).toFixed(2)}.`;
     }
     if (resting.length) return `${resting.length} rung limit${resting.length === 1 ? '' : 's'} active.`;
     return 'Waiting for an UP or DOWN ask to reach the $0.40 entry rung.';
@@ -757,6 +834,9 @@ class BtcEntryZoneBot extends MarketBot {
         status: window.status,
         targetHit: window.targetHit,
         targetHitSide: window.targetHitSide,
+        recoveryCarryAtStart: window.recoveryCarryAtStart,
+        roundTarget: this.roundTargetFor(window),
+        recoveryApplied: Boolean(window.recoveryApplied),
         realizedPnl: round(window.realizedPnl, 2),
         combinedPnl: this.windowHasLiveMarket(window) ? this.currentWindowNet(window, now) : null,
         quotes,

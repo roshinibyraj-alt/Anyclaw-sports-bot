@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BTC 5m · $50 round target</title>
+  <title>BTC 5m · $50 plus losses</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;background:#f3f6fb;color:#17233d;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -21,8 +21,8 @@
 </head>
 <body>
 <main>
-  <h1>BTC 5-minute · $50 round target</h1>
-  <div class="muted">PAPER ONLY · UP and DOWN independent · buy rungs $0.40 / $0.30 / $0.20 / $0.10 · dynamic combined take-profit · exit at 5:00</div>
+  <h1>BTC 5-minute · $50 plus prior losses</h1>
+  <div class="muted">PAPER ONLY · UP and DOWN independent · buy rungs $0.40 / $0.30 / $0.20 / $0.10 · target carries unrecovered losses · exit at 5:00</div>
   <section class="card">
     <h2 id="title">Loading market…</h2>
     <div class="muted" id="status"></div>
@@ -30,7 +30,7 @@
       <div class="box"><span>UP bid / ask</span><b id="up">—</b></div>
       <div class="box"><span>DOWN bid / ask</span><b id="down">—</b></div>
       <div class="box"><span>Window net P&amp;L</span><b id="window-pnl">—</b></div>
-      <div class="box"><span>Combined target</span><b>$50.00</b></div>
+      <div class="box"><span>Combined target</span><b id="round-target">$50.00</b></div>
     </div>
     <div class="muted" id="targets"></div>
   </section>
@@ -46,7 +46,7 @@
     <div id="trades" class="muted">No closed trades yet.</div>
   </section>
   <section class="card muted">
-    <b>Rules.</b> Each side places resting limit buys at $0.40, $0.30, $0.20, and $0.10 when its ask reaches each rung. The base size is $50 divided by the $0.10 rung gap (500 shares); later sizes increase to cover the combined marked deficit at the next-rung-up price. The take-profit price recalculates from all open costs, realized P&amp;L, and the other side’s visible liquidation value. When the combined window P&amp;L can reach $50, both sides close. At five minutes, unfilled orders cancel and all remaining shares sell into visible bids; any unsold remainder settles at the official result. Limit buys and take-profit fills are modeled without fees; cutoff sells pay taker fees.
+    <b>Rules.</b> Each side places resting limit buys at $0.40, $0.30, $0.20, and $0.10 when its ask reaches each rung. The base size is $50 divided by the $0.10 rung gap (500 shares); later sizes increase to cover the combined marked deficit at the next-rung-up price. The target starts at $50 plus unrecovered net losses from prior rounds. Partial profits reduce carried losses; reaching the adjusted target closes both sides and clears the carry. The take-profit price recalculates from all open costs, realized P&amp;L, and the other side’s visible liquidation value. At five minutes, unfilled orders cancel and all remaining shares sell into visible bids; any unsold remainder settles at the official result. Limit buys and take-profit fills are modeled without fees; cutoff sells pay taker fees.
     <div id="reset"></div>
   </section>
 </main>
@@ -86,6 +86,7 @@
     }
     $('window-pnl').textContent = money(w?.combinedPnl);
     $('window-pnl').className = tone(w?.combinedPnl);
+    $('round-target').textContent = money(w?.roundTarget ?? 50);
     $('targets').textContent = w
       ? `Dynamic take-profit · UP ${price(w.targets?.UP)} · DOWN ${price(w.targets?.DOWN)}${w.targetHit ? ` · target closed via ${w.targetHitSide}` : ''}`
       : '';
@@ -96,6 +97,7 @@
       ${box('Wins / losses', `${a.wins || 0} / ${a.losses || 0}`)}
       ${box('Win rate', a.winRate == null ? '—' : `${a.winRate}%`)}
       ${box('Rung fills', a.entries || 0)}
+      ${box('Losses to recover', money(a.unrecoveredLosses || 0))}
       ${box('Target-hit windows', a.takeProfitRounds || 0)}
       ${box('Exit fees', money(a.fees))}
     </div></section>`;

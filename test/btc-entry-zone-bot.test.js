@@ -61,6 +61,8 @@ test('uses five-minute windows and a fresh $10,000 paper ledger', async () => {
   assert.equal(state.currentWindow.end - state.currentWindow.start, WINDOW);
   assert.deepEqual(Bot.STRATEGY.entryRungs, [0.4, 0.3, 0.2, 0.1]);
   assert.equal(state.account.cash, 10_000);
+  assert.equal(state.account.unrecoveredLosses, 0);
+  assert.equal(state.currentWindow.roundTarget, 50);
   assert.equal(state.liveOrderSubmission, false);
 });
 
@@ -127,6 +129,65 @@ test('one dynamic TP closes both sides at a combined $50 net target', async () =
   assert.ok(state.account.realizedPnl >= 50);
 });
 
+test('cutoff losses carry into the next round target and partial gains reduce the carry', async () => {
+  const f = await fixture();
+  await enterAt(f, 'UP', 0.4, 1_200);
+  f.quote('UP', WINDOW - 500, 0.35, 0.36);
+  await f.bot.closeExpiredWindow(f.bot.currentWindow, START + WINDOW + 1);
+  const firstLoss = -f.bot.state.windows[0].realizedPnl;
+  assert.ok(firstLoss > 0);
+  near(f.bot.state.account.unrecoveredLosses, firstLoss);
+
+  await f.tick(WINDOW + 1_000);
+  assert.ok(f.snap().currentWindow.roundTarget > 50);
+  near(f.snap().currentWindow.roundTarget, 50 + firstLoss);
+  await enterAt(f, 'UP', 0.4, WINDOW + 1_200);
+  f.quote('UP', (2 * WINDOW) - 500, 0.47, 0.48);
+  await f.bot.closeExpiredWindow(f.bot.currentWindow, START + (2 * WINDOW) + 1);
+  const partialGain = f.bot.state.windows[1].realizedPnl;
+  assert.ok(partialGain > 0);
+  near(f.bot.state.account.unrecoveredLosses, Math.max(0, firstLoss - partialGain));
+});
+
+test('hitting the loss-adjusted target clears the recovery carry', async () => {
+  const f = await fixture();
+  f.bot.state.account.unrecoveredLosses = 20;
+  await f.tick(WINDOW + 1_000);
+  assert.equal(f.snap().currentWindow.roundTarget, 70);
+  await enterAt(f, 'UP', 0.4, WINDOW + 1_200);
+  assert.equal(f.snap().currentWindow.orders.UP[0].requestedShares, 700);
+  assert.equal(f.snap().currentWindow.targets.UP, 0.5);
+  f.quote('UP', WINDOW + 1_500, 0.5, 0.51);
+  const state = f.snap();
+  assert.equal(state.currentWindow.targetHit, true);
+  assert.ok(state.currentWindow.realizedPnl >= 70);
+  assert.equal(state.account.unrecoveredLosses, 0);
+});
+
+test('migration reconstructs outstanding losses from existing closed rounds', async () => {
+  const f = await fixture();
+  const saved = structuredClone(f.bot.state);
+  delete saved.account.unrecoveredLosses;
+  const activeWindow = saved.windows[0];
+  activeWindow.start = START + (2 * WINDOW);
+  activeWindow.end = START + (3 * WINDOW);
+  activeWindow.closedAt = null;
+  activeWindow.status = 'MARKET_READY';
+  activeWindow.realizedPnl = 0;
+  saved.windows = [
+    { start: START, end: START + WINDOW, closedAt: START + WINDOW, status: 'CLOSED', realizedPnl: -30 },
+    { start: START + WINDOW, end: START + (2 * WINDOW), closedAt: START + (2 * WINDOW), status: 'CLOSED', realizedPnl: 10 },
+    activeWindow,
+  ];
+  saved.currentWindowStart = START + (2 * WINDOW);
+  const store = { load: () => saved, save: async () => {} };
+  const restored = new Bot({ now: f.clock, marketData: f.bot.marketData, store });
+  await restored.initialize();
+  const state = restored.snapshot(f.clock());
+  assert.equal(state.account.unrecoveredLosses, 20);
+  assert.equal(state.currentWindow.roundTarget, 70);
+});
+
 test('five-minute cutoff cancels pending rungs and sells open shares with taker fees', async () => {
   const f = await fixture();
   await enterAt(f, 'UP', 0.4, 1_200);
@@ -143,17 +204,19 @@ test('five-minute cutoff cancels pending rungs and sells open shares with taker 
 });
 
 test('cutoff leaves unsold shares pending for official settlement', async () => {
-  const f = await fixture({ winner: 'UP' });
+  const f = await fixture({ winner: 'DOWN' });
   await enterAt(f, 'UP', 0.4, 1_200);
   f.quote('UP', WINDOW - 500, 0.35, 0.36, 100);
   await f.bot.closeExpiredWindow(f.bot.currentWindow, START + WINDOW + 1);
   const pending = f.snap().positions.find((position) => position.status === 'PENDING_RESOLUTION');
   assert.equal(pending.remainingShares, 400);
-  f.bot.marketData.getMarket = async (id) => ({ id, winner: 'UP' });
+  assert.equal(f.snap().account.unrecoveredLosses, 0);
+  f.bot.marketData.getMarket = async (id) => ({ id, winner: 'DOWN' });
   f.bot.marketData.resolvedWinner = (market) => market.winner;
   await f.bot.resolvePendingPositions(START + WINDOW + 7_000);
   assert.equal(f.bot.state.positions.find((position) => position.id === pending.id).status, 'CLOSED');
   assert.equal(f.snap().account.settlements, 1);
+  near(f.snap().account.unrecoveredLosses, -f.bot.currentWindow.realizedPnl);
 });
 
 test('the first five-minute startup archives the prior fifteen-minute ledger once', async () => {
@@ -178,10 +241,12 @@ test('the first five-minute startup archives the prior fifteen-minute ledger onc
   const store = new PaperLedgerStore(path.join(directory, 'anyclaw-btc5m-round-50-dynamic-v1.json'));
   const saved = store.load();
   saved.account.cash = 9_500;
+  saved.account.unrecoveredLosses = 23.5;
   await store.save(saved);
   const second = await startApplication(options);
   await second.bot.stopAndFlush();
   assert.equal(second.bot.snapshot().account.cash, 9_500);
+  assert.equal(second.bot.snapshot().account.unrecoveredLosses, 23.5);
   assert.equal((await fs.readdir(directory)).filter((name) => name.includes('.archive-')).length, 1);
   assert.ok(await fs.readFile(previous, 'utf8'));
   await fs.rm(directory, { recursive: true, force: true });

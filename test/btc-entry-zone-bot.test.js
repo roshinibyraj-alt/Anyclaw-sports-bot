@@ -178,11 +178,15 @@ test('a first-phase UP fill at $0.30 does not consume the independent late UP ru
     order.phase === 'EARLY' && order.price === 0.3);
   const lateUpRung = state.currentWindow.orders.UP.find((order) =>
     order.phase === 'LATE' && order.price === 0.3);
+  const lateDownRung = state.currentWindow.orders.DOWN.find((order) =>
+    order.phase === 'LATE' && order.price === 0.3);
   assert.equal(earlyUpRung.status, 'FILLED');
   assert.equal(lateUpRung.status, 'RESTING');
   assert.equal(lateUpRung.signalSide, 'UP');
   assert.equal(lateUpRung.purchaseSide, 'DOWN');
   assert.equal(lateUpRung.price, 0.3);
+  assert.equal(lateDownRung.status, 'WAITING');
+  assert.equal(lateDownRung.purchaseSide, 'UP');
 });
 
 test('deeper rung sizes cover the accumulated marked loss at the one-rung-up anchor', async () => {

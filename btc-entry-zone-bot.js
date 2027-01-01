@@ -687,10 +687,22 @@ class BtcEntryZoneBot extends MarketBot {
         }
         return { ...position, markBid: bid, floatingPnl: mark };
       });
-    const orders = window ? Object.fromEntries(SIDES.map((side) => [
-      side,
-      [...window.orders[side], ...window.lateOrders[side]].map((order) => ({ ...order })),
-    ])) : { UP: [], DOWN: [] };
+    const orders = window ? Object.fromEntries(SIDES.map((side) => {
+      const oppositeSide = side === 'UP' ? 'DOWN' : 'UP';
+      const earlyOrders = window.orders[side].map((order) => ({
+        ...order,
+        phase: 'EARLY',
+        signalSide: order.signalSide || side,
+        purchaseSide: order.purchaseSide || side,
+      }));
+      const lateOrders = window.lateOrders[side].map((order) => ({
+        ...order,
+        phase: 'LATE',
+        signalSide: order.signalSide || side,
+        purchaseSide: order.purchaseSide || oppositeSide,
+      }));
+      return [side, [...earlyOrders, ...lateOrders]];
+    })) : { UP: [], DOWN: [] };
     return {
       now,
       mode: STRATEGY.mode,

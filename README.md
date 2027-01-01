@@ -1,22 +1,22 @@
-# Anyclaw BTC 5-Minute Opposite-Side Dip-Recovery Paper Bot
+# Anyclaw BTC 5-Minute Combined $50 Round-Target Paper Bot
 
 This service runs a paper-only strategy on Polymarket BTC five-minute UP/DOWN markets. It does not sign transactions or submit live orders.
 
 ## Strategy
 
-- Observe both UP and DOWN CLOB best asks from window open. Arm a signal side when its ask falls strictly below $0.40.
-- After the first 30 seconds, when an armed signal side's ask reaches $0.70 or higher, immediately buy the opposite side.
-- Buy exactly 300 shares per qualifying signal side. Each signal side may trigger once, for a maximum of two entries per window.
-- Sweep the opposite side's current visible ask book with no price ceiling. Require full 300-share depth and enough paper cash; record actual fill prices and fees. If depth or cash is unavailable, keep the qualified trigger pending and retry until the window ends.
-- Do not sell positions during a window and do not use a stop-loss. Hold filled shares to settlement: $1 per share if the purchased side wins and $0 if it loses.
+- UP and DOWN run independently. Each side places resting buy limits at $0.40, $0.30, $0.20, and $0.10 when its ask reaches each rung.
+- The base size is $50 divided by the $0.10 rung gap, or 500 shares. Deeper-rung sizes increase to cover the combined marked deficit at the next-rung-up anchor.
+- The take-profit price is recalculated from realized P&L, open cost basis, and the other side's visible liquidation value. When the combined window P&L can reach $50, the bot closes both sides.
+- At the five-minute cutoff, unfilled buys are cancelled and open shares are sold into visible bids with taker fees. Any shares that lack visible depth wait for official market settlement.
+- Resting limit buys and take-profit limit fills are modeled without fees. The strategy uses no stop-loss.
 
 ## Account and history
 
-The strategy starts with $10,000 paper capital. On this release, the existing ledger is archived and a fresh ledger starts; future restarts preserve the new ledger.
+The strategy starts with $10,000 paper capital. On this release, the existing 15-minute ledger is archived and a fresh five-minute ledger starts; future restarts preserve the new ledger.
 
 ## Dashboard and API
 
-The mobile-friendly dashboard shows UP/DOWN quotes, dip/recovery state, first-entry and second-entry win rates, current window, opposite-side sweep fills, settlement-only positions, equity, recent trades, and the archive marker.
+The mobile-friendly dashboard shows UP/DOWN quotes, rung orders, dynamic side take-profit prices, combined window P&L, open positions, equity, recent trades, and the archive marker.
 
 - `npm start` starts the service.
 - `npm test` runs the test suite.

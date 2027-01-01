@@ -10,121 +10,172 @@ const PaperLedgerStore = require('../paper-ledger-store');
 const { startApplication } = require('../index');
 
 const START = 1_800_000_000_000;
-const WINDOW = 900_000;
+const WINDOW = 300_000;
 
-async function fixture({ openAt = 1_000, winner = null, store = null, ask = 0.50 } = {}) {
+async function fixture({ openAt = 1_000, winner = null, store = null, ask = 0.60 } = {}) {
   let clock = START + openAt;
   const marketData = {
-    getBtcMarket: async (start) => ({
-      id: `m-${start}`, start, end: start + WINDOW, title: 'BTC', tokens: { UP: 'u', DOWN: 'd' },
+    getBtcMarket: async (start, windowMs) => ({
+      id: `m-${start}`, start, end: start + windowMs, title: 'BTC', tokens: { UP: 'u', DOWN: 'd' },
       feeSchedule: { rate: 0.05, exponent: 1 },
     }),
-    getBook: async () => ({ bids: [{ price: ask - 0.01, size: 1000 }], asks: [{ price: ask, size: 1000 }] }),
-    getMarket: async (id) => ({ id }),
-    resolvedWinner: () => winner,
+    getBook: async () => ({
+      bids: [{ price: ask - 0.01, size: 10_000 }],
+      asks: [{ price: ask, size: 10_000 }],
+    }),
+    getMarket: async (id) => ({ id, winner }),
+    resolvedWinner: (market) => market?.winner || null,
   };
   const bot = new Bot({ now: () => clock, marketData, store });
   bot.log = () => {};
   await bot.tick(clock);
-  const quote = (side, at, bid, ask, size = 1000) => {
+  const quote = (side, at, bid, bestAsk, bidSize = 10_000, askSize = 10_000) => {
     clock = START + at;
-    bot.applyBook(side, { bids: [{ price: bid, size }], asks: [{ price: ask, size: 1000 }] }, clock);
+    bot.applyBook(side, {
+      bids: [{ price: bid, size: bidSize }],
+      asks: [{ price: bestAsk, size: askSize }],
+    }, clock);
     bot.evaluate(clock);
   };
   const tick = async (at) => { clock = START + at; await bot.tick(clock); };
-  const snap = () => bot.snapshot();
-  return { bot, quote, tick, snap };
+  const snap = () => bot.snapshot(clock);
+  return { bot, quote, tick, snap, clock: () => clock };
 }
 
-const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-3, `${a} != ${b}`);
-const buy = (f, side, at) => { f.quote(side, at, 0.90, 0.91); f.quote(side, at + 100, 0.89, 0.90); };
+const near = (actual, expected, tolerance = 1e-4) =>
+  assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`);
 
-test('an ask of $0.90 places a limit; a later mid at or below $0.90 fills it', async () => {
+async function enterAt(f, side, rung, at) {
+  f.quote(side, at, rung - 0.01, rung);
+  const key = rung.toFixed(2);
+  const order = f.snap().currentWindow.orders[side].find((item) => item.price === rung);
+  assert.equal(order.status, 'RESTING');
+  f.quote(side, at + 100, rung - 0.01, rung);
+  return f.snap().currentWindow.orders[side].find((item) => item.price === rung);
+}
+
+test('uses five-minute windows and a fresh $10,000 paper ledger', async () => {
   const f = await fixture();
-  f.quote('UP', 361100, 0.88, 0.89);
-  assert.equal(f.snap().currentWindow.orders.length, 0);
-  f.quote('UP', 361200, 0.89, 0.90);
-  assert.equal(f.snap().currentWindow.orders[0].status, 'RESTING');
-  f.bot.evaluate(START + 361300); // same book, not a new tick
-  f.quote('UP', 361400, 0.90, 0.91);
-  assert.equal(f.snap().positions.length, 0);
-  f.quote('UP', 361500, 0.89, 0.91);
-  const { positions, account } = f.snap();
-  assert.deepEqual([positions.length, positions[0].entryPrice, positions[0].shares, positions[0].fees], [1, 0.90, 300, 0]);
-  near(account.cash, 10_000 - 270);
+  const state = f.snap();
+  assert.equal(Bot.STRATEGY.id, 'anyclaw-btc5m-combined-round-50-dynamic-rungs-paper-v1');
+  assert.equal(state.currentWindow.end - state.currentWindow.start, WINDOW);
+  assert.deepEqual(Bot.STRATEGY.entryRungs, [0.4, 0.3, 0.2, 0.1]);
+  assert.equal(state.account.cash, 10_000);
+  assert.equal(state.liveOrderSubmission, false);
 });
 
-test('one UP and one DOWN entry per window, never a second on the same side', async () => {
+test('each UP and DOWN side places its own limit ladder only below $0.50', async () => {
   const f = await fixture();
-  buy(f, 'UP', 362000);
-  buy(f, 'DOWN', 363000);
-  assert.equal(f.snap().positions.length, 2);
-  f.quote('UP', 364000, 0.79, 0.81);
-  assert.equal(f.snap().trades.length, 1);
-  buy(f, 'UP', 365000);
-  assert.equal(f.snap().account.entries, 2);
+  f.quote('UP', 1_100, 0.49, 0.50);
+  assert.equal(f.snap().currentWindow.orders.UP.filter((o) => o.status === 'RESTING').length, 0);
+  f.quote('UP', 1_200, 0.39, 0.40);
+  f.quote('DOWN', 1_200, 0.39, 0.40);
+  assert.equal(f.snap().currentWindow.orders.UP[0].status, 'RESTING');
+  assert.equal(f.snap().currentWindow.orders.DOWN[0].status, 'RESTING');
 });
 
-test('no order in the first 6 minutes', async () => {
+test('base size is $50 divided by the ten-cent move and fills fee-free', async () => {
   const f = await fixture();
-  f.quote('UP', 1_000, 0.92, 0.93);
-  f.quote('UP', 359_999, 0.92, 0.93);
-  assert.equal(f.snap().currentWindow.orders.length, 0);
-  f.quote('UP', 360000, 0.92, 0.93);
-  assert.equal(f.snap().currentWindow.orders.length, 1);
+  const order = await enterAt(f, 'UP', 0.4, 1_200);
+  const position = f.snap().positions[0];
+  assert.equal(order.status, 'FILLED');
+  assert.equal(order.requestedShares, 500);
+  assert.equal(position.shares, 500);
+  assert.equal(position.totalEntryCost, 200);
+  assert.equal(f.snap().account.fees, 0);
+  assert.equal(f.snap().currentWindow.targets.UP, 0.5);
 });
 
-test('no new order or fill from 13:30', async () => {
+test('deeper rung sizes cover the accumulated marked loss at the one-rung-up anchor', async () => {
   const f = await fixture();
-  f.quote('UP', 809_000, 0.92, 0.93);
-  f.quote('UP', 810_000, 0.88, 0.89);
-  f.quote('DOWN', 810_100, 0.92, 0.93);
-  assert.equal(f.snap().positions.length, 0);
-  assert.deepEqual(f.snap().currentWindow.orders.map((o) => [o.side, o.status]), [['UP', 'CANCELLED']]);
+  await enterAt(f, 'UP', 0.4, 1_200);
+  await enterAt(f, 'UP', 0.3, 2_000);
+  await enterAt(f, 'UP', 0.2, 3_000);
+  await enterAt(f, 'UP', 0.1, 4_000);
+  const orders = f.snap().currentWindow.orders.UP;
+  assert.deepEqual(orders.map((order) => order.requestedShares), [500, 500, 1_000, 2_000]);
+  assert.equal(f.snap().positions.reduce((sum, position) => sum + position.shares, 0), 4_000);
+  assert.equal(f.snap().currentWindow.targets.UP, 0.2);
 });
 
-test('the $0.80 stop sells into visible bids with fees and finishes partial size', async () => {
+test('a gap below several rungs fills each crossed limit without skipping the later rungs', async () => {
   const f = await fixture();
-  buy(f, 'UP', 362000);
-  f.quote('UP', 363000, 0.81, 0.83);
-  assert.equal(f.snap().trades.length, 0);
-  f.quote('UP', 364000, 0.80, 0.82, 100);
-  assert.equal(f.snap().positions[0].remainingShares, 200);
-  f.quote('UP', 365000, 0.60, 0.62);
-  const [trade] = f.snap().trades;
-  assert.equal(trade.reason, 'STOP_LOSS');
-  const fees = 0.05 * (100 * 0.8 * 0.2 + 200 * 0.6 * 0.4);
-  near(trade.pnl, 80 + 120 - 270 - fees);
-  near(f.snap().account.cash, 10_000 + trade.pnl);
+  f.quote('UP', 1_200, 0.14, 0.15);
+  assert.deepEqual(f.snap().currentWindow.orders.UP.map((order) => order.status),
+    ['RESTING', 'RESTING', 'RESTING', 'WAITING']);
+  f.quote('UP', 1_300, 0.14, 0.15);
+  assert.deepEqual(f.snap().currentWindow.orders.UP.map((order) => order.status),
+    ['FILLED', 'FILLED', 'FILLED', 'WAITING']);
+  assert.deepEqual(f.snap().currentWindow.orders.UP.slice(0, 3).map((order) => order.requestedShares),
+    [500, 500, 500]);
+  assert.equal(f.snap().positions.reduce((sum, position) => sum + position.shares, 0), 1_500);
 });
 
-test('a held position pays $1 a share when it wins and nothing when it loses', async () => {
-  for (const [winner, payout, reason] of [['UP', 300, 'SETTLEMENT_WIN'], ['DOWN', 0, 'SETTLEMENT_LOSS']]) {
-    const f = await fixture({ winner });
-    buy(f, 'UP', 362000);
-    await f.tick(WINDOW + 366000);
-    const [trade] = f.snap().trades;
-    assert.equal(trade.reason, reason);
-    near(trade.pnl, payout - 270);
-  }
-});
-
-test('a crossed quote places nothing', async () => {
+test('one dynamic TP closes both sides at a combined $50 net target', async () => {
   const f = await fixture();
-  f.quote('UP', 362000, 0.95, 0.91);
-  assert.equal(f.snap().currentWindow.orders.length, 0);
+  await enterAt(f, 'UP', 0.4, 1_200);
+  await enterAt(f, 'DOWN', 0.4, 2_000);
+  const target = f.snap().currentWindow.targets.DOWN;
+  assert.ok(target > 0.4 && target < 0.7);
+  f.quote('DOWN', 2_300, target, target + 0.01);
+  const state = f.snap();
+  assert.equal(state.currentWindow.targetHit, true);
+  assert.equal(state.currentWindow.targetHitSide, 'DOWN');
+  assert.equal(state.currentWindow.status, 'TARGET_HIT');
+  assert.equal(state.positions.filter((position) => position.status === 'OPEN').length, 0);
+  assert.equal(state.trades.length, 2);
+  assert.ok(state.account.realizedPnl >= 50);
 });
 
-test('the ledger restores after restart, and first start archives the previous strategy', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'resting-'));
-  const previous = path.join(directory, 'anyclaw-btc5m-limit-090-v1.json');
-  await fs.writeFile(previous, JSON.stringify({ trades: [{}, {}], positions: [], account: { cash: 9000 } }));
-  const api = { getBtcMarket: async () => null, getBook: async () => ({}), getMarket: async () => null, resolvedWinner: () => null };
+test('five-minute cutoff cancels pending rungs and sells open shares with taker fees', async () => {
+  const f = await fixture();
+  await enterAt(f, 'UP', 0.4, 1_200);
+  f.quote('UP', WINDOW - 500, 0.35, 0.36);
+  await f.bot.closeExpiredWindow(f.bot.currentWindow, START + WINDOW + 1);
+  const state = f.snap();
+  assert.equal(state.account.fees > 0, true);
+  assert.equal(state.trades[0].reason, 'WINDOW_CLOSE');
+  assert.equal(state.trades[0].shares, 500);
+  near(state.trades[0].pnl, 500 * 0.35 - 500 * 0.05 * 0.35 * 0.65 - 200);
+  assert.equal(state.currentWindow.status, 'CLOSED');
+  assert.ok(state.currentWindow.orders.UP.every((order) => order.status === 'CANCELLED_WINDOW_END'
+    || order.status === 'FILLED'));
+});
+
+test('cutoff leaves unsold shares pending for official settlement', async () => {
+  const f = await fixture({ winner: 'UP' });
+  await enterAt(f, 'UP', 0.4, 1_200);
+  f.quote('UP', WINDOW - 500, 0.35, 0.36, 100);
+  await f.bot.closeExpiredWindow(f.bot.currentWindow, START + WINDOW + 1);
+  const pending = f.snap().positions.find((position) => position.status === 'PENDING_RESOLUTION');
+  assert.equal(pending.remainingShares, 400);
+  f.bot.marketData.getMarket = async (id) => ({ id, winner: 'UP' });
+  f.bot.marketData.resolvedWinner = (market) => market.winner;
+  await f.bot.resolvePendingPositions(START + WINDOW + 7_000);
+  assert.equal(f.bot.state.positions.find((position) => position.id === pending.id).status, 'CLOSED');
+  assert.equal(f.snap().account.settlements, 1);
+});
+
+test('the first five-minute startup archives the prior fifteen-minute ledger once', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'round50-'));
+  const previous = path.join(directory, 'anyclaw-btc15m-limit-090-v1.json');
+  await fs.writeFile(previous, JSON.stringify({
+    strategyId: 'anyclaw-btc15m-limit-090-paper-v1',
+    trades: [{}, {}],
+    positions: [],
+    account: { cash: 9_900 },
+  }));
+  const api = {
+    getBtcMarket: async () => null,
+    getBook: async () => ({}),
+    getMarket: async () => null,
+    resolvedWinner: () => null,
+  };
   const options = { env: { BOT_STATE_DIR: directory }, api, listen: false };
   const first = await startApplication(options);
   await first.bot.stopAndFlush();
   assert.equal(first.bot.snapshot().historyReset.previousTradeCount, 2);
-  const store = new PaperLedgerStore(path.join(directory, 'anyclaw-btc15m-limit-090-v1.json'));
+  const store = new PaperLedgerStore(path.join(directory, 'anyclaw-btc5m-round-50-dynamic-v1.json'));
   const saved = store.load();
   saved.account.cash = 9_500;
   await store.save(saved);

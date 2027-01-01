@@ -3,39 +3,50 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BTC 15m $0.90 Limit Paper Bot</title>
+  <title>BTC 5m · $50 round target</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;background:#f3f6fb;color:#17233d;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
     main{max-width:760px;margin:auto;padding:12px 10px 32px}
     h1{font-size:20px;margin:4px 0}h2{font-size:16px;margin:0}h3{font-size:11px;margin:14px 0 6px;color:#6d7890;text-transform:uppercase;letter-spacing:.07em}
-    .muted{color:#6d7890;font-size:12px}
-    .card{background:#fff;border:1px solid #e4e9f2;border-radius:14px;padding:13px;margin-top:10px}
+    .muted{color:#6d7890;font-size:12px}.card{background:#fff;border:1px solid #e4e9f2;border-radius:14px;padding:13px;margin-top:10px}
     .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:9px}
     .box{background:#f6f8fc;border-radius:10px;padding:9px;min-width:0}
     .box span{display:block;color:#6d7890;font-size:10px;text-transform:uppercase;letter-spacing:.05em}
     .box b{display:block;font-size:17px;margin-top:2px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
     .row{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #e4e9f2;padding:8px 0;font-variant-numeric:tabular-nums}
-    .row small{display:block;color:#6d7890}
-    .row>strong{white-space:nowrap;text-align:right}
-    .good{color:#008d67}.bad{color:#d84a63}.wait{color:#a96300}
+    .row small{display:block;color:#6d7890}.row>strong{white-space:nowrap;text-align:right}
+    .good{color:#008d67}.bad{color:#d84a63}.pill{display:inline-block;border-radius:99px;background:#edf2fa;padding:2px 8px;font-size:11px;color:#475773}
   </style>
 </head>
 <body>
 <main>
-  <h1>BTC 15-minute $0.90 limit</h1>
-  <div class="muted">PAPER ONLY · limit buy $0.90 · stop $0.80 · target $1 · 300 shares · one UP and one DOWN · no entry before 6:00 or from 13:30</div>
+  <h1>BTC 5-minute · $50 round target</h1>
+  <div class="muted">PAPER ONLY · UP and DOWN independent · buy rungs $0.40 / $0.30 / $0.20 / $0.10 · dynamic combined take-profit · exit at 5:00</div>
   <section class="card">
-    <h2 id="title">Loading…</h2>
+    <h2 id="title">Loading market…</h2>
     <div class="muted" id="status"></div>
     <div class="grid">
       <div class="box"><span>UP bid / ask</span><b id="up">—</b></div>
       <div class="box"><span>DOWN bid / ask</span><b id="down">—</b></div>
+      <div class="box"><span>Window net P&amp;L</span><b id="window-pnl">—</b></div>
+      <div class="box"><span>Combined target</span><b>$50.00</b></div>
     </div>
+    <div class="muted" id="targets"></div>
   </section>
-  <div id="strategy"></div>
+  <div id="account"></div>
+  <section class="card">
+    <h3>Rung orders</h3>
+    <div id="orders" class="muted">No orders yet.</div>
+    <h3>Open positions</h3>
+    <div id="positions" class="muted">No open positions.</div>
+  </section>
+  <section class="card">
+    <h3>Recent trades</h3>
+    <div id="trades" class="muted">No closed trades yet.</div>
+  </section>
   <section class="card muted">
-    <b>Rules.</b> When a side's ask is $0.90 or higher, a $0.90 limit buy is placed for that side. It counts as filled on a later price update where the mid price is $0.90 or below. Each window allows one UP and one DOWN entry, with none in the first 6 minutes or from 13:30, when unfilled orders are cancelled. The stop is $0.80 from the fill: a bid at or below it sells into visible bids and can fill lower. Otherwise the position is held to settlement, where a winning share pays $1. The resting buy has no fee; stops pay one.
+    <b>Rules.</b> Each side places resting limit buys at $0.40, $0.30, $0.20, and $0.10 when its ask reaches each rung. The base size is $50 divided by the $0.10 rung gap (500 shares); later sizes increase to cover the combined marked deficit at the next-rung-up price. The take-profit price recalculates from all open costs, realized P&amp;L, and the other side’s visible liquidation value. When the combined window P&amp;L can reach $50, both sides close. At five minutes, unfilled orders cancel and all remaining shares sell into visible bids; any unsold remainder settles at the official result. Limit buys and take-profit fills are modeled without fees; cutoff sells pay taker fees.
     <div id="reset"></div>
   </section>
 </main>
@@ -46,51 +57,71 @@
   const price = (v) => num(v) ? `$${Number(v).toFixed(2)}` : '—';
   const time = (v) => v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  const tone = (v) => v > 0 ? 'good' : v < 0 ? 'bad' : '';
+  const tone = (v) => Number(v) > 0 ? 'good' : Number(v) < 0 ? 'bad' : '';
   const box = (label, value, cls = '') => `<div class="box"><span>${label}</span><b class="${cls}">${value}</b></div>`;
   const row = (title, sub, right, cls = '') => `<div class="row"><div><b>${title}</b><small>${sub}</small></div><strong class="${cls}">${right}</strong></div>`;
-  const reasons = { STOP_LOSS: 'Stopped', SETTLEMENT_WIN: 'Won at $1', SETTLEMENT_LOSS: 'Settled loss' };
-
-  function card(state) {
-    const a = state.account;
-    const positions = state.positions.map((p) => row(`${p.side} · ${Math.round(p.remainingShares)} shares @ ${price(p.entryPrice)}`,
-      p.status === 'PENDING_RESOLUTION' ? 'Waiting for market result'
-        : p.stopTriggeredAt ? 'Stop triggered · selling'
-          : `Bid ${price(p.markBid)} · target $1.00 · stop ${price(p.stopPrice)}`,
-      money(p.floatingPnl), tone(p.floatingPnl))).join('') || '<div class="muted">No open positions.</div>';
-    const trades = state.trades.map((t) => row(`${t.side} · ${reasons[t.reason] || esc(t.reason)}`,
-      `${time(t.closedAt)} · ${Math.round(t.shares)} shares · ${price(t.entryPrice)} → ${price(t.exitPrice)} · fee ${money(t.fees)}`,
-      money(t.pnl), tone(t.pnl))).join('') || '<div class="muted">No closed trades yet.</div>';
-    const orders = (state.currentWindow?.orders || []).map((o) => row(`${o.side} · limit ${price(o.price)}`,
-      `Placed ${time(o.placedAt)}`, o.status === 'RESTING' ? 'Waiting' : o.status === 'FILLED' ? 'Filled' : 'Cancelled')).join('') || '<div class="muted">No limit orders this window.</div>';
-    return `<section class="card">
-      <div class="grid">
-        ${box('Equity', money(a.equity))}
-        ${box('Realized P&L', money(a.realizedPnl), tone(a.realizedPnl))}
-        ${box('Floating P&L', money(a.floatingPnl), tone(a.floatingPnl))}
-        ${box('Wins / losses', `${a.wins} / ${a.losses}`)}
-        ${box('Win rate', a.winRate == null ? '—' : `${a.winRate}%`)}
-        ${box('Entries', a.entries)}
-        ${box('Stops / settled', `${a.stops} / ${a.settlements}`)}
-        ${box('Fees on closed', money(a.fees))}
-      </div>
-      <h3>Limit orders</h3>${orders}
-      <h3>Open position</h3>${positions}
-      <h3>Recent trades</h3>${trades}
-    </section>`;
-  }
+  const orderName = (status) => ({
+    WAITING: 'Watching price',
+    RESTING: 'Limit resting',
+    PARTIALLY_FILLED: 'Part filled',
+    FILLED: 'Filled',
+    WAITING_FOR_CASH: 'Waiting for cash',
+    WAITING_FOR_FRESH_BOOKS: 'Waiting for fresh books',
+    SKIPPED_INSUFFICIENT_CASH: 'Skipped · cash cap',
+    SKIPPED_TARGET_ALREADY_MET: 'Skipped · target met',
+    CANCELLED_WINDOW_END: 'Cancelled at cutoff',
+    CANCELLED_TARGET_HIT: 'Cancelled · target hit',
+  });
 
   function render(state) {
     const w = state.currentWindow;
+    const a = state.account || {};
     $('title').textContent = w?.marketTitle || 'Waiting for market';
-    $('status').textContent = w ? `${Math.floor(w.secondsRemaining / 60)}m ${w.secondsRemaining % 60}s left · ${state.statusMessage}` : state.statusMessage;
+    $('status').textContent = w
+      ? `${Math.floor(w.secondsRemaining / 60)}m ${w.secondsRemaining % 60}s left · ${state.statusMessage}`
+      : state.statusMessage;
     for (const side of ['UP', 'DOWN']) {
       const q = w?.quotes?.[side] || {};
       $(side.toLowerCase()).textContent = `${price(q.bestBid)} / ${price(q.bestAsk)}`;
     }
-    $('strategy').innerHTML = state.account ? card(state) : '';
-    const r = state.historyReset;
-    $('reset').textContent = r?.archived ? `Previous strategy archived: ${r.previousTradeCount} closed trades, ${r.previousOpenPositionCount} open positions.` : '';
+    $('window-pnl').textContent = money(w?.combinedPnl);
+    $('window-pnl').className = tone(w?.combinedPnl);
+    $('targets').textContent = w
+      ? `Dynamic take-profit · UP ${price(w.targets?.UP)} · DOWN ${price(w.targets?.DOWN)}${w.targetHit ? ` · target closed via ${w.targetHitSide}` : ''}`
+      : '';
+    $('account').innerHTML = `<section class="card"><div class="grid">
+      ${box('Equity', money(a.equity))}
+      ${box('Realized P&L', money(a.realizedPnl), tone(a.realizedPnl))}
+      ${box('Floating P&L', money(a.floatingPnl), tone(a.floatingPnl))}
+      ${box('Wins / losses', `${a.wins || 0} / ${a.losses || 0}`)}
+      ${box('Win rate', a.winRate == null ? '—' : `${a.winRate}%`)}
+      ${box('Rung fills', a.entries || 0)}
+      ${box('Target-hit windows', a.takeProfitRounds || 0)}
+      ${box('Exit fees', money(a.fees))}
+    </div></section>`;
+    const orders = ['UP', 'DOWN'].flatMap((side) => (w?.orders?.[side] || []).map((o) => ({
+      ...o, side,
+    })));
+    $('orders').innerHTML = orders.length
+      ? orders.map((o) => row(`${o.side} · buy limit ${price(o.price)}`,
+        `${o.filledShares || 0}/${o.requestedShares || '—'} shares · ${time(o.placedAt)}`,
+        orderName()[o.status] || esc(o.status), o.status === 'FILLED' ? 'good' : '')).join('')
+      : 'No orders yet.';
+    const positions = (state.positions || []).filter((p) => p.status !== 'CLOSED');
+    $('positions').innerHTML = positions.length
+      ? positions.map((p) => row(`${p.side} · ${Number(p.remainingShares).toLocaleString()} shares`,
+        `Rung ${price(p.rungPrice)} · avg ${price(p.totalEntryCost / Math.max(0.000001, p.shares))} · bid ${price(p.markBid)}`,
+        `${price(w?.targets?.[p.side])} TP · ${money(p.floatingPnl)}`, tone(p.floatingPnl))).join('')
+      : 'No open positions.';
+    $('trades').innerHTML = (state.trades || []).length
+      ? state.trades.slice(0, 20).map((t) => row(`${esc(t.side)} · ${esc(t.reason)}`,
+        `${time(t.closedAt)} · ${Number(t.shares).toLocaleString()} shares · rung ${price(t.rungPrice)} · fee ${money(t.fees)}`,
+        money(t.pnl), tone(t.pnl))).join('')
+      : 'No closed trades yet.';
+    const reset = state.historyReset;
+    $('reset').textContent = reset?.archived
+      ? `Previous strategy archived: ${reset.previousTradeCount} closed trades, ${reset.previousOpenPositionCount} open positions.`
+      : '';
   }
 
   let loading = false;

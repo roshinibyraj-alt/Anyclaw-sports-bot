@@ -72,19 +72,19 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
   });
 });
 
-test('dashboard is mobile-first and states the timed opposite-side entry rules', async (t) => {
+test('dashboard is mobile-first and states the timed expensive-side entry rules', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC 5-minute/, /PAPER ONLY/, /first 1:15 same-side/,
-    /rerun every rung on both sides/,
-    /cancel unfilled first-phase orders at 1:15/,
-    /500 base shares/, /stop entries at 2:30/, /settle at official result/,
+  for (const text of [/BTC 5-minute/, /PAPER ONLY/, /same-side buys for 1:15/,
+    /higher best-ask side every 15s/,
+    /At 1:15, cancel any still-unfilled first-phase orders/,
+    /500 shares/, /only below \$0\.80/, /stop entries at 2:30/, /settle at official result/,
     /no price-based take-profit/, /\$0\.40 \/ \$0\.30 \/ \$0\.20 \/ \$0\.10/,
-    /Base rung size/, /Entry cutoff/, /Strategy switch/, /Rung orders/, /Open positions/,
+    /Base rung size/, /Entry cutoff/, /Strategy switch/, /Entry orders/, /Open positions/,
     /Paper cash/, /Marked equity/, /Unpriced positions/,
     /Recent trades/, /Window marked P&amp;L/,
     /viewport/, /api\/state/]) assert.match(html, text);

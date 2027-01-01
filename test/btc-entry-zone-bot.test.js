@@ -57,13 +57,15 @@ async function enterAt(f, side, rung, at) {
 test('uses five-minute windows, a fresh $10,000 ledger, and no profit target', async () => {
   const f = await fixture();
   const state = f.snap();
-  assert.equal(Bot.STRATEGY.id, 'anyclaw-btc5m-resolution-ladder-late-opposite-rungs-paper-v2');
+  assert.equal(Bot.STRATEGY.id, 'anyclaw-btc5m-timed-expensive-side-15s-paper-v3');
   assert.equal(state.currentWindow.end - state.currentWindow.start, WINDOW);
   assert.deepEqual(Bot.STRATEGY.entryRungs, [0.4, 0.3, 0.2, 0.1]);
   assert.equal(Bot.STRATEGY.sizingTarget, 50);
   assert.equal(Bot.STRATEGY.baseSharesPerRung, 500);
   assert.equal(Bot.STRATEGY.strategySwitchMs, 75_000);
-  assert.equal(Bot.STRATEGY.lateEntryShareMultiplier, 2);
+  assert.equal(Bot.STRATEGY.timedBuyIntervalMs, 15_000);
+  assert.equal(Bot.STRATEGY.timedBuyShares, 500);
+  assert.equal(Bot.STRATEGY.timedBuyMaxAsk, 0.80);
   assert.equal(Bot.STRATEGY.entryCutoffMs, 150_000);
   assert.equal(state.account.cash, 10_000);
   assert.equal(state.account.unrecoveredLosses, undefined);
@@ -95,55 +97,47 @@ test('the prior $50 sizing basis fills 500 shares fee-free', async () => {
   assert.equal(f.snap().currentWindow.targets, undefined);
 });
 
-test('second-phase rungs buy the opposite outcome with double calculated shares', async () => {
+test('timed buys start at 1:15 and buy 500 shares of the more expensive side', async () => {
   const f = await fixture();
-  f.quote('DOWN', 76_100, 0.59, 0.60);
-  f.quote('UP', 76_200, 0.39, 0.40);
-  const order = f.bot.currentWindow.lateOrders.UP[0];
-  assert.equal(order.status, 'RESTING');
-  assert.equal(order.phase, 'LATE');
-  assert.equal(order.signalSide, 'UP');
-  assert.equal(order.purchaseSide, 'DOWN');
-  assert.equal(order.requestedShares, null);
+  f.quote('UP', 74_900, 0.59, 0.60);
+  f.quote('DOWN', 74_900, 0.69, 0.70);
+  f.quote('UP', 75_000, 0.59, 0.60);
 
-  const fillAt = START + 76_300;
-  f.bot.applyBook('DOWN', {
-    bids: [{ price: 0.39, size: 10_000 }],
-    asks: [{ price: 0.40, size: 10_000 }],
-  }, fillAt);
-  f.bot.tryFillRung(f.bot.currentWindow, 'UP', order, fillAt);
+  const order = f.bot.currentWindow.lateBuys[0];
+  assert.equal(order.status, 'RESTING');
+  assert.equal(order.phase, 'TIMED_EXPENSIVE');
+  assert.equal(order.signalSide, 'DOWN');
+  assert.equal(order.purchaseSide, 'DOWN');
+  assert.equal(order.price, 0.70);
+  assert.equal(order.requestedShares, 500);
+
+  f.quote('DOWN', 75_100, 0.69, 0.70);
 
   const state = f.snap();
   assert.equal(order.status, 'FILLED');
-  assert.equal(order.requestedShares, 1_000);
+  assert.equal(order.requestedShares, 500);
   assert.equal(state.positions.length, 1);
   assert.equal(state.positions[0].side, 'DOWN');
-  assert.equal(state.positions[0].signalSide, 'UP');
-  assert.equal(state.positions[0].shares, 1_000);
-  assert.equal(state.positions[0].totalEntryCost, 400);
-  assert.equal(state.account.cash, 9_600);
+  assert.equal(state.positions[0].signalSide, 'DOWN');
+  assert.equal(state.positions[0].shares, 500);
+  assert.equal(state.positions[0].totalEntryCost, 350);
+  assert.equal(state.account.cash, 9_650);
 });
 
-test('the 1:15 switch cancels first-phase orders and places independent late rungs', async () => {
+test('timed buys repeat every 15 seconds and skip expensive asks at or above $0.80', async () => {
   const f = await fixture();
-  f.quote('UP', 74_900, 0.39, 0.40);
-  const earlyOrder = f.bot.currentWindow.orders.UP[0];
-  assert.equal(earlyOrder.status, 'RESTING');
-  assert.equal(earlyOrder.purchaseSide, 'UP');
+  f.quote('UP', 74_900, 0.77, 0.78);
+  f.quote('DOWN', 74_900, 0.79, 0.80);
+  f.quote('UP', 75_000, 0.77, 0.78);
+  assert.equal(f.bot.currentWindow.lateBuys.length, 0);
+  assert.equal(f.bot.currentWindow.lastTimedBuySlot, 0);
 
-  f.bot.evaluate(START + 75_000);
-  let state = f.snap();
-  assert.equal(state.currentWindow.orders.UP[0].status, 'CANCELLED_STRATEGY_SWITCH');
-  assert.equal(state.currentWindow.orders.UP[0].cancelledAt, START + 75_000);
-  assert.equal(state.positions.length, 0);
-  assert.equal(f.bot.currentWindow.strategySwitchedAt, START + 75_000);
-
-  f.quote('UP', 75_100, 0.59, 0.60);
-  f.quote('DOWN', 75_200, 0.39, 0.40);
-  state = f.snap();
-  assert.equal(state.currentWindow.orders.UP[0].status, 'CANCELLED_STRATEGY_SWITCH');
-  assert.equal(state.currentWindow.orders.DOWN.find((order) =>
-    order.phase === 'LATE' && order.price === 0.4).purchaseSide, 'UP');
+  f.quote('DOWN', 89_900, 0.68, 0.69);
+  f.quote('UP', 90_000, 0.77, 0.78);
+  assert.equal(f.bot.currentWindow.lateBuys.length, 1);
+  assert.equal(f.bot.currentWindow.lateBuys[0].purchaseSide, 'UP');
+  assert.equal(f.bot.currentWindow.lateBuys[0].price, 0.78);
+  assert.equal(f.bot.currentWindow.lateBuys[0].requestedShares, 500);
 });
 
 test('the 1:15 switch cancels only the unfilled remainder of a partial first-phase order', async () => {
@@ -166,27 +160,20 @@ test('the 1:15 switch cancels only the unfilled remainder of a partial first-pha
   assert.equal(state.positions[0].remainingShares, filledShares);
 });
 
-test('a first-phase UP fill at $0.30 does not consume the independent late UP rung', async () => {
+test('late scheduled buys remain separate from first-phase filled rung positions', async () => {
   const f = await fixture();
   await enterAt(f, 'UP', 0.4, 1_200);
   await enterAt(f, 'UP', 0.3, 2_000);
-  f.quote('DOWN', 74_900, 0.59, 0.60);
-  f.quote('UP', 75_000, 0.29, 0.30);
+  f.quote('UP', 74_900, 0.59, 0.60);
+  f.quote('DOWN', 74_900, 0.69, 0.70);
+  f.quote('UP', 75_000, 0.59, 0.60);
 
   const state = f.snap();
-  const earlyUpRung = state.currentWindow.orders.UP.find((order) =>
-    order.phase === 'EARLY' && order.price === 0.3);
-  const lateUpRung = state.currentWindow.orders.UP.find((order) =>
-    order.phase === 'LATE' && order.price === 0.3);
-  const lateDownRung = state.currentWindow.orders.DOWN.find((order) =>
-    order.phase === 'LATE' && order.price === 0.3);
-  assert.equal(earlyUpRung.status, 'FILLED');
-  assert.equal(lateUpRung.status, 'RESTING');
-  assert.equal(lateUpRung.signalSide, 'UP');
-  assert.equal(lateUpRung.purchaseSide, 'DOWN');
-  assert.equal(lateUpRung.price, 0.3);
-  assert.equal(lateDownRung.status, 'WAITING');
-  assert.equal(lateDownRung.purchaseSide, 'UP');
+  assert.equal(state.positions.length, 2);
+  assert.deepEqual(state.positions.map((position) => position.rungPrice).sort(), [0.3, 0.4]);
+  assert.equal(f.bot.currentWindow.lateBuys.length, 1);
+  assert.equal(f.bot.currentWindow.lateBuys[0].purchaseSide, 'DOWN');
+  assert.equal(f.bot.currentWindow.lateBuys[0].requestedShares, 500);
 });
 
 test('deeper rung sizes cover the accumulated marked loss at the one-rung-up anchor', async () => {
@@ -232,21 +219,20 @@ test('price increases do not take profit or rearm positions', async () => {
   assert.equal(state.currentWindow.cycleNumber, undefined);
 });
 
-test('the 2:30 entry cutoff cancels unfilled rungs but keeps filled shares', async () => {
+test('the 2:30 cutoff cancels a timed buy and keeps filled first-phase shares', async () => {
   const f = await fixture();
   await enterAt(f, 'UP', 0.4, 1_200);
-  f.quote('DOWN', 149_800, 0.59, 0.60);
-  f.quote('UP', 149_900, 0.29, 0.30);
-  assert.equal(f.snap().currentWindow.orders.UP.find((order) =>
-    order.phase === 'LATE' && order.price === 0.3).status, 'RESTING');
+  f.quote('UP', 74_900, 0.59, 0.60);
+  f.quote('DOWN', 74_900, 0.69, 0.70);
+  f.quote('UP', 75_000, 0.59, 0.60);
+  const timedOrder = f.bot.currentWindow.lateBuys[0];
+  assert.equal(timedOrder.status, 'RESTING');
   f.quote('UP', 150_000, 0.29, 0.30);
-  f.quote('UP', 160_000, 0.09, 0.10);
   const state = f.snap();
   assert.equal(state.currentWindow.entriesAllowed, false);
   assert.equal(state.currentWindow.entriesClosedAt, START + 150_000);
   assert.equal(state.currentWindow.orders.UP[0].status, 'FILLED');
-  assert.equal(state.currentWindow.orders.UP.find((order) =>
-    order.phase === 'LATE' && order.price === 0.3).status, 'CANCELLED_ENTRY_CUTOFF');
+  assert.equal(timedOrder.status, 'CANCELLED_ENTRY_CUTOFF');
   assert.equal(state.positions.length, 1);
   assert.equal(state.positions[0].remainingShares, 500);
   assert.equal(state.account.cash, 9_800);
@@ -304,7 +290,7 @@ test('reset archives the current paper ledger once and starts fresh at $10,000',
   const ledgerPath = path.join(directory, 'anyclaw-btc5m-round-50-dynamic-v1.json');
   const previous = {
     schemaVersion: 1,
-    strategyId: 'anyclaw-btc5m-resolution-ladder-late-opposite-double-paper-v1',
+    strategyId: 'anyclaw-btc5m-resolution-ladder-late-opposite-rungs-paper-v2',
     trades: [{}, {}],
     positions: [{ status: 'OPEN', remainingShares: 500 }],
     account: { cash: 9_900, realizedPnl: -100, unrecoveredLosses: 100 },

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BTC 5m · timed opposite ladder</title>
+  <title>BTC 5m · timed expensive-side buys</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;background:#f3f6fb;color:#17233d;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -21,8 +21,8 @@
 </head>
 <body>
 <main>
-  <h1>BTC 5-minute · timed opposite ladder</h1>
-  <div class="muted">PAPER ONLY · $0.40 / $0.30 / $0.20 / $0.10 rungs · 500 base shares · first 1:15 same-side · cancel unfilled first-phase orders at 1:15 · rerun every rung on both sides, then buy opposite at double calculated shares · stop entries at 2:30 · settle at official result</div>
+  <h1>BTC 5-minute · timed expensive-side buys</h1>
+  <div class="muted">PAPER ONLY · $0.40 / $0.30 / $0.20 / $0.10 first-phase rungs · same-side buys for 1:15 · cancel unfilled first-phase orders · then buy 500 shares of the higher best-ask side every 15s only below $0.80 · stop entries at 2:30 · settle at official result</div>
   <section class="card">
     <h2 id="title">Loading market…</h2>
     <div class="muted" id="status"></div>
@@ -37,7 +37,7 @@
   </section>
   <div id="account"></div>
   <section class="card">
-    <h3>Rung orders</h3>
+    <h3>Entry orders</h3>
     <div id="orders" class="muted">No orders yet.</div>
     <h3>Open positions</h3>
     <div id="positions" class="muted">No open positions.</div>
@@ -47,7 +47,7 @@
     <div id="trades" class="muted">No closed trades yet.</div>
   </section>
   <section class="card muted">
-    <b>Rules.</b> During the first 1:15, an UP or DOWN rung signal buys that same outcome with the existing rung size. At 1:15, cancel any still-unfilled first-phase orders but keep shares already filled. Then run a separate second-phase ladder on both signal sides, including rungs already filled in the first phase: when UP reaches a rung, place a limit buy for DOWN at that rung; when DOWN reaches a rung, place a limit buy for UP at that rung. Request twice the calculated rung shares. The base is 500 shares; deeper sizes retain the marked-deficit sizing rule before doubling. Unfilled orders are cancelled at 2:30. There is no price-based take-profit, stop-loss, loss carry, or rearming. Filled positions settle only at the official five-minute market result. Limit buys and resolution payouts have no modeled fees.
+    <b>Rules.</b> During the first 1:15, an UP or DOWN rung signal buys that same outcome with the existing rung size. At 1:15, cancel any still-unfilled first-phase orders but keep shares already filled. Then compare UP and DOWN best asks every 15 seconds. Place a limit buy for 500 shares on the more expensive side at its observed best ask only when that ask is below $0.80. Skip a tie or an expensive-side ask at or above $0.80. Unfilled orders are cancelled at 2:30. There is no price-based take-profit, stop-loss, loss carry, or rearming. Filled positions settle only at the official five-minute market result. Limit buys and resolution payouts have no modeled fees.
     <div id="reset"></div>
   </section>
 </main>
@@ -93,7 +93,7 @@
       : 'Passed';
     $('strategy-switch').textContent = w?.secondsElapsed < 75
       ? `${75 - w.secondsElapsed}s left`
-      : 'Opposite-side mode';
+      : '15-second expensive-side buys';
     $('account').innerHTML = `<section class="card"><div class="grid">
       ${box('Paper cash', money(a.cash))}
       ${box('Marked equity', money(a.equity))}
@@ -102,7 +102,7 @@
       ${box('Unpriced positions', a.unpricedPositions || 0)}
       ${box('Wins / losses', `${a.wins || 0} / ${a.losses || 0}`)}
       ${box('Win rate', a.winRate == null ? '—' : `${a.winRate}%`)}
-      ${box('Rung fills', a.entries || 0)}
+      ${box('Entries', a.entries || 0)}
       ${box('Settlements', a.settlements || 0)}
       ${box('Fees', money(a.fees))}
     </div></section>`;
@@ -110,7 +110,9 @@
       ...o, signalSide, purchaseSide: o.purchaseSide || signalSide,
     })));
     $('orders').innerHTML = orders.length
-      ? orders.map((o) => row(`${o.signalSide} signal → ${o.purchaseSide} buy ${price(o.price)}${o.phase === 'LATE' ? ' · after 1:15' : ''}`,
+      ? orders.map((o) => row(o.phase === 'TIMED_EXPENSIVE'
+        ? `15-sec buy · ${o.purchaseSide} ${price(o.price)}`
+        : `${o.signalSide} signal → ${o.purchaseSide} buy ${price(o.price)}`,
         `${o.filledShares || 0}/${o.requestedShares || '—'} shares · ${time(o.placedAt)}`,
         orderName()[o.status] || esc(o.status), o.status === 'FILLED' ? 'good' : '')).join('')
       : 'No orders yet.';

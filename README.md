@@ -4,8 +4,9 @@ This service runs a paper-only strategy on Polymarket BTC five-minute UP/DOWN ma
 
 ## Strategy
 
-- UP and DOWN run independently. Each side places resting buy limits at $0.40, $0.30, $0.20, and $0.10 when its ask reaches each rung.
-- The base size remains 500 shares per rung. Deeper-rung sizes retain the existing marked-deficit sizing rule at the next-rung-up anchor.
+- The ladder uses $0.40, $0.30, $0.20, and $0.10 rungs. During the first 1:15 of each five-minute window, a rung signal buys that same outcome.
+- From 1:15 until the 2:30 entry cutoff, each rung signal buys the opposite outcome at the corresponding rung limit and requests twice the calculated rung shares.
+- The base size remains 500 shares per rung. Deeper-rung sizes retain the existing marked-deficit sizing rule at the next-rung-up anchor, then double in the late phase.
 - New entries stop at 2:30 elapsed; unfilled buy orders are cancelled at that cutoff.
 - The bot uses no price-based take-profit, stop-loss, loss carry, or rearming. It holds filled positions until the official result for that five-minute market.
 - Winning shares settle at $1 and losing shares at $0 after official market resolution. Limit buys and resolution payouts have no modeled fees.

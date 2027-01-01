@@ -72,17 +72,18 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
   });
 });
 
-test('dashboard is mobile-first and states the resolution-only entry rules', async (t) => {
+test('dashboard is mobile-first and states the timed opposite-side entry rules', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC 5-minute/, /PAPER ONLY/, /hold to resolution/,
-    /500 base shares/, /stop new entries at 2:30/, /settle at official result/,
+  for (const text of [/BTC 5-minute/, /PAPER ONLY/, /first 1:15 same-side/,
+    /after 1:15 opposite-side at double calculated shares/,
+    /500 base shares/, /stop entries at 2:30/, /settle at official result/,
     /no price-based take-profit/, /\$0\.40 \/ \$0\.30 \/ \$0\.20 \/ \$0\.10/,
-    /Base rung size/, /Entry cutoff/, /Rung orders/, /Open positions/,
+    /Base rung size/, /Entry cutoff/, /Strategy switch/, /Rung orders/, /Open positions/,
     /Paper cash/, /Marked equity/, /Unpriced positions/,
     /Recent trades/, /Window marked P&amp;L/,
     /viewport/, /api\/state/]) assert.match(html, text);

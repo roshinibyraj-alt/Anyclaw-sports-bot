@@ -57,11 +57,13 @@ async function enterAt(f, side, rung, at) {
 test('uses five-minute windows, a fresh $10,000 ledger, and no profit target', async () => {
   const f = await fixture();
   const state = f.snap();
-  assert.equal(Bot.STRATEGY.id, 'anyclaw-btc5m-resolution-ladder-entry-cutoff-paper-v1');
+  assert.equal(Bot.STRATEGY.id, 'anyclaw-btc5m-resolution-ladder-late-opposite-double-paper-v1');
   assert.equal(state.currentWindow.end - state.currentWindow.start, WINDOW);
   assert.deepEqual(Bot.STRATEGY.entryRungs, [0.4, 0.3, 0.2, 0.1]);
   assert.equal(Bot.STRATEGY.sizingTarget, 50);
   assert.equal(Bot.STRATEGY.baseSharesPerRung, 500);
+  assert.equal(Bot.STRATEGY.strategySwitchMs, 75_000);
+  assert.equal(Bot.STRATEGY.lateEntryShareMultiplier, 2);
   assert.equal(Bot.STRATEGY.entryCutoffMs, 150_000);
   assert.equal(state.account.cash, 10_000);
   assert.equal(state.account.unrecoveredLosses, undefined);
@@ -86,9 +88,39 @@ test('the prior $50 sizing basis fills 500 shares fee-free', async () => {
   assert.equal(order.status, 'FILLED');
   assert.equal(order.requestedShares, 500);
   assert.equal(position.shares, 500);
+  assert.equal(position.side, 'UP');
+  assert.equal(position.signalSide, 'UP');
   assert.equal(position.totalEntryCost, 200);
   assert.equal(f.snap().account.fees, 0);
   assert.equal(f.snap().currentWindow.targets, undefined);
+});
+
+test('rung signals after 1:15 buy the opposite outcome with double calculated shares', async () => {
+  const f = await fixture();
+  f.quote('DOWN', 76_100, 0.59, 0.60);
+  f.quote('UP', 76_200, 0.39, 0.40);
+  const order = f.snap().currentWindow.orders.UP[0];
+  assert.equal(order.status, 'RESTING');
+  assert.equal(order.signalSide, 'UP');
+  assert.equal(order.purchaseSide, 'DOWN');
+  assert.equal(order.requestedShares, null);
+
+  const fillAt = START + 76_300;
+  f.bot.applyBook('DOWN', {
+    bids: [{ price: 0.39, size: 10_000 }],
+    asks: [{ price: 0.40, size: 10_000 }],
+  }, fillAt);
+  f.bot.tryFillRung(f.bot.currentWindow, 'UP', order, fillAt);
+
+  const state = f.snap();
+  assert.equal(order.status, 'FILLED');
+  assert.equal(order.requestedShares, 1_000);
+  assert.equal(state.positions.length, 1);
+  assert.equal(state.positions[0].side, 'DOWN');
+  assert.equal(state.positions[0].signalSide, 'UP');
+  assert.equal(state.positions[0].shares, 1_000);
+  assert.equal(state.positions[0].totalEntryCost, 400);
+  assert.equal(state.account.cash, 9_600);
 });
 
 test('deeper rung sizes cover the accumulated marked loss at the one-rung-up anchor', async () => {
@@ -134,6 +166,7 @@ test('price increases do not take profit or rearm positions', async () => {
 test('the 2:30 entry cutoff cancels unfilled rungs but keeps filled shares', async () => {
   const f = await fixture();
   await enterAt(f, 'UP', 0.4, 1_200);
+  f.quote('DOWN', 149_800, 0.59, 0.60);
   f.quote('UP', 149_900, 0.29, 0.30);
   assert.equal(f.snap().currentWindow.orders.UP[1].status, 'RESTING');
   f.quote('UP', 150_000, 0.29, 0.30);
@@ -195,12 +228,12 @@ test('rung sizes stay at the prior sizing formula without a round target', async
   assert.equal(f.snap().currentWindow.roundTarget, undefined);
 });
 
-test('reset archives the prior target ledger once and starts fresh at $10,000', async () => {
+test('reset archives the previous resolution ledger once and starts fresh at $10,000', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'round50-'));
   const ledgerPath = path.join(directory, 'anyclaw-btc5m-round-50-dynamic-v1.json');
   const previous = {
     schemaVersion: 1,
-    strategyId: 'anyclaw-btc5m-combined-round-50-dynamic-rungs-paper-v1',
+    strategyId: 'anyclaw-btc5m-resolution-ladder-entry-cutoff-paper-v1',
     trades: [{}, {}],
     positions: [{ status: 'OPEN', remainingShares: 500 }],
     account: { cash: 9_900, realizedPnl: -100, unrecoveredLosses: 100 },

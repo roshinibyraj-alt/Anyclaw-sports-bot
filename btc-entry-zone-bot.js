@@ -23,8 +23,8 @@ const MAX_WINDOWS = 1000;
 const MAX_POSITIONS = 2000;
 
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-timed-expensive-side-15s-paper-v3',
-  name: 'BTC 5m · timed expensive-side buys',
+  id: 'anyclaw-btc5m-reversed-side-timed-expensive-15s-paper-v4',
+  name: 'BTC 5m · reversed-side timed buys',
   mode: 'PAPER ONLY',
   signalSource: 'Polymarket CLOB UP/DOWN order books',
   windowMs: WINDOW_MS,
@@ -38,7 +38,7 @@ const STRATEGY = Object.freeze({
   rungStep: RUNG_STEP,
   baseSharesPerRung: BASE_SHARES_PER_RUNG,
   entryCutoffMs: ENTRY_CUTOFF_MS,
-  entryFormula: 'During the first 1:15, each UP or DOWN rung signal buys that same outcome using the existing calculated rung size. At 1:15, cancel any still-unfilled first-phase orders while preserving filled shares. From 1:15 through the 2:30 cutoff, every 15 seconds compare the current UP and DOWN best asks; if one side is strictly more expensive and its ask is below $0.80, place a 500-share limit buy on that side at its current ask.',
+  entryFormula: 'During the first 1:15, each UP or DOWN signal-side ask reaching a rung places a limit buy for the opposite outcome at that same rung price, using the existing calculated rung size. At 1:15, cancel any still-unfilled first-phase orders while preserving filled shares. From 1:15 through the 2:30 cutoff, every 15 seconds compare UP and DOWN best asks, select the more expensive signal side, then place a 500-share limit buy on the opposite outcome at that purchase-side ask only when the purchase-side ask is below $0.80.',
   exitRule: 'At the five-minute market cutoff, cancel unfilled buys and hold every filled position until the official market result. No price-based take-profit, stop-loss, recovery carry, or rearming is used.',
   entryFeeModel: 'Resting limit buys have no modeled fee. Positions settle at $1 per winning share and $0 per losing share after official resolution.',
   paperOnly: true,
@@ -56,6 +56,10 @@ function roundSharesUp(value) {
 
 function rungKey(price) {
   return Number(price).toFixed(2);
+}
+
+function oppositeSide(side) {
+  return side === 'UP' ? 'DOWN' : 'UP';
 }
 
 function newAccount() {
@@ -205,7 +209,7 @@ class BtcEntryZoneBot extends MarketBot {
   evaluate(now) {
     const window = this.currentWindow;
     if (!window || window.closedAt || now >= window.end || !this.windowHasLiveMarket(window)) return;
-    this.cancelSameSideOrdersAtStrategySwitch(window, now);
+    this.cancelFirstPhaseOrdersAtStrategySwitch(window, now);
     if (now >= window.start + ENTRY_CUTOFF_MS) {
       if (!window.entriesClosedAt) {
         this.cancelUnfilledOrders(window, 'CANCELLED_ENTRY_CUTOFF');
@@ -232,7 +236,7 @@ class BtcEntryZoneBot extends MarketBot {
     }
   }
 
-  cancelSameSideOrdersAtStrategySwitch(window, now) {
+  cancelFirstPhaseOrdersAtStrategySwitch(window, now) {
     const switchAt = window.start + STRATEGY_SWITCH_MS;
     if (now < switchAt || window.strategySwitchedAt) return;
     let cancelledOrders = 0;
@@ -258,24 +262,25 @@ class BtcEntryZoneBot extends MarketBot {
     this.log('STRATEGY_SWITCH_REACHED', {
       windowStart: window.start,
       switchAt,
-      cancelledSameSideOrders: cancelledOrders,
-      cancelledPartiallyFilledOrders: cancelledPartialOrders,
+      cancelledFirstPhaseOrders: cancelledOrders,
+      cancelledPartiallyFilledFirstPhaseOrders: cancelledPartialOrders,
     });
   }
 
   placeTriggeredRungs(window, side, now) {
     const quote = this.usableQuote(side, now);
     if (!quote || quote.bestAsk == null) return;
+    const purchaseSide = oppositeSide(side);
     for (const order of window.orders[side]) {
       if (order.status !== 'WAITING' || quote.bestAsk > order.price + EPS) continue;
       order.status = 'RESTING';
       order.signalSide = side;
-      order.purchaseSide = side;
+      order.purchaseSide = purchaseSide;
       order.placedAt = now;
       order.bookAt = quote.updatedAt;
       this.log('RUNG_LIMIT_PLACED', {
         signalSide: side,
-        purchaseSide: side,
+        purchaseSide,
         limitPrice: order.price,
         windowStart: window.start,
       });
@@ -316,13 +321,15 @@ class BtcEntryZoneBot extends MarketBot {
       return;
     }
 
-    const side = upAsk > downAsk ? 'UP' : 'DOWN';
-    const quote = side === 'UP' ? up : down;
+    const signalSide = upAsk > downAsk ? 'UP' : 'DOWN';
+    const purchaseSide = oppositeSide(signalSide);
+    const quote = purchaseSide === 'UP' ? up : down;
     const ask = Number(quote.bestAsk);
     if (ask >= TIMED_BUY_MAX_ASK) {
       this.log('TIMED_BUY_SKIPPED', {
-        reason: 'EXPENSIVE_SIDE_AT_OR_ABOVE_CAP',
-        side,
+        reason: 'OPPOSITE_PURCHASE_SIDE_AT_OR_ABOVE_CAP',
+        signalSide,
+        purchaseSide,
         ask,
         maxAskExclusive: TIMED_BUY_MAX_ASK,
         slot,
@@ -332,14 +339,14 @@ class BtcEntryZoneBot extends MarketBot {
     }
 
     const limitPrice = round(ask, 6);
-    const orderId = `timed-${window.start}-${slot}-${side}`;
+    const orderId = `timed-${window.start}-${slot}-${purchaseSide}`;
     const order = {
       id: orderId,
       positionId: `round-${window.start}-${orderId}`,
       price: limitPrice,
-      phase: 'TIMED_EXPENSIVE',
-      signalSide: side,
-      purchaseSide: side,
+      phase: 'TIMED_OPPOSITE_EXPENSIVE',
+      signalSide,
+      purchaseSide,
       status: 'RESTING',
       placedAt: now,
       bookAt: quote.updatedAt,
@@ -347,8 +354,9 @@ class BtcEntryZoneBot extends MarketBot {
       filledShares: 0,
     };
     window.lateBuys.push(order);
-    this.log('TIMED_EXPENSIVE_SIDE_BUY_PLACED', {
-      side,
+    this.log('TIMED_OPPOSITE_SIDE_BUY_PLACED', {
+      signalSide,
+      purchaseSide,
       limitPrice,
       requestedShares: TIMED_BUY_SHARES,
       slot,
@@ -422,6 +430,7 @@ class BtcEntryZoneBot extends MarketBot {
 
   tryFillRung(window, signalSide, order, now) {
     if (!['RESTING', 'PARTIALLY_FILLED', 'WAITING_FOR_CASH'].includes(order.status)) return;
+    const actualSignalSide = order.signalSide || signalSide;
     const side = order.purchaseSide || signalSide;
     const quote = this.usableQuote(side, now);
     const book = this.books[side];
@@ -441,7 +450,7 @@ class BtcEntryZoneBot extends MarketBot {
       if (Number(this.state.account.cash) + EPS < order.requestedShares * order.price) {
         order.status = 'SKIPPED_INSUFFICIENT_CASH';
         this.log('RUNG_SKIPPED_INSUFFICIENT_CASH', {
-          signalSide,
+          signalSide: actualSignalSide,
           purchaseSide: side,
           limitPrice: order.price,
           requestedShares: order.requestedShares,
@@ -455,13 +464,13 @@ class BtcEntryZoneBot extends MarketBot {
     let position = this.state.positions.find((item) => item.id === order.positionId);
     if (!position) {
       position = {
-        id: order.positionId || `round-${window.start}-${signalSide}-${side}-${rungKey(order.price)}`,
+        id: order.positionId || `round-${window.start}-${actualSignalSide}-${side}-${rungKey(order.price)}`,
         windowStart: window.start,
         windowEnd: window.end,
         marketId: window.marketId,
         marketSlug: window.marketSlug,
         side,
-        signalSide,
+        signalSide: actualSignalSide,
         rungPrice: order.price,
         status: 'OPEN',
         shares: 0,
@@ -516,7 +525,7 @@ class BtcEntryZoneBot extends MarketBot {
     this.dirty = true;
     this.log('RUNG_LIMIT_FILLED', {
       side,
-      signalSide,
+      signalSide: actualSignalSide,
       purchaseSide: side,
       rungPrice: order.price,
       shares: round(order.filledShares),
@@ -710,8 +719,8 @@ class BtcEntryZoneBot extends MarketBot {
     ])
       .filter((order) => ['RESTING', 'PARTIALLY_FILLED', 'WAITING_FOR_CASH'].includes(order.status));
     const strategyPhase = now - window.start < STRATEGY_SWITCH_MS
-      ? 'same-side entries until 1:15'
-      : '500-share expensive-side checks every 15 seconds';
+      ? 'opposite-side rung entries until 1:15'
+      : '500-share opposite-of-expensive-side checks every 15 seconds';
     if (window.status === 'PENDING_RESOLUTION') {
       return 'Window ended; filled positions are held for official resolution.';
     }
@@ -724,8 +733,8 @@ class BtcEntryZoneBot extends MarketBot {
     if (resting.length) return `${resting.length} limit order${resting.length === 1 ? '' : 's'} active; ${strategyPhase}; entries close at 2:30.`;
     if (entriesClosed) return 'The 2:30 entry cutoff passed; any filled positions will be held to resolution.';
     return now - window.start < STRATEGY_SWITCH_MS
-      ? `Waiting for an UP or DOWN ask to reach a rung; ${strategyPhase}; new entries stop at 2:30.`
-      : `Waiting for the next 15-second expensive-side check; ${strategyPhase}; new entries stop at 2:30.`;
+      ? `Waiting for an UP or DOWN rung signal to buy the opposite outcome; ${strategyPhase}; new entries stop at 2:30.`
+      : `Waiting for the next 15-second opposite-side check; ${strategyPhase}; new entries stop at 2:30.`;
   }
 
   currentWindowMark(window, now) {
@@ -764,18 +773,21 @@ class BtcEntryZoneBot extends MarketBot {
         }
         return { ...position, markBid: bid, floatingPnl: mark };
       });
+    const earlyOrders = window
+      ? SIDES.flatMap((signalSide) => window.orders[signalSide].map((order) => ({
+        ...order,
+        phase: 'EARLY',
+        signalSide: order.signalSide || signalSide,
+        purchaseSide: order.purchaseSide || signalSide,
+      })))
+      : [];
     const orders = window ? Object.fromEntries(SIDES.map((side) => [
       side,
       [
-        ...window.orders[side].map((order) => ({
-          ...order,
-          phase: 'EARLY',
-          signalSide: order.signalSide || side,
-          purchaseSide: order.purchaseSide || side,
-        })),
+        ...earlyOrders.filter((order) => order.purchaseSide === side),
         ...window.lateBuys
           .filter((order) => order.purchaseSide === side)
-          .map((order) => ({ ...order, phase: 'TIMED_EXPENSIVE' })),
+          .map((order) => ({ ...order, phase: 'TIMED_OPPOSITE_EXPENSIVE' })),
       ],
     ])) : { UP: [], DOWN: [] };
     return {

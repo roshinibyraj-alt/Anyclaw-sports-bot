@@ -7,8 +7,10 @@ const BtcEntryZoneBot = require('./btc-entry-zone-bot');
 const startServer = require('./server');
 const marketData = require('./wick-market-data');
 
-const PREVIOUS_STRATEGY_ID = 'anyclaw-btc5m-resolution-ladder-late-opposite-rungs-paper-v2';
-const HISTORY_RESET_REQUEST_ID = 'anyclaw-btc5m-expensive-side-15s-reset-20270101-v1';
+const PREVIOUS_STRATEGY_ID = 'anyclaw-btc5m-timed-expensive-side-15s-paper-v3';
+const HISTORY_RESET_REQUEST_ID = 'anyclaw-btc5m-reversed-side-reset-20270101-v1';
+const ACTIVE_LEDGER_NAME = 'anyclaw-btc5m-reversed-side-timed-expensive-15s-paper-v4.json';
+const PREVIOUS_LEDGER_NAME = 'anyclaw-btc5m-round-50-dynamic-v1.json';
 
 async function archivePreviousLedger(sourcePath, requestId = 'paper-ledger-archive', now = Date.now()) {
   const resolvedPath = path.resolve(sourcePath);
@@ -51,8 +53,8 @@ async function startApplication({
     ? '/data' : (env.BOT_STATE_DIR || path.join(__dirname, '.data'))));
   await fs.promises.mkdir(stateDir, { recursive: true });
   const ledgerPath = path.resolve(env.BTC_ROUND50_LEDGER_PATH
-    || path.join(stateDir, 'anyclaw-btc5m-round-50-dynamic-v1.json'));
-  const previousLedgerPath = path.join(stateDir, 'anyclaw-btc15m-limit-090-v1.json');
+    || path.join(stateDir, ACTIVE_LEDGER_NAME));
+  const previousLedgerPath = path.join(stateDir, PREVIOUS_LEDGER_NAME);
   const resolvedStore = store || new PaperLedgerStore(ledgerPath);
   const saved = !bot ? resolvedStore.load?.() : null;
   let historyReset = null;
@@ -63,7 +65,7 @@ async function startApplication({
     historyReset = await archivePreviousLedger(resolvedStore.filePath, HISTORY_RESET_REQUEST_ID);
     await fs.promises.unlink(resolvedStore.filePath);
     console.log(`[paper-state] archived prior strategy to ${historyReset.archiveName}; `
-      + `starting a fresh $10,000 timed-expensive-side ledger.`);
+      + `starting a fresh $10,000 reversed-side ledger.`);
   } else if (!bot && !saved) {
     // A missing ledger means this is the first start: archive the older strategy once.
     try {
@@ -102,7 +104,7 @@ async function startApplication({
 
 if (require.main === module) {
   startApplication().catch((error) => {
-    console.error('Fatal BTC round-target paper bot startup error:', error);
+    console.error('Fatal Anyclaw BTC paper bot startup error:', error);
     process.exit(1);
   });
 }

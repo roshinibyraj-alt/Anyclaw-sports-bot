@@ -79,8 +79,8 @@ test('dashboard is mobile-first and states the five-minute round-target rules', 
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC 5-minute/, /PAPER ONLY/, /\$50 plus prior losses/,
-    /\$0\.40 \/ \$0\.30 \/ \$0\.20 \/ \$0\.10/, /target carries unrecovered losses/,
+  for (const text of [/BTC 5-minute/, /PAPER ONLY/, /\$100 plus prior losses/,
+    /\$0\.40 \/ \$0\.30 \/ \$0\.20 \/ \$0\.10/, /rearm after targets until 2:50 elapsed/,
     /Losses to recover/, /take-profit price recalculates/,
     /Rung orders/, /Open positions/, /Recent trades/, /Window net P&amp;L/,
     /viewport/, /api\/state/]) assert.match(html, text);

@@ -1,13 +1,14 @@
-# Anyclaw BTC 5-Minute Combined $50 Round-Target Paper Bot
+# Anyclaw BTC 5-Minute $100 Plus Losses Paper Bot
 
 This service runs a paper-only strategy on Polymarket BTC five-minute UP/DOWN markets. It does not sign transactions or submit live orders.
 
 ## Strategy
 
 - UP and DOWN run independently. Each side places resting buy limits at $0.40, $0.30, $0.20, and $0.10 when its ask reaches each rung.
-- The base size is $50 divided by the $0.10 rung gap, or 500 shares. Deeper-rung sizes increase to cover the combined marked deficit at the next-rung-up anchor.
-- The target starts at $50 plus unrecovered net losses from earlier rounds. Partial profits reduce carried losses; hitting the adjusted target closes both sides and clears the carry.
+- The base size is $100 divided by the $0.10 rung gap, or 1,000 shares. Deeper-rung sizes increase to cover the combined marked deficit at the next-rung-up anchor.
+- The target starts at $100 plus unrecovered net losses from earlier rounds. Partial profits reduce carried losses; hitting the adjusted target closes both sides and clears the carry.
 - The take-profit price is recalculated from the current round target, realized P&L, open cost basis, and the other side's visible liquidation value.
+- After a target hit, the bot can start another cycle in the same five-minute window until 2:50 elapsed. A cycle already active at that cutoff can continue managing until the five-minute cutoff.
 - At the five-minute cutoff, unfilled buys are cancelled and open shares are sold into visible bids with taker fees. Any shares that lack visible depth wait for official market settlement.
 - Resting limit buys and take-profit limit fills are modeled without fees. The strategy uses no stop-loss.
 

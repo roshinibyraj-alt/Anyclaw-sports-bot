@@ -2,7 +2,7 @@
   "name": "anyclaw-polymarket-btc5m-round50-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC five-minute ladder with a $50 target plus unrecovered round losses.",
+  "description": "Paper-only BTC five-minute ladder with a $100 target, loss recovery and rearming.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

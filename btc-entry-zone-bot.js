@@ -7,10 +7,11 @@ const { feeScheduleFor, takerFeePerShare } = require('./btc-volatility-edge-stra
 
 const WINDOW_MS = 300_000;
 const STARTING_CAPITAL = 10_000;
-const ROUND_TARGET = 50;
+const ROUND_TARGET = 100;
 const RUNG_STEP = 0.10;
 const RUNG_PRICES = [0.40, 0.30, 0.20, 0.10];
 const BASE_SHARES_PER_RUNG = ROUND_TARGET / RUNG_STEP;
+const REARM_CUTOFF_MS = 170_000;
 const EPS = 1e-8;
 const SIDES = ['UP', 'DOWN'];
 const MAX_TRADES = 5000;
@@ -19,7 +20,7 @@ const MAX_POSITIONS = 2000;
 
 const STRATEGY = Object.freeze({
   id: 'anyclaw-btc5m-combined-round-50-dynamic-rungs-paper-v1',
-  name: 'BTC 5m · $50 plus unrecovered losses',
+  name: 'BTC 5m · $100 plus unrecovered losses',
   mode: 'PAPER ONLY',
   signalSource: 'Polymarket CLOB UP/DOWN order books',
   windowMs: WINDOW_MS,
@@ -28,8 +29,9 @@ const STRATEGY = Object.freeze({
   entryRungs: RUNG_PRICES,
   rungStep: RUNG_STEP,
   baseSharesPerRung: BASE_SHARES_PER_RUNG,
-  entryFormula: 'Start at $0.40, then place one $0.10-spaced limit buy per side at $0.30, $0.20, and $0.10. Base rung size is $50 / $0.10 = 500 shares; increase the next size to account for the combined marked deficit at its one-rung-up anchor.',
-  targetFormula: 'The round target is $50 plus unrecovered net losses from prior rounds. For each side, calculate the limit-sell price that makes the whole window net its current target if every position is closed: include realized P&L, all same-side cost basis, and the other side’s current visible-bid liquidation value and taker fees. Recalculate on fresh books. A reached target closes both sides and clears the recovery carry.',
+  entryFormula: 'Start at $0.40, then place one $0.10-spaced limit buy per side at $0.30, $0.20, and $0.10. Base rung size is $100 / $0.10 = 1,000 shares; increase the next size to account for the combined marked deficit at its one-rung-up anchor.',
+  targetFormula: 'The round target is $100 plus unrecovered net losses from prior rounds. For each side, calculate the limit-sell price that makes the whole cycle net its current target if every position is closed: include realized P&L, all same-side cost basis, and the other side’s current visible-bid liquidation value and taker fees. Recalculate on fresh books. A reached target closes both sides and clears the recovery carry.',
+  rearmRule: 'After a target hit, both sides close and a fresh cycle can rearm repeatedly until 2:50 elapsed in the five-minute window. A cycle already active at 2:50 can continue managing until the normal five-minute cutoff.',
   exitRule: 'At the five-minute cutoff, cancel unfilled buys and sell all open shares into visible bids, charging taker fees. Any unsold remainder waits for official market settlement.',
   entryFeeModel: 'Resting limit buys and take-profit limit fills have no modeled fee. Window-cutoff marketable sells pay taker fees.',
   paperOnly: true,
@@ -65,7 +67,7 @@ function newAccount() {
   };
 }
 
-function newWindow(start, unrecoveredLosses = 0) {
+function newRungOrders() {
   const rungs = () => RUNG_PRICES.map((price) => ({
     price,
     status: 'WAITING',
@@ -75,9 +77,17 @@ function newWindow(start, unrecoveredLosses = 0) {
     filledShares: 0,
     positionId: null,
   }));
+  return { UP: rungs(), DOWN: rungs() };
+}
+
+function newWindow(start, unrecoveredLosses = 0) {
   return {
     start,
     end: start + WINDOW_MS,
+    cycleNumber: 1,
+    cycleStartedAt: start,
+    cycles: [],
+    totalRealizedPnl: 0,
     recoveryCarryAtStart: round(unrecoveredLosses, 6),
     roundTarget: round(ROUND_TARGET + Number(unrecoveredLosses || 0), 6),
     recoveryApplied: false,
@@ -90,7 +100,7 @@ function newWindow(start, unrecoveredLosses = 0) {
     targetHitAt: null,
     targetHitSide: null,
     realizedPnl: 0,
-    orders: { UP: rungs(), DOWN: rungs() },
+    orders: newRungOrders(),
   };
 }
 
@@ -137,7 +147,16 @@ class BtcEntryZoneBot extends MarketBot {
       this.state.account.unrecoveredLosses = Math.max(0, Number(this.state.account.unrecoveredLosses));
     }
     for (const window of this.state.windows) {
+      window.cycleNumber = Math.max(1, Number(window.cycleNumber) || 1);
+      window.cycleStartedAt = Number(window.cycleStartedAt) || window.start;
+      window.cycles = Array.isArray(window.cycles) ? window.cycles : [];
+      window.totalRealizedPnl = Number.isFinite(Number(window.totalRealizedPnl))
+        ? Number(window.totalRealizedPnl) : 0;
       if (window.roundTarget == null || !Number.isFinite(Number(window.roundTarget))) {
+        window.recoveryCarryAtStart = this.state.account.unrecoveredLosses;
+        window.roundTarget = ROUND_TARGET + this.state.account.unrecoveredLosses;
+      }
+      if (!window.closedAt) {
         window.recoveryCarryAtStart = this.state.account.unrecoveredLosses;
         window.roundTarget = ROUND_TARGET + this.state.account.unrecoveredLosses;
       }
@@ -374,7 +393,7 @@ class BtcEntryZoneBot extends MarketBot {
     let position = this.state.positions.find((item) => item.id === order.positionId);
     if (!position) {
       position = {
-        id: `round50-${window.start}-${side}-${rungKey(order.price)}`,
+        id: `round-${window.start}-${window.cycleNumber}-${side}-${rungKey(order.price)}`,
         windowStart: window.start,
         windowEnd: window.end,
         marketId: window.marketId,
@@ -533,6 +552,18 @@ class BtcEntryZoneBot extends MarketBot {
       window.targetHitSide = side;
       window.closedAt = now;
       window.status = 'TARGET_HIT';
+      const canRearm = now < window.start + REARM_CUTOFF_MS;
+      window.cycles.push({
+        cycleNumber: window.cycleNumber,
+        startedAt: window.cycleStartedAt,
+        closedAt: now,
+        target: roundTarget,
+        realizedPnl: round(window.realizedPnl, 6),
+        targetHitSide: side,
+        rearmed: canRearm,
+      });
+      window.cycles = window.cycles.slice(-50);
+      window.totalRealizedPnl = round(window.totalRealizedPnl + window.realizedPnl, 6);
       this.cancelUnfilledOrders(window, 'CANCELLED_TARGET_HIT');
       this.state.account.takeProfitRounds += 1;
       this.log('ROUND_TARGET_HIT', {
@@ -543,9 +574,34 @@ class BtcEntryZoneBot extends MarketBot {
         windowStart: window.start,
       });
       this.applyRoundRecovery(window);
+      if (canRearm) this.rearmAfterTarget(window, now);
       return true;
     }
     return false;
+  }
+
+  rearmAfterTarget(window, now) {
+    window.cycleNumber += 1;
+    window.cycleStartedAt = now;
+    window.orders = newRungOrders();
+    window.recoveryCarryAtStart = this.state.account.unrecoveredLosses;
+    window.roundTarget = round(ROUND_TARGET + this.state.account.unrecoveredLosses, 6);
+    window.recoveryApplied = false;
+    window.realizedPnl = 0;
+    window.targetHit = false;
+    window.targetHitAt = null;
+    window.targetHitSide = null;
+    window.closedAt = null;
+    window.status = 'MARKET_READY';
+    window.lastTargetHitAt = now;
+    window.lastTargetHitSide = window.cycles.at(-1)?.targetHitSide || null;
+    this.log('ROUND_REARMED', {
+      windowStart: window.start,
+      cycleNumber: window.cycleNumber,
+      roundTarget: window.roundTarget,
+      rearmCutoffAt: window.start + REARM_CUTOFF_MS,
+    });
+    this.dirty = true;
   }
 
   executeLiquidationPlan(window, plan, reason, now) {
@@ -655,6 +711,17 @@ class BtcEntryZoneBot extends MarketBot {
       item.windowStart === window.start && item.status === 'PENDING_RESOLUTION')
       ? 'PENDING_RESOLUTION' : 'CLOSED';
     if (window.status === 'CLOSED') this.state.account.windowCloseRounds += 1;
+    window.cycles.push({
+      cycleNumber: window.cycleNumber,
+      startedAt: window.cycleStartedAt,
+      closedAt: now,
+      target: this.roundTargetFor(window),
+      realizedPnl: round(window.realizedPnl, 6),
+      targetHitSide: null,
+      rearmed: false,
+    });
+    window.cycles = window.cycles.slice(-50);
+    window.totalRealizedPnl = round(window.totalRealizedPnl + window.realizedPnl, 6);
     this.applyRoundRecovery(window);
     this.log('WINDOW_CLOSED', {
       windowStart: window.start,
@@ -713,6 +780,13 @@ class BtcEntryZoneBot extends MarketBot {
     const window = this.state.windows.find((item) => item.start === position.windowStart);
     if (window) {
       window.realizedPnl = round(window.realizedPnl + pnl, 6);
+      if (window.closedAt && !window.targetHit) {
+        const cycle = window.cycles.at(-1);
+        if (cycle?.cycleNumber === window.cycleNumber && !cycle.targetHitSide) {
+          cycle.realizedPnl = round(cycle.realizedPnl + pnl, 6);
+          window.totalRealizedPnl = round(window.totalRealizedPnl + pnl, 6);
+        }
+      }
       if (!this.state.positions.some((item) =>
         item.windowStart === window.start && item.status === 'PENDING_RESOLUTION' && item.id !== position.id)) {
         window.status = 'CLOSED';
@@ -756,18 +830,24 @@ class BtcEntryZoneBot extends MarketBot {
     if (!this.windowHasLiveMarket(window)) {
       return window.marketError || 'Waiting for the current BTC five-minute market.';
     }
-    if (window.targetHit) return `Combined $${this.roundTargetFor(window).toFixed(2)} target reached; both sides closed.`;
+    if (window.targetHit) {
+      const rearmNote = now >= window.start + REARM_CUTOFF_MS ? ' The 2:50 rearm cutoff has passed.' : '';
+      return `Cycle ${window.cycleNumber} hit its $${this.roundTargetFor(window).toFixed(2)} target; both sides closed.${rearmNote}`;
+    }
     if (now >= window.end) return 'Window ended; positions are closing or awaiting settlement.';
     const open = this.state.positions.filter((item) =>
       item.windowStart === window.start && item.status === 'OPEN');
     const resting = SIDES.flatMap((side) => window.orders[side])
       .filter((order) => ['RESTING', 'PARTIALLY_FILLED', 'WAITING_FOR_CASH'].includes(order.status));
+    const cycle = `Cycle ${window.cycleNumber} · `;
+    const completed = window.cycles.filter((item) => item.targetHitSide).length;
+    const prefix = completed ? `${completed} target hit${completed === 1 ? '' : 's'} · ` : '';
     if (open.length) {
       const net = this.currentWindowNet(window, now);
-      return `Open ladder positions · combined P&L ${net == null ? 'unpriced' : `$${net.toFixed(2)}`} · target $${this.roundTargetFor(window).toFixed(2)}.`;
+      return `${prefix}${cycle}open ladder positions · combined P&L ${net == null ? 'unpriced' : `$${net.toFixed(2)}`} · target $${this.roundTargetFor(window).toFixed(2)}.`;
     }
-    if (resting.length) return `${resting.length} rung limit${resting.length === 1 ? '' : 's'} active.`;
-    return 'Waiting for an UP or DOWN ask to reach the $0.40 entry rung.';
+    if (resting.length) return `${prefix}${cycle}${resting.length} rung limit${resting.length === 1 ? '' : 's'} active.`;
+    return `${prefix}${cycle}waiting for an UP or DOWN ask to reach the $0.40 entry rung.`;
   }
 
   currentWindowNet(window, now) {
@@ -832,6 +912,15 @@ class BtcEntryZoneBot extends MarketBot {
         secondsElapsed: Math.max(0, Math.floor((now - window.start) / 1000)),
         secondsRemaining: Math.max(0, Math.ceil((window.end - now) / 1000)),
         status: window.status,
+        cycleNumber: window.cycleNumber,
+        completedCycles: window.cycles.length,
+        targetCyclesCompleted: window.cycles.filter((item) => item.targetHitSide).length,
+        totalRealizedPnl: round(window.totalRealizedPnl, 2),
+        lastTargetHitAt: window.lastTargetHitAt || null,
+        lastTargetHitSide: window.lastTargetHitSide || null,
+        rearmCutoffAt: window.start + REARM_CUTOFF_MS,
+        rearmAvailable: now < window.start + REARM_CUTOFF_MS,
+        cycles: window.cycles.slice(-10),
         targetHit: window.targetHit,
         targetHitSide: window.targetHitSide,
         recoveryCarryAtStart: window.recoveryCarryAtStart,

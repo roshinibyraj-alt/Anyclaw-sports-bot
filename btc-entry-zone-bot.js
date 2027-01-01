@@ -8,9 +8,10 @@ const { feeScheduleFor, takerFeePerShare } = require('./btc-volatility-edge-stra
 const WINDOW_MS = 300_000;
 const STARTING_CAPITAL = 10_000;
 const ROUND_TARGET = 100;
+const SIZING_TARGET = 50;
 const RUNG_STEP = 0.10;
 const RUNG_PRICES = [0.40, 0.30, 0.20, 0.10];
-const BASE_SHARES_PER_RUNG = ROUND_TARGET / RUNG_STEP;
+const BASE_SHARES_PER_RUNG = SIZING_TARGET / RUNG_STEP;
 const REARM_CUTOFF_MS = 170_000;
 const EPS = 1e-8;
 const SIDES = ['UP', 'DOWN'];
@@ -26,10 +27,11 @@ const STRATEGY = Object.freeze({
   windowMs: WINDOW_MS,
   startingCapital: STARTING_CAPITAL,
   roundTarget: ROUND_TARGET,
+  sizingTarget: SIZING_TARGET,
   entryRungs: RUNG_PRICES,
   rungStep: RUNG_STEP,
   baseSharesPerRung: BASE_SHARES_PER_RUNG,
-  entryFormula: 'Start at $0.40, then place one $0.10-spaced limit buy per side at $0.30, $0.20, and $0.10. Base rung size is $100 / $0.10 = 1,000 shares; increase the next size to account for the combined marked deficit at its one-rung-up anchor.',
+  entryFormula: 'Start at $0.40, then place one $0.10-spaced limit buy per side at $0.30, $0.20, and $0.10. Keep the prior $50 sizing basis: 500 base shares per rung. Increase deeper rung sizes only to cover the combined marked deficit at the one-rung-up anchor; the $100 profit target does not increase base stake.',
   targetFormula: 'The round target is $100 plus unrecovered net losses from prior rounds. For each side, calculate the limit-sell price that makes the whole cycle net its current target if every position is closed: include realized P&L, all same-side cost basis, and the other side’s current visible-bid liquidation value and taker fees. Recalculate on fresh books. A reached target closes both sides and clears the recovery carry.',
   rearmRule: 'After a target hit, both sides close and a fresh cycle can rearm repeatedly until 2:50 elapsed in the five-minute window. A cycle already active at 2:50 can continue managing until the normal five-minute cutoff.',
   exitRule: 'At the five-minute cutoff, cancel unfilled buys and sell all open shares into visible bids, charging taker fees. Any unsold remainder waits for official market settlement.',
@@ -356,7 +358,7 @@ class BtcEntryZoneBot extends MarketBot {
     if (anchorPrice >= 1) return null;
     const projected = this.projectedNetAtAnchor(window, side, anchorPrice, now);
     if (projected == null) return null;
-    const needed = this.roundTargetFor(window) - projected;
+    const needed = SIZING_TARGET - projected;
     const recoveryShares = needed > EPS ? roundSharesUp(needed / RUNG_STEP) : 0;
     return Math.max(BASE_SHARES_PER_RUNG, recoveryShares);
   }

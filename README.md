@@ -5,7 +5,7 @@ This service runs a paper-only strategy on Polymarket BTC five-minute UP/DOWN ma
 ## Strategy
 
 - UP and DOWN run independently. Each side places resting buy limits at $0.40, $0.30, $0.20, and $0.10 when its ask reaches each rung.
-- The base size is $100 divided by the $0.10 rung gap, or 1,000 shares. Deeper-rung sizes increase to cover the combined marked deficit at the next-rung-up anchor.
+- Keep the prior $50 sizing basis: 500 base shares per rung. Deeper-rung sizes increase only to cover the combined marked deficit at the next-rung-up anchor; raising the profit target does not raise the base stake.
 - The target starts at $100 plus unrecovered net losses from earlier rounds. Partial profits reduce carried losses; hitting the adjusted target closes both sides and clears the carry.
 - The take-profit price is recalculated from the current round target, realized P&L, open cost basis, and the other side's visible liquidation value.
 - After a target hit, the bot can start another cycle in the same five-minute window until 2:50 elapsed. A cycle already active at that cutoff can continue managing until the five-minute cutoff.

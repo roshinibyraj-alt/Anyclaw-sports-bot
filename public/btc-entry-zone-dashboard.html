@@ -32,6 +32,7 @@
       <div class="box"><span>Window net P&amp;L</span><b id="window-pnl">—</b></div>
       <div class="box"><span>Combined target</span><b id="round-target">$100.00</b></div>
       <div class="box"><span>Window cycle</span><b id="cycle">1</b></div>
+      <div class="box"><span>Base rung size</span><b id="base-shares">500 shares</b></div>
     </div>
     <div class="muted" id="targets"></div>
   </section>
@@ -47,7 +48,7 @@
     <div id="trades" class="muted">No closed trades yet.</div>
   </section>
   <section class="card muted">
-    <b>Rules.</b> Each side places resting limit buys at $0.40, $0.30, $0.20, and $0.10 when its ask reaches each rung. The base size is $100 divided by the $0.10 rung gap (1,000 shares); later sizes increase to cover the combined marked deficit at the next-rung-up price. The target starts at $100 plus unrecovered net losses from prior rounds. Partial profits reduce carried losses; reaching the adjusted target closes both sides and clears the carry. A fresh cycle can rearm after a target hit until 2:50 elapsed in the window; an active cycle can continue managing until 5:00. The take-profit price recalculates from all open costs, realized P&amp;L, and the other side’s visible liquidation value. At five minutes, unfilled orders cancel and all remaining shares sell into visible bids; any unsold remainder settles at the official result. Limit buys and take-profit fills are modeled without fees; cutoff sells pay taker fees.
+    <b>Rules.</b> Each side places resting limit buys at $0.40, $0.30, $0.20, and $0.10 when its ask reaches each rung. Keep the prior $50 sizing basis: 500 base shares per rung. Deeper sizes increase only to cover the combined marked deficit at the next-rung-up price; raising the profit target does not raise the base stake. The target is $100 plus unrecovered net losses from prior rounds. Partial profits reduce carried losses; reaching the adjusted target closes both sides and clears the carry. A fresh cycle can rearm after a target hit until 2:50 elapsed in the window; an active cycle can continue managing until 5:00. The take-profit price recalculates from all open costs, realized P&amp;L, and the other side’s visible liquidation value. At five minutes, unfilled orders cancel and all remaining shares sell into visible bids; any unsold remainder settles at the official result. Limit buys and take-profit fills are modeled without fees; cutoff sells pay taker fees.
     <div id="reset"></div>
   </section>
 </main>
@@ -89,6 +90,7 @@
     $('window-pnl').className = tone(w?.combinedPnl);
     $('round-target').textContent = money(w?.roundTarget ?? 100);
     $('cycle').textContent = w ? `${w.cycleNumber || 1} · ${w.targetCyclesCompleted || 0} hit` : '—';
+    $('base-shares').textContent = `${state.strategy?.baseSharesPerRung ?? 500} shares`;
     $('targets').textContent = w
       ? `Dynamic take-profit · UP ${price(w.targets?.UP)} · DOWN ${price(w.targets?.DOWN)}${w.targetHit ? ` · target closed via ${w.targetHitSide}` : ''}`
       : '';

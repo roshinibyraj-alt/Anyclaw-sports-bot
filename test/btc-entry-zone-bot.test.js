@@ -99,7 +99,7 @@ test('rung signals after 1:15 buy the opposite outcome with double calculated sh
   const f = await fixture();
   f.quote('DOWN', 76_100, 0.59, 0.60);
   f.quote('UP', 76_200, 0.39, 0.40);
-  const order = f.snap().currentWindow.orders.UP[0];
+  const order = f.bot.currentWindow.orders.UP[0];
   assert.equal(order.status, 'RESTING');
   assert.equal(order.signalSide, 'UP');
   assert.equal(order.purchaseSide, 'DOWN');
@@ -121,6 +121,47 @@ test('rung signals after 1:15 buy the opposite outcome with double calculated sh
   assert.equal(state.positions[0].shares, 1_000);
   assert.equal(state.positions[0].totalEntryCost, 400);
   assert.equal(state.account.cash, 9_600);
+});
+
+test('the 1:15 switch cancels unfilled same-side orders and uses opposite mode for later rungs', async () => {
+  const f = await fixture();
+  f.quote('UP', 74_900, 0.39, 0.40);
+  const earlyOrder = f.bot.currentWindow.orders.UP[0];
+  assert.equal(earlyOrder.status, 'RESTING');
+  assert.equal(earlyOrder.purchaseSide, 'UP');
+
+  f.bot.evaluate(START + 75_000);
+  let state = f.snap();
+  assert.equal(state.currentWindow.orders.UP[0].status, 'CANCELLED_STRATEGY_SWITCH');
+  assert.equal(state.currentWindow.orders.UP[0].cancelledAt, START + 75_000);
+  assert.equal(state.positions.length, 0);
+  assert.equal(f.bot.currentWindow.strategySwitchedAt, START + 75_000);
+
+  f.quote('UP', 75_100, 0.59, 0.60);
+  f.quote('DOWN', 75_200, 0.39, 0.40);
+  state = f.snap();
+  assert.equal(state.currentWindow.orders.UP[0].status, 'CANCELLED_STRATEGY_SWITCH');
+  assert.equal(state.currentWindow.orders.DOWN[0].purchaseSide, 'UP');
+});
+
+test('the 1:15 switch cancels only the unfilled remainder of a partial same-side order', async () => {
+  const f = await fixture();
+  f.quote('UP', 74_900, 0.39, 0.40);
+  const earlyOrder = f.bot.currentWindow.orders.UP[0];
+  f.bot.applyBook('UP', {
+    bids: [{ price: 0.39, size: 10_000 }],
+    asks: [{ price: 0.40, size: 100 }],
+  }, START + 74_950);
+  f.bot.tryFillRung(f.bot.currentWindow, 'UP', earlyOrder, START + 74_950);
+  assert.equal(earlyOrder.status, 'PARTIALLY_FILLED');
+  assert.ok(earlyOrder.filledShares > 0);
+  const filledShares = earlyOrder.filledShares;
+
+  f.bot.evaluate(START + 75_000);
+  const state = f.snap();
+  assert.equal(state.currentWindow.orders.UP[0].status, 'CANCELLED_STRATEGY_SWITCH');
+  assert.equal(state.currentWindow.orders.UP[0].filledShares, filledShares);
+  assert.equal(state.positions[0].remainingShares, filledShares);
 });
 
 test('deeper rung sizes cover the accumulated marked loss at the one-rung-up anchor', async () => {

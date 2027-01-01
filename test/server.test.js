@@ -80,7 +80,8 @@ test('dashboard is mobile-first and states the timed opposite-side entry rules',
   const html = await response.text();
   assert.equal(response.status, 200);
   for (const text of [/BTC 5-minute/, /PAPER ONLY/, /first 1:15 same-side/,
-    /after 1:15 opposite-side at double calculated shares/,
+    /then opposite-side at double calculated shares/,
+    /cancel unfilled early orders at 1:15/,
     /500 base shares/, /stop entries at 2:30/, /settle at official result/,
     /no price-based take-profit/, /\$0\.40 \/ \$0\.30 \/ \$0\.20 \/ \$0\.10/,
     /Base rung size/, /Entry cutoff/, /Strategy switch/, /Rung orders/, /Open positions/,

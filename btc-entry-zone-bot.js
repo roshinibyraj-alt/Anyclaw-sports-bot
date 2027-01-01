@@ -33,7 +33,7 @@ const STRATEGY = Object.freeze({
   rungStep: RUNG_STEP,
   baseSharesPerRung: BASE_SHARES_PER_RUNG,
   entryCutoffMs: ENTRY_CUTOFF_MS,
-  entryFormula: 'During the first 1:15, each UP or DOWN rung signal buys that same outcome using the existing calculated rung size. After 1:15, each signal places a limit buy on the opposite outcome at the corresponding rung and requests twice that rung’s calculated shares. The 2:30 cutoff still cancels unfilled orders.',
+  entryFormula: 'During the first 1:15, each UP or DOWN rung signal buys that same outcome using the existing calculated rung size. At 1:15, cancel any still-unfilled same-side orders while preserving filled shares. After 1:15, each signal places a limit buy on the opposite outcome at the corresponding rung and requests twice that rung’s calculated shares. The 2:30 cutoff still cancels unfilled orders.',
   exitRule: 'At the five-minute market cutoff, cancel unfilled buys and hold every filled position until the official market result. No price-based take-profit, stop-loss, recovery carry, or rearming is used.',
   entryFeeModel: 'Resting limit buys have no modeled fee. Positions settle at $1 per winning share and $0 per losing share after official resolution.',
   paperOnly: true,
@@ -90,6 +90,7 @@ function newWindow(start) {
     marketTitle: null,
     status: 'WAITING_FOR_MARKET',
     closedAt: null,
+    strategySwitchedAt: null,
     entriesClosedAt: null,
     realizedPnl: 0,
     orders: newRungOrders(),
@@ -190,6 +191,7 @@ class BtcEntryZoneBot extends MarketBot {
   evaluate(now) {
     const window = this.currentWindow;
     if (!window || window.closedAt || now >= window.end || !this.windowHasLiveMarket(window)) return;
+    this.cancelSameSideOrdersAtStrategySwitch(window, now);
     if (now >= window.start + ENTRY_CUTOFF_MS) {
       if (!window.entriesClosedAt) {
         this.cancelUnfilledOrders(window, 'CANCELLED_ENTRY_CUTOFF');
@@ -208,6 +210,40 @@ class BtcEntryZoneBot extends MarketBot {
         this.tryFillRung(window, side, order, now);
       }
     }
+  }
+
+  cancelSameSideOrdersAtStrategySwitch(window, now) {
+    const switchAt = window.start + STRATEGY_SWITCH_MS;
+    if (now < switchAt || window.strategySwitchedAt) return;
+    let cancelledOrders = 0;
+    let cancelledPartialOrders = 0;
+    const cancellableStatuses = new Set([
+      'RESTING',
+      'PARTIALLY_FILLED',
+      'WAITING_FOR_CASH',
+      'WAITING_FOR_FRESH_BOOKS',
+    ]);
+    for (const signalSide of SIDES) {
+      for (const order of window.orders[signalSide] || []) {
+        const purchaseSide = order.purchaseSide || signalSide;
+        if (!cancellableStatuses.has(order.status)
+          || purchaseSide !== signalSide
+          || !Number.isFinite(Number(order.placedAt))
+          || Number(order.placedAt) >= switchAt) continue;
+        if (Number(order.filledShares || 0) > EPS) cancelledPartialOrders += 1;
+        order.status = 'CANCELLED_STRATEGY_SWITCH';
+        order.cancelledAt = switchAt;
+        cancelledOrders += 1;
+      }
+    }
+    window.strategySwitchedAt = switchAt;
+    this.dirty = true;
+    this.log('STRATEGY_SWITCH_REACHED', {
+      windowStart: window.start,
+      switchAt,
+      cancelledSameSideOrders: cancelledOrders,
+      cancelledPartiallyFilledOrders: cancelledPartialOrders,
+    });
   }
 
   placeTriggeredRungs(window, side, now) {

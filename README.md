@@ -5,6 +5,7 @@ This service runs a paper-only strategy on Polymarket BTC five-minute UP/DOWN ma
 ## Strategy
 
 - The ladder uses $0.40, $0.30, $0.20, and $0.10 rungs. During the first 1:15 of each five-minute window, a rung signal buys that same outcome.
+- At 1:15, cancel any still-unfilled first-phase same-side orders; retain any shares already filled.
 - From 1:15 until the 2:30 entry cutoff, each rung signal buys the opposite outcome at the corresponding rung limit and requests twice the calculated rung shares.
 - The base size remains 500 shares per rung. Deeper-rung sizes retain the existing marked-deficit sizing rule at the next-rung-up anchor, then double in the late phase.
 - New entries stop at 2:30 elapsed; unfilled buy orders are cancelled at that cutoff.

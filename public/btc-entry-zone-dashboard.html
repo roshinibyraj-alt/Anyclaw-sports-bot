@@ -22,7 +22,7 @@
 <body>
 <main>
   <h1>BTC 5-minute · timed opposite ladder</h1>
-  <div class="muted">PAPER ONLY · $0.40 / $0.30 / $0.20 / $0.10 rungs · 500 base shares · first 1:15 same-side · after 1:15 opposite-side at double calculated shares · stop entries at 2:30 · settle at official result</div>
+  <div class="muted">PAPER ONLY · $0.40 / $0.30 / $0.20 / $0.10 rungs · 500 base shares · first 1:15 same-side · cancel unfilled early orders at 1:15 · then opposite-side at double calculated shares · stop entries at 2:30 · settle at official result</div>
   <section class="card">
     <h2 id="title">Loading market…</h2>
     <div class="muted" id="status"></div>
@@ -47,7 +47,7 @@
     <div id="trades" class="muted">No closed trades yet.</div>
   </section>
   <section class="card muted">
-    <b>Rules.</b> During the first 1:15, an UP or DOWN rung signal buys that same outcome with the existing rung size. From 1:15 to the 2:30 entry cutoff, the rung signal buys the opposite outcome at the corresponding rung limit and doubles the calculated rung shares. The base is 500 shares; deeper sizes retain the marked-deficit sizing rule before doubling. Unfilled orders are cancelled at 2:30. There is no price-based take-profit, stop-loss, loss carry, or rearming. Filled positions settle only at the official five-minute market result. Limit buys and resolution payouts have no modeled fees.
+    <b>Rules.</b> During the first 1:15, an UP or DOWN rung signal buys that same outcome with the existing rung size. At 1:15, cancel any still-unfilled same-side orders but keep shares already filled. From 1:15 to the 2:30 entry cutoff, new rung signals buy the opposite outcome at the corresponding rung limit and double the calculated rung shares. The base is 500 shares; deeper sizes retain the marked-deficit sizing rule before doubling. Unfilled orders are cancelled at 2:30. There is no price-based take-profit, stop-loss, loss carry, or rearming. Filled positions settle only at the official five-minute market result. Limit buys and resolution payouts have no modeled fees.
     <div id="reset"></div>
   </section>
 </main>
@@ -69,6 +69,7 @@
     WAITING_FOR_CASH: 'Waiting for cash',
     WAITING_FOR_FRESH_BOOKS: 'Waiting for fresh books',
     SKIPPED_INSUFFICIENT_CASH: 'Skipped · cash cap',
+    CANCELLED_STRATEGY_SWITCH: 'Cancelled · 1:15 switch',
     CANCELLED_ENTRY_CUTOFF: 'Cancelled · entry cutoff',
     CANCELLED_WINDOW_END: 'Cancelled at cutoff',
   });

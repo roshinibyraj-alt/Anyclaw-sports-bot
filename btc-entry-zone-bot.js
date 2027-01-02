@@ -4,6 +4,14 @@
 // data are provided by the shared market bot; this class owns strategy accounting.
 const { BtcLimitMartingaleBot: MarketBot } = require('./btc-limit-martingale-bot');
 const { feeScheduleFor, takerFeePerShare } = require('./btc-volatility-edge-strategy');
+const {
+  OPPOSITE,
+  SIGNALLED,
+  createSwitchingState,
+  getRollingWinRates,
+  recordCompletedWindow,
+  replayAdaptiveHistory,
+} = require('./btc-adaptive-switch');
 
 const WINDOW_MS = 300_000;
 const ENTRY_INTERVAL_MS = 10_000;
@@ -21,8 +29,8 @@ const MAX_WINDOWS = 1000;
 const MAX_POSITIONS = 2000;
 
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-10s-opposite-band-025-045-market-buys-paper-v1',
-  name: 'BTC 5m · 10s $50 opposite-side band buys',
+  id: 'anyclaw-btc5m-10s-adaptive-side-switch-paper-v1',
+  name: 'BTC 5m · 10s adaptive signal/opposite-side band buys',
   mode: 'PAPER ONLY',
   entryOrderType: 'MARKET',
   signalSource: 'Polymarket CLOB UP/DOWN order books',
@@ -34,9 +42,11 @@ const STRATEGY = Object.freeze({
   entryMinAsk: ENTRY_MIN_ASK,
   entryMaxAsk: ENTRY_MAX_ASK,
   entryCutoffMs: ENTRY_CUTOFF_MS,
-  entryFormula: 'At each 10-second block from the start of the five-minute window until 2:00 elapsed, check UP and DOWN signal sides independently. If a signal side’s best ask enters the inclusive $0.25-$0.45 band at any point before the block expires, immediately market-buy $50 of only the opposite side. UP signal buys DOWN; DOWN signal buys UP. Each signal side can trigger once per block, and both opposite-side purchases may occur if both signals qualify.',
+  entryFormula: 'At each 10-second block from the start of the five-minute window until 2:00 elapsed, check UP and DOWN signal sides independently. If a signal side’s best ask enters the inclusive $0.25-$0.45 band at any point before the block expires, immediately market-buy $50 of the side selected by the adaptive mode. In OPPOSITE mode, UP signal buys DOWN and DOWN signal buys UP; in SIGNALLED mode, each signal buys that same side. Each signal side can trigger once per block.',
+  modeSwitchRule: 'Use the last 10 scored traded windows. Switch from OPPOSITE to SIGNALLED when opposite-side win rate is below 61%. Switch from SIGNALLED back to OPPOSITE only after two consecutive readings with signal-side win rate at or below 40% and opposite-side win rate at or above 70%. A window is a win only when its net P&L is positive. Mode changes apply to the next window without a submitted entry. The inactive side is scored from captured reference asks and estimated taker fees, not actual fills.',
   exitRule: 'At 2:00 elapsed, stop submitting new entries. At five-minute window end, hold filled positions until the official market result. No price-based take-profit, stop-loss, recovery carry, or rearming is used.',
-  entryFeeModel: 'Each order targets $50 in gross share notional; taker fees are charged separately from available cash. Market buys sweep the purchase side’s visible asks and may execute above its reference ask. Any unfilled notional is cancelled immediately. Positions settle at $1 per winning share and $0 per losing share after official resolution.',
+  entryFeeModel: 'Each order targets $50 in gross share notional; taker fees are charged separately from available cash. Market buys sweep the selected purchase side’s visible asks and may execute above its reference ask. Any unfilled notional is cancelled immediately. Positions settle at $1 per winning share and $0 per losing share after official resolution.',
+  replaySeed: 'Opening realized P&L and cash include a 70-window counterfactual strategy replay. The signal-side arm estimates fills from logged asks and does not include additional sweep slippage or cash constraints; it is not actual trading profit.',
   paperOnly: true,
   liveOrderSubmission: false,
 });
@@ -70,6 +80,9 @@ function newWindow(start) {
     closedAt: null,
     entriesClosedAt: null,
     realizedPnl: 0,
+    strategyMode: null,
+    strategyCandidates: [],
+    strategyHistoryRecorded: false,
     entryBlocks: {},
     entryOrders: [],
   };
@@ -84,6 +97,7 @@ function createState(now, historyReset = null) {
     status: 'running',
     statusMessage: 'Waiting for the next BTC five-minute market.',
     account: newAccount(),
+    strategySwitching: createSwitchingState(),
     currentWindowStart: null,
     windows: [],
     positions: [],
@@ -99,6 +113,7 @@ class BtcEntryZoneBot extends MarketBot {
   constructor(options = {}) {
     super({ ...options, windowMs: WINDOW_MS, pollIntervalMs: options.pollIntervalMs || 500 });
     this.state = createState(this.now(), options.historyReset || null);
+    this.replaySeed = options.replaySeed || null;
     this.dirty = true;
   }
 
@@ -107,13 +122,19 @@ class BtcEntryZoneBot extends MarketBot {
     if (saved) {
       if (saved.schemaVersion !== 1 || saved.strategyId !== STRATEGY.id
         || !Number.isFinite(Number(saved.account?.cash))) {
-        throw new Error('The saved ledger does not match the resolution-only five-minute strategy; it was left untouched.');
+        throw new Error('The saved ledger does not match the adaptive five-minute strategy; it was left untouched.');
       }
       this.state = saved;
+    } else if (this.replaySeed) {
+      this.seedReplayHistory(this.replaySeed);
     }
+    this.state.strategySwitching = createSwitchingState(this.state.strategySwitching || {});
     for (const window of this.state.windows) {
       window.entriesClosedAt ??= null;
       window.realizedPnl = Number(window.realizedPnl) || 0;
+      window.strategyMode ||= this.state.strategySwitching.activeMode;
+      window.strategyCandidates ||= [];
+      window.strategyHistoryRecorded ??= false;
       window.entryBlocks ||= {};
       window.entryOrders ||= [];
     }
@@ -121,6 +142,33 @@ class BtcEntryZoneBot extends MarketBot {
     this.state.persistence = { ...this.state.persistence, enabled: Boolean(this.store), error: null };
     await this.persist();
     return this;
+  }
+
+  seedReplayHistory(seed) {
+    const replay = replayAdaptiveHistory(seed.windows, seed.entryRule || {});
+    const estimatedFees = replay.windows.reduce((sum, replayWindow, index) => {
+      const source = seed.windows[index] || {};
+      return sum + Number(replayWindow.activeMode === SIGNALLED
+        ? source.signalledFees || 0 : source.oppositeFees || 0);
+    }, 0);
+    this.state.strategySwitching = replay.switching;
+    this.state.account.cash = round(STARTING_CAPITAL + replay.netPnl, 6);
+    this.state.account.realizedPnl = replay.netPnl;
+    this.state.account.replaySeedPnl = replay.netPnl;
+    this.state.historyReset = {
+      ...(this.state.historyReset || {}),
+      simulatedReplay: {
+        windowCount: replay.windowCount,
+        netPnl: replay.netPnl,
+        finalMode: replay.activeMode,
+        switchCount: replay.switchHistory.length,
+        estimatedFees: round(estimatedFees, 2),
+        startingCapital: STARTING_CAPITAL,
+        endingPaperCash: round(STARTING_CAPITAL + replay.netPnl, 2),
+        source: seed.generatedFrom?.source || 'Counterfactual historical replay',
+        limitations: 'Estimated signal-side fills use logged signal asks; no additional book-sweep slippage or cash limits. This is simulated history, not actual fills or profit.',
+      },
+    };
   }
 
   log(type, detail = {}) {
@@ -142,6 +190,7 @@ class BtcEntryZoneBot extends MarketBot {
     let window = this.state.windows.find((item) => Number(item.start) === Number(start));
     if (!window) {
       window = newWindow(start);
+      window.strategyMode = this.state.strategySwitching.activeMode;
       this.state.windows.push(window);
       this.state.windows = this.state.windows.slice(-MAX_WINDOWS);
       this.log('WINDOW_STARTED', { windowStart: start, windowEnd: window.end });
@@ -170,6 +219,9 @@ class BtcEntryZoneBot extends MarketBot {
   evaluate(now) {
     const window = this.currentWindow;
     if (!window || window.closedAt || now >= window.end || !this.windowHasLiveMarket(window)) return;
+    if (window.entryOrders.length === 0) {
+      window.strategyMode = this.state.strategySwitching.activeMode;
+    }
     const cutoffAt = window.start + ENTRY_CUTOFF_MS;
     if (now >= cutoffAt) {
       if (!window.entriesClosedAt) {
@@ -221,10 +273,15 @@ class BtcEntryZoneBot extends MarketBot {
 
   placeBandMarketBuy(window, block, side, ask, now) {
     const signalSide = side;
-    const purchaseSide = signalSide === 'UP' ? 'DOWN' : 'UP';
+    const oppositeSide = signalSide === 'UP' ? 'DOWN' : 'UP';
+    const mode = window.strategyMode || this.state.strategySwitching.activeMode;
+    const purchaseSide = mode === SIGNALLED ? signalSide : oppositeSide;
     const purchaseQuote = this.usableQuote(purchaseSide, now);
     const purchaseAsk = Number(purchaseQuote?.bestAsk);
     const purchaseReferenceAsk = Number.isFinite(purchaseAsk) ? round(purchaseAsk, 6) : null;
+    const oppositeQuote = this.usableQuote(oppositeSide, now);
+    const oppositeAsk = Number(oppositeQuote?.bestAsk);
+    const schedule = feeScheduleFor(this.market);
     const orderId = `band-${window.start}-${block.index}-${signalSide}`;
     const order = {
       id: orderId,
@@ -237,6 +294,7 @@ class BtcEntryZoneBot extends MarketBot {
       phase: 'TEN_SECOND_BAND',
       signalSide,
       purchaseSide,
+      strategyMode: mode,
       status: 'SUBMITTED',
       placedAt: now,
       requestedNotional: ENTRY_NOTIONAL,
@@ -251,6 +309,7 @@ class BtcEntryZoneBot extends MarketBot {
     this.log('BAND_MARKET_BUY_SUBMITTED', {
       signalSide,
       purchaseSide,
+      strategyMode: mode,
       signalAsk: order.signalAsk,
       purchaseReferenceAsk: order.referenceAsk,
       requestedNotional: ENTRY_NOTIONAL,
@@ -259,6 +318,26 @@ class BtcEntryZoneBot extends MarketBot {
       windowStart: window.start,
     });
     this.executeMarketBuy(window, order, now);
+    if (order.filledShares > EPS) {
+      window.strategyCandidates.push({
+        signalSide,
+        notional: ENTRY_NOTIONAL,
+        feeRate: Number(schedule?.rate ?? 0),
+        feeExponent: Number(schedule?.exponent ?? 1),
+        references: {
+          [OPPOSITE]: {
+            purchaseSide: oppositeSide,
+            ask: Number.isFinite(oppositeAsk) && oppositeAsk > 0 && oppositeAsk < 1
+              ? round(oppositeAsk, 6) : null,
+          },
+          [SIGNALLED]: {
+            purchaseSide: signalSide,
+            ask: round(ask, 6),
+          },
+        },
+      });
+      this.dirty = true;
+    }
   }
 
   sidePositions(window, side) {
@@ -539,6 +618,69 @@ class BtcEntryZoneBot extends MarketBot {
     this.dirty = true;
   }
 
+  estimateWindowPnl(window, mode, winner) {
+    return round((window.strategyCandidates || []).reduce((total, candidate) => {
+      const reference = candidate.references?.[mode];
+      const price = Number(reference?.ask);
+      if (!(price > 0 && price < 1)) return total;
+      const shares = Number(candidate.notional) / price;
+      const feePerShare = takerFeePerShare(price, {
+        rate: Number(candidate.feeRate) || 0,
+        exponent: Number(candidate.feeExponent) || 1,
+      });
+      const fees = shares * feePerShare;
+      const payout = reference.purchaseSide === winner ? shares : 0;
+      return total + payout - Number(candidate.notional) - fees;
+    }, 0), 6);
+  }
+
+  recordStrategyWindow(window, winner, now) {
+    if (window.strategyHistoryRecorded || !winner) return;
+    const filledEntries = (window.entryOrders || []).filter((order) =>
+      Number(order.filledShares) > EPS);
+    if (!filledEntries.length) return;
+
+    const mode = window.strategyMode || OPPOSITE;
+    const actualPnl = round(Number(window.realizedPnl) || 0, 6);
+    const oppositePnl = mode === OPPOSITE
+      ? actualPnl : this.estimateWindowPnl(window, OPPOSITE, winner);
+    const signalledPnl = mode === SIGNALLED
+      ? actualPnl : this.estimateWindowPnl(window, SIGNALLED, winner);
+    const result = {
+      windowStart: window.start,
+      oppositePnl,
+      signalledPnl,
+      source: mode === OPPOSITE
+        ? 'paper-opposite-and-estimated-signalled'
+        : 'paper-signalled-and-estimated-opposite',
+    };
+    const outcome = recordCompletedWindow(this.state.strategySwitching, result);
+    if (!outcome.added) return;
+
+    window.strategyHistoryRecorded = true;
+    window.resolutionWinner = winner;
+    window.strategyResult = {
+      ...result,
+      activeMode: mode,
+      actualPnl,
+      completedAt: now,
+      rollingRates: outcome.rates,
+    };
+    if (outcome.switched) {
+      this.log('STRATEGY_MODE_SWITCH', {
+        windowStart: window.start,
+        effectiveAfterWindow: window.start,
+        from: outcome.switched.from,
+        to: outcome.switched.to,
+        oppositeWinRate: outcome.switched.oppositeWinRate,
+        signalledWinRate: outcome.switched.signalledWinRate,
+        returnConfirmationCount: this.state.strategySwitching.returnConfirmationCount,
+      });
+    } else {
+      this.dirty = true;
+    }
+  }
+
   async finishExpiredWindows(now) {
     for (const window of this.state.windows) {
       if (!window.closedAt && now >= window.end) await this.closeExpiredWindow(window, now);
@@ -588,12 +730,17 @@ class BtcEntryZoneBot extends MarketBot {
     const window = this.state.windows.find((item) => item.start === position.windowStart);
     if (window) {
       window.realizedPnl = round(window.realizedPnl + pnl, 6);
-      if (!this.state.positions.some((item) =>
-        item.windowStart === window.start && item.status === 'PENDING_RESOLUTION' && item.id !== position.id)) {
+      window.resolutionWinner = winner;
+      this.closePosition(position, winner === position.side ? 'SETTLEMENT_WIN' : 'SETTLEMENT_LOSS', now, winner);
+      const unresolved = this.state.positions.some((item) =>
+        item.windowStart === window.start && ['OPEN', 'PENDING_RESOLUTION'].includes(item.status));
+      if (!unresolved) {
         window.status = 'CLOSED';
+        this.recordStrategyWindow(window, winner, now);
       }
+    } else {
+      this.closePosition(position, winner === position.side ? 'SETTLEMENT_WIN' : 'SETTLEMENT_LOSS', now, winner);
     }
-    this.closePosition(position, winner === position.side ? 'SETTLEMENT_WIN' : 'SETTLEMENT_LOSS', now, winner);
     this.dirty = true;
   }
 
@@ -602,12 +749,12 @@ class BtcEntryZoneBot extends MarketBot {
     this.busy = true;
     try {
       await this.finishExpiredWindows(now);
+      await this.resolvePendingPositions(now);
       const start = Math.floor(now / WINDOW_MS) * WINDOW_MS;
       const window = this.getOrCreateWindow(start);
       await this.discoverMarket(window, now);
       await this.refreshBooks(now);
       this.evaluate(this.now());
-      await this.resolvePendingPositions(now);
       this.state.updatedAt = now;
       this.state.status = 'running';
       this.state.statusMessage = this.statusMessage(window, now);
@@ -637,12 +784,15 @@ class BtcEntryZoneBot extends MarketBot {
     }
     if (window.closedAt) return 'Market resolved; positions are settled.';
     const entriesClosed = now >= window.start + ENTRY_CUTOFF_MS || window.entriesClosedAt;
+    const modeText = window.strategyMode === SIGNALLED
+      ? '10-second signals buy the signalled side'
+      : '10-second signals buy the opposite side';
     if (open.length) {
       const mark = this.currentWindowMark(window, now);
-      return `${open.length} open positions · marked P&L ${mark == null ? 'unpriced' : `$${mark.toFixed(2)}`} · ${entriesClosed ? 'entries closed; hold to resolution.' : '10-second signals buy the opposite side; entries close at 2:00.'}`;
+      return `${open.length} open positions · marked P&L ${mark == null ? 'unpriced' : `$${mark.toFixed(2)}`} · ${entriesClosed ? 'entries closed; hold to resolution.' : `${modeText}; entries close at 2:00.`}`;
     }
     if (entriesClosed) return 'The 2:00 entry cutoff passed; any filled positions will be held to resolution.';
-    return 'Checking UP and DOWN signal asks every 10 seconds. Each qualifying side buys $50 of the opposite contract; entries stop at 2:00.';
+    return `Checking UP and DOWN signal asks every 10 seconds. Each qualifying side buys $50 of the ${window.strategyMode === SIGNALLED ? 'signalled' : 'opposite'} contract; entries stop at 2:00.`;
   }
 
   currentWindowMark(window, now) {
@@ -681,6 +831,8 @@ class BtcEntryZoneBot extends MarketBot {
       return [side, { bestBid: quote?.bestBid ?? null, bestAsk: quote?.bestAsk ?? null }];
     }));
     const account = this.state.account;
+    const switching = this.state.strategySwitching || createSwitchingState();
+    const rollingRates = getRollingWinRates(switching.windowHistory, switching.rule.lookbackWindows);
     let floatingPnl = 0;
     let openValue = 0;
     let unpricedPositions = 0;
@@ -722,6 +874,16 @@ class BtcEntryZoneBot extends MarketBot {
       statusMessage: this.state.statusMessage,
       error: this.state.marketFeed.error || this.persistenceError || null,
       strategy: STRATEGY,
+      strategySwitching: {
+        activeMode: switching.activeMode,
+        rule: { ...switching.rule },
+        returnConfirmationCount: switching.returnConfirmationCount,
+        rollingRates,
+        scoredWindowCount: switching.windowHistory.length,
+        recentWindows: switching.windowHistory.slice(-10).map((item) => ({ ...item })),
+        switchHistory: switching.switchHistory.slice(-20).map((item) => ({ ...item })),
+        replaySeed: this.state.historyReset?.simulatedReplay || null,
+      },
       priceSource: 'POLYMARKET_CLOB',
       marketFeed: { ...this.state.marketFeed },
       currentWindow: window ? {
@@ -743,6 +905,7 @@ class BtcEntryZoneBot extends MarketBot {
         filledEntries: window.entryOrders.filter((order) => Number(order.filledShares) > EPS).length,
         entriesAllowed: now < window.start + ENTRY_CUTOFF_MS && !window.closedAt,
         entriesClosedAt: window.entriesClosedAt,
+        strategyMode: window.strategyMode || switching.activeMode,
         realizedPnl: round(window.realizedPnl, 2),
         combinedPnl: this.windowHasLiveMarket(window) ? this.currentWindowMark(window, now) : null,
         quotes,
@@ -755,6 +918,8 @@ class BtcEntryZoneBot extends MarketBot {
         marketTitle: previousWindow.marketTitle,
         status: previousWindow.status,
         closedAt: previousWindow.closedAt,
+        strategyMode: previousWindow.strategyMode || null,
+        strategyResult: previousWindow.strategyResult || null,
         sideTotals: this.windowSideTotals(previousWindow.start),
       } : null,
       account: {

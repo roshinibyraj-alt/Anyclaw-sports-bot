@@ -11,7 +11,7 @@ const { startApplication } = require('../index');
 
 const START = 1_800_000_000_000;
 const WINDOW = 300_000;
-const RESET_REQUEST_ID = 'anyclaw-btc5m-opposite-side-reset-20270102-v1';
+const RESET_REQUEST_ID = 'anyclaw-btc5m-adaptive-side-switch-reset-20270102-v1';
 
 async function fixture({ openAt = 1_000, winner = null, store = null, ask = 0.60 } = {}) {
   let clock = START + openAt;
@@ -52,7 +52,7 @@ async function fixture({ openAt = 1_000, winner = null, store = null, ask = 0.60
 test('starts a fresh $10,000 paper account with the 10-second opposite-side rules', async () => {
   const f = await fixture();
   const state = f.snap();
-  assert.equal(Bot.STRATEGY.id, 'anyclaw-btc5m-10s-opposite-band-025-045-market-buys-paper-v1');
+  assert.equal(Bot.STRATEGY.id, 'anyclaw-btc5m-10s-adaptive-side-switch-paper-v1');
   assert.equal(Bot.STRATEGY.mode, 'PAPER ONLY');
   assert.equal(Bot.STRATEGY.entryOrderType, 'MARKET');
   assert.equal(Bot.STRATEGY.windowMs, WINDOW);
@@ -66,6 +66,19 @@ test('starts a fresh $10,000 paper account with the 10-second opposite-side rule
   assert.equal(state.account.cash, 10_000);
   assert.equal(state.liveOrderSubmission, false);
   assert.equal(state.currentWindow.entriesAllowed, true);
+  assert.equal(state.strategySwitching.activeMode, 'OPPOSITE');
+  assert.equal(state.strategySwitching.rollingRates.ready, false);
+});
+
+test('signalled mode buys the same side as the qualifying ask', async () => {
+  const f = await fixture();
+  f.bot.state.strategySwitching.activeMode = 'SIGNALLED';
+  f.quote('UP', 1_000, 0.29, 0.30);
+
+  assert.equal(f.bot.currentWindow.strategyMode, 'SIGNALLED');
+  assert.equal(f.bot.currentWindow.entryOrders[0].signalSide, 'UP');
+  assert.equal(f.bot.currentWindow.entryOrders[0].purchaseSide, 'UP');
+  assert.equal(f.bot.state.positions[0].side, 'UP');
 });
 
 test('an UP signal buys only DOWN and separately accounts for taker fees', async () => {
@@ -249,9 +262,12 @@ test('reversed positions stay open to official five-minute settlement', async ()
   assert.equal(f.bot.state.trades[0].reason, 'SETTLEMENT_WIN');
   const expectedPnl = position.shares - position.totalEntryCost - position.entryFees;
   assert.ok(Math.abs(f.bot.state.account.realizedPnl - expectedPnl) < 1e-6);
+  assert.equal(f.bot.state.strategySwitching.windowHistory.length, 1);
+  assert.ok(Math.abs(f.bot.state.strategySwitching.windowHistory[0].oppositePnl - expectedPnl) < 0.01);
+  assert.ok(f.bot.state.strategySwitching.windowHistory[0].signalledPnl < 0);
 });
 
-test('reset archives the current same-side ledger and starts a clean $10,000 ledger once', async () => {
+test('reset archives the prior ledger and seeds the adaptive replay exactly once', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'anyclaw-band-'));
   const oldLedgerPath = path.join(directory, 'anyclaw-btc5m-10s-band-025-045-paper-v1.json');
   const previous = {
@@ -280,20 +296,23 @@ test('reset archives the current same-side ledger and starts a clean $10,000 led
   assert.equal(firstState.historyReset.previousStrategyId, previous.strategyId);
   assert.equal(firstState.historyReset.previousTradeCount, 221);
   assert.equal(firstState.historyReset.previousOpenPositionCount, 2);
-  assert.equal(firstState.account.cash, 10_000);
-  assert.equal(firstState.account.realizedPnl, 0);
+  assert.equal(firstState.account.cash, 14_394.52);
+  assert.equal(firstState.account.realizedPnl, 4_394.52);
+  assert.equal(firstState.strategySwitching.activeMode, 'SIGNALLED');
+  assert.equal(firstState.strategySwitching.scoredWindowCount, 70);
+  assert.equal(firstState.historyReset.simulatedReplay.switchCount, 3);
   assert.equal(firstState.trades.length, 0);
   assert.equal(firstState.positions.length, 0);
   const archivePath = path.join(directory, firstState.historyReset.archiveName);
   assert.deepEqual(JSON.parse(await fs.readFile(archivePath, 'utf8')), previous);
   const currentLedger = JSON.parse(await fs.readFile(oldLedgerPath, 'utf8'));
   assert.equal(currentLedger.strategyId, Bot.STRATEGY.id);
-  assert.equal(currentLedger.account.cash, 10_000);
+  assert.equal(currentLedger.account.cash, 14_394.52);
 
   const second = await startApplication(options);
   await second.bot.stopAndFlush();
   assert.equal(second.bot.snapshot().strategy.id, Bot.STRATEGY.id);
-  assert.equal(second.bot.snapshot().account.cash, 10_000);
+  assert.equal(second.bot.snapshot().account.cash, 14_394.52);
   assert.equal(second.bot.snapshot().historyReset.requestId, RESET_REQUEST_ID);
   assert.equal((await fs.readdir(directory)).filter((name) => name.includes('.archive-')).length, 1);
   await fs.rm(directory, { recursive: true, force: true });

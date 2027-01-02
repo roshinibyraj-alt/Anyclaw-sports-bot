@@ -6,14 +6,16 @@ const PaperLedgerStore = require('./paper-ledger-store');
 const BtcEntryZoneBot = require('./btc-entry-zone-bot');
 const startServer = require('./server');
 const marketData = require('./wick-market-data');
+const adaptiveReplaySeed = require('./adaptive-switch-replay-seed.json');
 
 const PREVIOUS_STRATEGY_IDS = new Set([
+  'anyclaw-btc5m-10s-opposite-band-025-045-market-buys-paper-v1',
   'anyclaw-btc5m-10s-band-025-045-market-buys-paper-v1',
   'anyclaw-btc5m-reversed-side-market-buys-paper-v5',
   'anyclaw-btc5m-reversed-side-timed-expensive-15s-paper-v4',
   'anyclaw-btc5m-timed-expensive-side-15s-paper-v3',
 ]);
-const HISTORY_RESET_REQUEST_ID = 'anyclaw-btc5m-opposite-side-reset-20270102-v1';
+const HISTORY_RESET_REQUEST_ID = 'anyclaw-btc5m-adaptive-side-switch-reset-20270102-v1';
 const ACTIVE_LEDGER_NAME = 'anyclaw-btc5m-10s-band-025-045-paper-v1.json';
 const PREVIOUS_LEDGER_NAMES = [
   'anyclaw-btc5m-reversed-side-market-buys-paper-v5.json',
@@ -74,7 +76,7 @@ async function startApplication({
     historyReset = await archivePreviousLedger(resolvedStore.filePath, HISTORY_RESET_REQUEST_ID);
     await fs.promises.unlink(resolvedStore.filePath);
     console.log(`[paper-state] archived prior strategy to ${historyReset.archiveName}; `
-      + `starting a fresh $10,000 10-second opposite-side band-entry ledger.`);
+      + 'starting a fresh adaptive 10-second band-entry ledger with replay-seeded paper P&L.');
   } else if (!bot && !saved) {
     for (const previousName of PREVIOUS_LEDGER_NAMES) {
       const candidatePath = path.join(stateDir, previousName);
@@ -97,13 +99,14 @@ async function startApplication({
     marketData: api,
     store: resolvedStore,
     historyReset,
+    replaySeed: adaptiveReplaySeed,
   });
 
   await resolvedBot.initialize();
   const server = startServer(resolvedBot, port, { listen });
   resolvedBot.start();
   console.log(`MODE: PAPER ONLY — ${BtcEntryZoneBot.STRATEGY.name}; no live order submission.`);
-  console.log(`[paper-state] ledger ${ledgerPath}; $10,000 paper account.`);
+  console.log(`[paper-state] ledger ${ledgerPath}; replay-seeded $10,000 paper account baseline.`);
 
   const shutdown = async () => {
     try {

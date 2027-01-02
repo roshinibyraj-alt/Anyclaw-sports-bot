@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BTC 5m · 10-second opposite-side band buys</title>
+  <title>BTC 5m · Adaptive signal/opposite-side band buys</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;background:#f3f6fb;color:#17233d;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -21,12 +21,14 @@
     .window-heading{display:flex;justify-content:space-between;gap:8px;align-items:baseline;margin-bottom:4px}
     .window-heading small{color:#6d7890;font-size:10px}
     .good{color:#008d67}.bad{color:#d84a63}.pill{display:inline-block;border-radius:99px;background:#edf2fa;padding:2px 8px;font-size:11px;color:#475773}
+    .replay-note{border-color:#f0d59a;background:#fff9e9;color:#684c13}
+    .mode-name{font-size:20px;font-weight:750;margin-top:3px}
   </style>
 </head>
 <body>
 <main>
-  <h1>BTC 5-minute · 10-second opposite-side buys</h1>
-  <div class="muted">PAPER ONLY · UP signal buys DOWN; DOWN signal buys UP · when the signal side's best ask is $0.25-$0.45, buy $50 notional of only the opposite side · one trigger per signal side per 10-second block · entries stop at 2:00 · settle at official result</div>
+  <h1>BTC 5-minute · Adaptive side strategy</h1>
+  <div class="muted">PAPER ONLY · $50 market buys · signal ask band $0.25-$0.45 · adaptive signal-side/opposite-side mode · entry cutoff at 2:00 · settle at official result</div>
   <section class="card">
     <h2 id="title">Loading market…</h2>
     <div class="muted" id="status"></div>
@@ -39,6 +41,7 @@
       <div class="box"><span>Per-side order size</span><b id="entry-size">$50.00 notional</b></div>
     </div>
   </section>
+  <div id="mode-card"></div>
   <div id="account"></div>
   <section class="card">
     <h3>UP / DOWN by window</h3>
@@ -56,7 +59,7 @@
     <div id="trades" class="muted">No closed trades yet.</div>
   </section>
   <section class="card muted">
-    <b>Rules.</b> Starting at the window open, each ten-second block remains eligible until the next block. During that time, check UP and DOWN signal sides independently. When a signal side's best ask enters the inclusive $0.25-$0.45 band, immediately market-buy $50 of only the opposite side: UP signal buys DOWN, and DOWN signal buys UP. Each signal side can trigger once per block; if both signals qualify, both opposite-side purchases may occur. A signal that enters the band later in its block can still trigger. Each order targets $50 in gross share notional; taker fees are charged separately. Market buys sweep the purchase side's visible asks and may execute above that side's reference ask; any unfilled notional is cancelled immediately. Stop all new entries at 2:00. There is no price-based take-profit, stop-loss, loss carry, or rearming. Filled positions settle only at the official five-minute market result.
+    <b>Rules.</b> Starting at the window open, each ten-second block remains eligible until the next block. Check UP and DOWN signal asks independently. When a signal ask enters the inclusive $0.25-$0.45 band, market-buy $50 notional on the active mode's side: OPPOSITE buys the other contract; SIGNALLED buys the signal contract. Each signal side can trigger once per block. Switch from OPPOSITE to SIGNALLED when the last 10 scored windows show opposite-side win rate below 61%. Switch back only after two consecutive readings with signalled-side win rate at or below 40% and opposite-side win rate at or above 70%. Changes apply to the next window without a submitted entry. A window win means net P&amp;L above zero. Taker fees are charged separately; unfilled notional is cancelled immediately. Stop new entries at 2:00; hold filled positions to the official result. There is no price-based take-profit, stop-loss, loss carry, or rearming. Replay-seeded account P&amp;L is simulated, not actual trading profit.
     <div id="reset"></div>
   </section>
 </main>
@@ -106,6 +109,28 @@
     $('entry-block').textContent = w?.entriesAllowed && w.entryBlockIndex != null
       ? `${w.entryBlockIndex + 1}/12 · ${Math.ceil(Math.max(0, w.entryBlockEndsAt - state.now) / 1000)}s left`
       : w?.entriesAllowed ? 'Waiting' : 'Closed';
+    const switching = state.strategySwitching || {};
+    const rates = switching.rollingRates || {};
+    const percent = (value) => num(value) ? `${Number(value).toFixed(0)}%` : 'Need 10 windows';
+    const modeLabel = (mode) => mode === 'SIGNALLED' ? 'Signalled side' : 'Opposite side';
+    const replay = switching.replaySeed;
+    $('mode-card').innerHTML = `<section class="card">
+      <h2>Adaptive strategy mode</h2>
+      <div class="mode-name">${esc(modeLabel(switching.activeMode))}</div>
+      <div class="muted">Current window: ${esc(modeLabel(w?.strategyMode || switching.activeMode))} · ${Number(switching.scoredWindowCount) || 0} scored windows</div>
+      <div class="grid">
+        ${box('Opposite win rate · last 10', percent(rates.oppositeWinRate))}
+        ${box('Signalled win rate · last 10', percent(rates.signalledWinRate))}
+        ${box('Return confirmations', `${Number(switching.returnConfirmationCount) || 0}/2`)}
+        ${box('Mode switches', (switching.switchHistory || []).length)}
+      </div>
+      <div class="muted">Enter signalled mode below 61% opposite wins. Return only at ≤40% signalled and ≥70% opposite for two readings.</div>
+      <div class="muted">The active mode uses paper fills; the inactive mode's rolling win rate is estimated from reference asks and fees, not actual fills.</div>
+      ${replay ? `<div class="card replay-note">
+        <b>Simulated replay seed.</b> Opening paper cash includes ${money(replay.netPnl)} from ${Number(replay.windowCount)} historical windows; paper balance started at ${money(replay.startingCapital)} and seeded to ${money(replay.endingPaperCash)}. This is counterfactual, not actual fills or profit.
+        <div class="muted">The signalled-side replay uses logged signal asks and estimated fees; it excludes extra sweep slippage and cash limits.</div>
+      </div>` : ''}
+    </section>`;
     const windowCard = (label, window) => `<div class="window-total">
       <div class="window-heading"><b>${label}</b><small>${time(window.start)}</small></div>
       ${['UP', 'DOWN'].map((side) => {
@@ -121,14 +146,14 @@
     $('account').innerHTML = `<section class="card"><div class="grid">
       ${box('Paper cash', money(a.cash))}
       ${box('Marked equity', money(a.equity))}
-      ${box('Realized P&L', money(a.realizedPnl), tone(a.realizedPnl))}
+      ${box(replay ? 'Paper P&L · replay-seeded' : 'Realized P&L', money(a.realizedPnl), tone(a.realizedPnl))}
       ${box('Open mark P&L', money(a.floatingPnl), tone(a.floatingPnl))}
       ${box('Unpriced positions', a.unpricedPositions || 0)}
       ${box('Wins / losses', `${a.wins || 0} / ${a.losses || 0}`)}
       ${box('Win rate', a.winRate == null ? '—' : `${a.winRate}%`)}
       ${box('Entries', a.entries || 0)}
       ${box('Settlements', a.settlements || 0)}
-      ${box('Fees', money(a.fees))}
+      ${box('Fees since reset', money(a.fees))}
     </div></section>`;
     const orders = ['UP', 'DOWN'].flatMap((purchaseSide) => (w?.orders?.[purchaseSide] || []).map((o) => ({
       ...o, signalSide: o.signalSide || purchaseSide, purchaseSide: o.purchaseSide || purchaseSide,
@@ -152,7 +177,7 @@
       : 'No closed trades yet.';
     const reset = state.historyReset;
     $('reset').textContent = reset?.archived
-      ? `Previous strategy archived: ${reset.previousTradeCount} closed trades, ${reset.previousOpenPositionCount} open positions.`
+      ? `Previous paper ledger archived: ${reset.previousTradeCount} trades, ${reset.previousOpenPositionCount} open positions.`
       : '';
   }
 

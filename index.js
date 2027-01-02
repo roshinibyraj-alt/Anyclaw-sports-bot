@@ -8,12 +8,14 @@ const startServer = require('./server');
 const marketData = require('./wick-market-data');
 
 const PREVIOUS_STRATEGY_IDS = new Set([
+  'anyclaw-btc5m-reversed-side-market-buys-paper-v5',
   'anyclaw-btc5m-reversed-side-timed-expensive-15s-paper-v4',
   'anyclaw-btc5m-timed-expensive-side-15s-paper-v3',
 ]);
-const HISTORY_RESET_REQUEST_ID = 'anyclaw-btc5m-reversed-market-buy-reset-20270101-v1';
-const ACTIVE_LEDGER_NAME = 'anyclaw-btc5m-reversed-side-market-buys-paper-v5.json';
+const HISTORY_RESET_REQUEST_ID = 'anyclaw-btc5m-10s-band-reset-20270102-v1';
+const ACTIVE_LEDGER_NAME = 'anyclaw-btc5m-10s-band-025-045-paper-v1.json';
 const PREVIOUS_LEDGER_NAMES = [
+  'anyclaw-btc5m-reversed-side-market-buys-paper-v5.json',
   'anyclaw-btc5m-reversed-side-timed-expensive-15s-paper-v4.json',
   'anyclaw-btc5m-timed-expensive-side-15s-paper-v3.json',
   'anyclaw-btc5m-round-50-dynamic-v1.json',
@@ -71,7 +73,7 @@ async function startApplication({
     historyReset = await archivePreviousLedger(resolvedStore.filePath, HISTORY_RESET_REQUEST_ID);
     await fs.promises.unlink(resolvedStore.filePath);
     console.log(`[paper-state] archived prior strategy to ${historyReset.archiveName}; `
-      + `starting a fresh $10,000 reversed-side market-buy ledger.`);
+      + `starting a fresh $10,000 10-second band-entry ledger.`);
   } else if (!bot && !saved) {
     for (const previousName of PREVIOUS_LEDGER_NAMES) {
       const candidatePath = path.join(stateDir, previousName);

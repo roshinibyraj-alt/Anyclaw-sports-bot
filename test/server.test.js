@@ -72,20 +72,20 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
   });
 });
 
-test('dashboard is mobile-first and states the reversed-side entry rules', async (t) => {
+test('dashboard is mobile-first and states the 10-second band-entry rules', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC 5-minute/, /PAPER ONLY/, /immediately market-buy the opposite outcome for 1:15/,
-    /opposite the higher best-ask side every 15s/,
-    /At 1:15, stop watching untriggered rungs/,
-    /500 shares/, /purchase-side best ask is below \$0\.80/, /stop entries at 2:30/, /settle at official result/,
-    /no price-based take-profit/, /\$0\.40 \/ \$0\.30 \/ \$0\.20 \/ \$0\.10/,
-    /market buys pay the applicable taker fee/i,
-    /Base rung size/, /Entry cutoff/, /Strategy switch/, /Entry orders/, /Open positions/,
+  for (const text of [/BTC 5-minute/, /PAPER ONLY/, /buy \$50 notional of each qualifying side/,
+    /best ask is \$0\.25-\$0\.45/, /one buy per side per 10-second block/,
+    /each ten-second block remains eligible until the next block/,
+    /both sides may buy during one block/i, /enters the band later in the block can still trigger/,
+    /entries stop at 2:00/, /settle at official result/, /no price-based take-profit/,
+    /taker fees are charged separately/i,
+    /Per-side order size/, /Entry cutoff/, /10-second block/, /Entry orders/, /Open positions/,
     /Paper cash/, /Marked equity/, /Unpriced positions/,
     /Recent trades/, /Window marked P&amp;L/,
     /viewport/, /api\/state/]) assert.match(html, text);

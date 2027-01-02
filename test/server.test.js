@@ -85,6 +85,8 @@ test('dashboard is mobile-first and states the 10-second band-entry rules', asyn
     /both sides may buy during one block/i, /enters the band later in the block can still trigger/,
     /entries stop at 2:00/, /settle at official result/, /no price-based take-profit/,
     /taker fees are charged separately/i,
+    /UP \/ DOWN by window/, /Current window/, /Previous window/, /accumulated shares/,
+    /Average entry uses filled share cost and excludes fees/,
     /Per-side order size/, /Entry cutoff/, /10-second block/, /Entry orders/, /Open positions/,
     /Paper cash/, /Marked equity/, /Unpriced positions/,
     /Recent trades/, /Window marked P&amp;L/,

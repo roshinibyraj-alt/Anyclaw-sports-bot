@@ -645,8 +645,25 @@ class BtcEntryZoneBot extends MarketBot {
     return round(net, 2);
   }
 
+  windowSideTotals(windowStart) {
+    return Object.fromEntries(SIDES.map((side) => {
+      const positions = this.state.positions.filter((position) =>
+        Number(position.windowStart) === Number(windowStart) && position.side === side);
+      const shares = positions.reduce((sum, position) => sum + (Number(position.shares) || 0), 0);
+      const entryCost = positions.reduce((sum, position) => sum + (Number(position.totalEntryCost) || 0), 0);
+      return [side, {
+        shares: round(shares),
+        averageEntryPrice: shares > EPS ? round(entryCost / shares, 6) : null,
+        entries: positions.filter((position) => Number(position.shares) > EPS).length,
+      }];
+    }));
+  }
+
   snapshot(now = this.now()) {
     const window = this.currentWindow;
+    const previousWindow = window
+      ? this.state.windows.find((item) => Number(item.start) === Number(window.start) - WINDOW_MS) || null
+      : null;
     const quotes = Object.fromEntries(SIDES.map((side) => {
       const quote = this.windowHasLiveMarket(window) ? this.freshQuote(side, now) : null;
       return [side, { bestBid: quote?.bestBid ?? null, bestAsk: quote?.bestAsk ?? null }];
@@ -718,6 +735,15 @@ class BtcEntryZoneBot extends MarketBot {
         combinedPnl: this.windowHasLiveMarket(window) ? this.currentWindowMark(window, now) : null,
         quotes,
         orders,
+        sideTotals: this.windowSideTotals(window.start),
+      } : null,
+      previousWindow: previousWindow ? {
+        start: previousWindow.start,
+        end: previousWindow.end,
+        marketTitle: previousWindow.marketTitle,
+        status: previousWindow.status,
+        closedAt: previousWindow.closedAt,
+        sideTotals: this.windowSideTotals(previousWindow.start),
       } : null,
       account: {
         ...account,

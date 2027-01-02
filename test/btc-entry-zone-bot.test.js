@@ -128,6 +128,33 @@ test('each side triggers at most once per block, even if price re-enters the ban
   assert.deepEqual(f.bot.currentWindow.entryOrders.map((order) => order.entryBlockIndex), [0, 1]);
 });
 
+test('snapshot aggregates current and previous window shares and weighted average entry prices', async () => {
+  const f = await fixture();
+  f.quote('UP', 1_000, 0.29, 0.30);
+  f.quote('DOWN', 5_000, 0.34, 0.35);
+  f.book('UP', 10_000, [{ price: 0.50, size: 10_000 }], [{ price: 0.51, size: 10_000 }]);
+  f.book('DOWN', 10_000, [{ price: 0.50, size: 10_000 }], [{ price: 0.51, size: 10_000 }]);
+  f.evaluate(10_000);
+  f.quote('UP', 11_000, 0.39, 0.40);
+
+  await f.tick(WINDOW + 1_000);
+  f.quote('UP', WINDOW + 1_500, 0.24, 0.25);
+  f.quote('DOWN', WINDOW + 2_000, 0.44, 0.45);
+
+  const state = f.snap();
+  assert.equal(state.currentWindow.start, START + WINDOW);
+  assert.equal(state.previousWindow.start, START);
+  assert.equal(state.previousWindow.sideTotals.UP.entries, 2);
+  assert.equal(state.previousWindow.sideTotals.UP.shares, 291.666666);
+  assert.equal(state.previousWindow.sideTotals.UP.averageEntryPrice, 0.342857);
+  assert.equal(state.previousWindow.sideTotals.DOWN.shares, 142.857142);
+  assert.equal(state.previousWindow.sideTotals.DOWN.averageEntryPrice, 0.35);
+  assert.equal(state.currentWindow.sideTotals.UP.shares, 200);
+  assert.equal(state.currentWindow.sideTotals.UP.averageEntryPrice, 0.25);
+  assert.equal(state.currentWindow.sideTotals.DOWN.shares, 111.111111);
+  assert.equal(state.currentWindow.sideTotals.DOWN.averageEntryPrice, 0.45);
+});
+
 test('only asks inside the inclusive band trigger entries', async () => {
   const f = await fixture();
   f.quote('UP', 1_000, 0.23, 0.24);

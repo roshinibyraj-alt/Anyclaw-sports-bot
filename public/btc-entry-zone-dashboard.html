@@ -16,6 +16,10 @@
     .box b{display:block;font-size:17px;margin-top:2px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
     .row{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #e4e9f2;padding:8px 0;font-variant-numeric:tabular-nums}
     .row small{display:block;color:#6d7890}.row>strong{white-space:nowrap;text-align:right}
+    .window-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-top:8px}
+    .window-total{background:#f6f8fc;border-radius:10px;padding:9px}
+    .window-heading{display:flex;justify-content:space-between;gap:8px;align-items:baseline;margin-bottom:4px}
+    .window-heading small{color:#6d7890;font-size:10px}
     .good{color:#008d67}.bad{color:#d84a63}.pill{display:inline-block;border-radius:99px;background:#edf2fa;padding:2px 8px;font-size:11px;color:#475773}
   </style>
 </head>
@@ -37,6 +41,11 @@
   </section>
   <div id="account"></div>
   <section class="card">
+    <h3>UP / DOWN by window</h3>
+    <div id="window-totals" class="muted">Waiting for window totals…</div>
+    <div class="muted">Average entry uses filled share cost and excludes fees.</div>
+  </section>
+  <section class="card">
     <h3>Entry orders</h3>
     <div id="orders" class="muted">No orders yet.</div>
     <h3>Open positions</h3>
@@ -56,6 +65,9 @@
   const num = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
   const money = (v) => num(v) ? `${v < 0 ? '−' : ''}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—';
   const price = (v) => num(v) ? `$${Number(v).toFixed(2)}` : '—';
+  const shares = (v) => num(v)
+    ? Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+    : '0.00';
   const time = (v) => v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const tone = (v) => Number(v) > 0 ? 'good' : Number(v) < 0 ? 'bad' : '';
@@ -93,6 +105,18 @@
     $('entry-block').textContent = w?.entriesAllowed && w.entryBlockIndex != null
       ? `${w.entryBlockIndex + 1}/12 · ${Math.ceil(Math.max(0, w.entryBlockEndsAt - state.now) / 1000)}s left`
       : w?.entriesAllowed ? 'Waiting' : 'Closed';
+    const windowCard = (label, window) => `<div class="window-total">
+      <div class="window-heading"><b>${label}</b><small>${time(window.start)}</small></div>
+      ${['UP', 'DOWN'].map((side) => {
+        const total = window.sideTotals?.[side] || {};
+        return row(side, `${shares(total.shares)} accumulated shares · ${Number(total.entries) || 0} buys`,
+          `Avg ${price(total.averageEntryPrice)}`);
+      }).join('')}
+    </div>`;
+    const summaries = [];
+    if (w) summaries.push(windowCard('Current window', w));
+    if (state.previousWindow) summaries.push(windowCard('Previous window', state.previousWindow));
+    $('window-totals').innerHTML = summaries.length ? summaries.join('') : 'Waiting for window totals…';
     $('account').innerHTML = `<section class="card"><div class="grid">
       ${box('Paper cash', money(a.cash))}
       ${box('Marked equity', money(a.equity))}

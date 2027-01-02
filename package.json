@@ -2,7 +2,7 @@
   "name": "anyclaw-polymarket-btc5m-10s-band-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC five-minute 10-second $50 price-band buys held to official resolution with a 2:00 entry cutoff.",
+  "description": "Paper-only BTC five-minute 10-second opposite-side $50 price-band buys held to official resolution with a 2:00 entry cutoff.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

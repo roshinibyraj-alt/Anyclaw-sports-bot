@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BTC 5m · 10-second band buys</title>
+  <title>BTC 5m · 10-second opposite-side band buys</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;background:#f3f6fb;color:#17233d;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -25,8 +25,8 @@
 </head>
 <body>
 <main>
-  <h1>BTC 5-minute · 10-second band buys</h1>
-  <div class="muted">PAPER ONLY · buy $50 notional of each qualifying side when its best ask is $0.25-$0.45 · one buy per side per 10-second block · entries stop at 2:00 · settle at official result</div>
+  <h1>BTC 5-minute · 10-second opposite-side buys</h1>
+  <div class="muted">PAPER ONLY · UP signal buys DOWN; DOWN signal buys UP · when the signal side's best ask is $0.25-$0.45, buy $50 notional of only the opposite side · one trigger per signal side per 10-second block · entries stop at 2:00 · settle at official result</div>
   <section class="card">
     <h2 id="title">Loading market…</h2>
     <div class="muted" id="status"></div>
@@ -56,7 +56,7 @@
     <div id="trades" class="muted">No closed trades yet.</div>
   </section>
   <section class="card muted">
-    <b>Rules.</b> Starting at the window open, each ten-second block remains eligible until the next block. During that time, check UP and DOWN independently; when either side's best ask enters the inclusive $0.25-$0.45 band, immediately market-buy $50 of that same side once for that block. Both sides may buy during one block, and a side that enters the band later in the block can still trigger. Each order targets $50 in gross share notional; taker fees are charged separately. Market buys may sweep above the qualifying ask, and any unfilled notional is cancelled immediately. Stop all new entries at 2:00. There is no price-based take-profit, stop-loss, loss carry, or rearming. Filled positions settle only at the official five-minute market result.
+    <b>Rules.</b> Starting at the window open, each ten-second block remains eligible until the next block. During that time, check UP and DOWN signal sides independently. When a signal side's best ask enters the inclusive $0.25-$0.45 band, immediately market-buy $50 of only the opposite side: UP signal buys DOWN, and DOWN signal buys UP. Each signal side can trigger once per block; if both signals qualify, both opposite-side purchases may occur. A signal that enters the band later in its block can still trigger. Each order targets $50 in gross share notional; taker fees are charged separately. Market buys sweep the purchase side's visible asks and may execute above that side's reference ask; any unfilled notional is cancelled immediately. Stop all new entries at 2:00. There is no price-based take-profit, stop-loss, loss carry, or rearming. Filled positions settle only at the official five-minute market result.
     <div id="reset"></div>
   </section>
 </main>
@@ -134,20 +134,20 @@
       ...o, signalSide: o.signalSide || purchaseSide, purchaseSide: o.purchaseSide || purchaseSide,
     })));
     $('orders').innerHTML = orders.length
-      ? orders.map((o) => row(`${o.purchaseSide} band entry · block ${Number(o.entryBlockIndex) + 1}`,
-        `${Number(o.filledShares || 0).toFixed(2)} shares · ${money(o.fillCost || 0)}/${money(o.requestedNotional)} notional · avg ${price(o.averageFillPrice)} · fee ${money(o.totalFees || 0)} · ${time(o.placedAt)}`,
+      ? orders.map((o) => row(`${o.signalSide} signal → buy ${o.purchaseSide} · block ${Number(o.entryBlockIndex) + 1}`,
+        `${Number(o.filledShares || 0).toFixed(2)} shares · signal ask ${price(o.signalAsk ?? o.triggerPrice)} · purchase ref ${price(o.referenceAsk)} · ${money(o.fillCost || 0)}/${money(o.requestedNotional)} notional · avg ${price(o.averageFillPrice)} · fee ${money(o.totalFees || 0)} · ${time(o.placedAt)}`,
         orderName()[o.status] || esc(o.status), o.status === 'FILLED' ? 'good' : '')).join('')
       : 'No orders yet.';
     const positions = (state.positions || []).filter((p) => p.status !== 'CLOSED');
     $('positions').innerHTML = positions.length
-      ? positions.map((p) => row(`${p.side} buy · ${p.signalSide && p.signalSide !== p.side ? `${p.signalSide} signal` : 'same-side signal'} · ${Number(p.remainingShares).toLocaleString()} shares`,
+      ? positions.map((p) => row(`${p.side} buy · ${p.signalSide || '—'} signal · ${Number(p.remainingShares).toLocaleString()} shares`,
         `${p.rungPrice == null ? `Market ref ${price(p.entryReferenceAsk)}` : `Rung ${price(p.rungPrice)}`} · avg ${price(p.totalEntryCost / Math.max(0.000001, p.shares))} · mark ${price(p.markBid)}`,
         `${p.status === 'PENDING_RESOLUTION' ? 'Awaiting result' : 'Held to result'} · ${money(p.floatingPnl)}`,
         tone(p.floatingPnl))).join('')
       : 'No open positions.';
     $('trades').innerHTML = (state.trades || []).length
-      ? state.trades.slice(0, 20).map((t) => row(`${esc(t.side)} · ${esc(t.reason)}`,
-        `${time(t.closedAt)} · ${Number(t.shares).toLocaleString()} shares · ${t.rungPrice == null ? `ref ${price(t.entryReferenceAsk)}` : `rung ${price(t.rungPrice)}`} · fee ${money(t.fees)}`,
+      ? state.trades.slice(0, 20).map((t) => row(`${esc(t.purchaseSide || t.side)} buy · ${esc(t.signalSide || 'signal')} signal · ${esc(t.reason)}`,
+        `${time(t.closedAt)} · ${Number(t.shares).toLocaleString()} shares · signal ask ${price(t.signalAsk)} · purchase ref ${price(t.entryReferenceAsk)} · fee ${money(t.fees)}`,
         money(t.pnl), tone(t.pnl))).join('')
       : 'No closed trades yet.';
     const reset = state.historyReset;

@@ -21,8 +21,8 @@ const MAX_WINDOWS = 1000;
 const MAX_POSITIONS = 2000;
 
 const STRATEGY = Object.freeze({
-  id: 'anyclaw-btc5m-10s-band-025-045-market-buys-paper-v1',
-  name: 'BTC 5m · 10s $50 band buys',
+  id: 'anyclaw-btc5m-10s-opposite-band-025-045-market-buys-paper-v1',
+  name: 'BTC 5m · 10s $50 opposite-side band buys',
   mode: 'PAPER ONLY',
   entryOrderType: 'MARKET',
   signalSource: 'Polymarket CLOB UP/DOWN order books',
@@ -34,9 +34,9 @@ const STRATEGY = Object.freeze({
   entryMinAsk: ENTRY_MIN_ASK,
   entryMaxAsk: ENTRY_MAX_ASK,
   entryCutoffMs: ENTRY_CUTOFF_MS,
-  entryFormula: 'At each 10-second block from the start of the five-minute window until 2:00 elapsed, check UP and DOWN independently. If a side’s best ask enters the inclusive $0.25-$0.45 band at any point before the block expires, immediately market-buy $50 of that same side. Each side can buy once per block; a side that enters later in the block can still trigger. Both sides may buy in one block.',
+  entryFormula: 'At each 10-second block from the start of the five-minute window until 2:00 elapsed, check UP and DOWN signal sides independently. If a signal side’s best ask enters the inclusive $0.25-$0.45 band at any point before the block expires, immediately market-buy $50 of only the opposite side. UP signal buys DOWN; DOWN signal buys UP. Each signal side can trigger once per block, and both opposite-side purchases may occur if both signals qualify.',
   exitRule: 'At 2:00 elapsed, stop submitting new entries. At five-minute window end, hold filled positions until the official market result. No price-based take-profit, stop-loss, recovery carry, or rearming is used.',
-  entryFeeModel: 'Each order targets $50 in gross share notional; taker fees are charged separately from available cash. Market buys sweep visible asks and may execute above the qualifying best ask. Any unfilled notional is cancelled immediately. Positions settle at $1 per winning share and $0 per losing share after official resolution.',
+  entryFeeModel: 'Each order targets $50 in gross share notional; taker fees are charged separately from available cash. Market buys sweep the purchase side’s visible asks and may execute above its reference ask. Any unfilled notional is cancelled immediately. Positions settle at $1 per winning share and $0 per losing share after official resolution.',
   paperOnly: true,
   liveOrderSubmission: false,
 });
@@ -220,17 +220,23 @@ class BtcEntryZoneBot extends MarketBot {
   }
 
   placeBandMarketBuy(window, block, side, ask, now) {
-    const orderId = `band-${window.start}-${block.index}-${side}`;
+    const signalSide = side;
+    const purchaseSide = signalSide === 'UP' ? 'DOWN' : 'UP';
+    const purchaseQuote = this.usableQuote(purchaseSide, now);
+    const purchaseAsk = Number(purchaseQuote?.bestAsk);
+    const purchaseReferenceAsk = Number.isFinite(purchaseAsk) ? round(purchaseAsk, 6) : null;
+    const orderId = `band-${window.start}-${block.index}-${signalSide}`;
     const order = {
       id: orderId,
       positionId: `round-${window.start}-${orderId}`,
       orderType: 'MARKET',
       price: round(ask, 6),
       triggerPrice: round(ask, 6),
-      referenceAsk: round(ask, 6),
+      signalAsk: round(ask, 6),
+      referenceAsk: purchaseReferenceAsk,
       phase: 'TEN_SECOND_BAND',
-      signalSide: side,
-      purchaseSide: side,
+      signalSide,
+      purchaseSide,
       status: 'SUBMITTED',
       placedAt: now,
       requestedNotional: ENTRY_NOTIONAL,
@@ -239,13 +245,14 @@ class BtcEntryZoneBot extends MarketBot {
       blockStartedAt: block.start,
       blockExpiresAt: block.end,
     };
-    block.sideStatus[side] = 'SUBMITTED';
-    block.orderIds[side] = orderId;
+    block.sideStatus[signalSide] = 'SUBMITTED';
+    block.orderIds[signalSide] = orderId;
     window.entryOrders.push(order);
     this.log('BAND_MARKET_BUY_SUBMITTED', {
-      side,
-      purchaseSide: side,
-      referenceAsk: order.referenceAsk,
+      signalSide,
+      purchaseSide,
+      signalAsk: order.signalAsk,
+      purchaseReferenceAsk: order.referenceAsk,
       requestedNotional: ENTRY_NOTIONAL,
       blockIndex: block.index,
       blockExpiresAt: block.end,
@@ -287,14 +294,15 @@ class BtcEntryZoneBot extends MarketBot {
       order.filledNotional = 0;
       order.remainderNotional = requestedNotional;
       order.remainderStatus = 'CANCELLED_IMMEDIATELY';
-      if (block) block.sideStatus[side] = order.status;
+      if (block) block.sideStatus[signalSide] = order.status;
       this.dirty = true;
       this.log('MARKET_BUY_SKIPPED', {
         reason: 'NO_FRESH_ASK_LIQUIDITY',
         signalSide,
         purchaseSide: side,
         requestedNotional,
-        referenceAsk: order.referenceAsk,
+        signalAsk: order.signalAsk,
+        purchaseReferenceAsk: order.referenceAsk,
         windowStart: window.start,
       });
       return;
@@ -305,7 +313,7 @@ class BtcEntryZoneBot extends MarketBot {
       order.completedAt = now;
       order.filledNotional = 0;
       order.remainderNotional = 0;
-      if (block) block.sideStatus[side] = order.status;
+      if (block) block.sideStatus[signalSide] = order.status;
       this.dirty = true;
       return;
     }
@@ -355,6 +363,7 @@ class BtcEntryZoneBot extends MarketBot {
           marketSlug: window.marketSlug,
           side,
           signalSide,
+          signalAsk: order.signalAsk,
           rungPrice: null,
           entryReferenceAsk: order.referenceAsk,
           entryNotionalTarget: requestedNotional,
@@ -426,7 +435,7 @@ class BtcEntryZoneBot extends MarketBot {
       order.remainderStatus = 'CANCELLED_IMMEDIATELY';
     }
 
-    if (block) block.sideStatus[side] = order.status;
+    if (block) block.sideStatus[signalSide] = order.status;
     if (order.filledShares > EPS) this.refreshQuoteAfterDepth(side, now);
     this.dirty = true;
     this.log('MARKET_BUY_EXECUTED', {
@@ -434,7 +443,8 @@ class BtcEntryZoneBot extends MarketBot {
       purchaseSide: side,
       orderType: 'MARKET',
       triggerPrice: order.triggerPrice,
-      referenceAsk: order.referenceAsk,
+      signalAsk: order.signalAsk,
+      purchaseReferenceAsk: order.referenceAsk,
       requestedNotional,
       filledShares: order.filledShares,
       averageFillPrice: order.averageFillPrice,
@@ -471,7 +481,9 @@ class BtcEntryZoneBot extends MarketBot {
     this.state.trades.unshift({
       id: position.id,
       side: position.side,
+      purchaseSide: position.side,
       signalSide: position.signalSide || position.side,
+      signalAsk: position.signalAsk ?? null,
       rungPrice: position.rungPrice,
       entryReferenceAsk: position.entryReferenceAsk ?? null,
       windowStart: position.windowStart,
@@ -501,7 +513,7 @@ class BtcEntryZoneBot extends MarketBot {
         order.status = reason;
         order.cancelledAt = this.now();
         const block = window.entryBlocks?.[String(order.entryBlockIndex)];
-        if (block) block.sideStatus[order.purchaseSide] = reason;
+        if (block) block.sideStatus[order.signalSide] = reason;
       }
     }
   }
@@ -627,10 +639,10 @@ class BtcEntryZoneBot extends MarketBot {
     const entriesClosed = now >= window.start + ENTRY_CUTOFF_MS || window.entriesClosedAt;
     if (open.length) {
       const mark = this.currentWindowMark(window, now);
-      return `${open.length} open positions · marked P&L ${mark == null ? 'unpriced' : `$${mark.toFixed(2)}`} · ${entriesClosed ? 'entries closed; hold to resolution.' : '10-second $50 band buys; entries close at 2:00.'}`;
+      return `${open.length} open positions · marked P&L ${mark == null ? 'unpriced' : `$${mark.toFixed(2)}`} · ${entriesClosed ? 'entries closed; hold to resolution.' : '10-second signals buy the opposite side; entries close at 2:00.'}`;
     }
     if (entriesClosed) return 'The 2:00 entry cutoff passed; any filled positions will be held to resolution.';
-    return `Checking UP and DOWN asks every 10 seconds. Each side can buy $50 once per block inside $0.25-$0.45; entries stop at 2:00.`;
+    return 'Checking UP and DOWN signal asks every 10 seconds. Each qualifying side buys $50 of the opposite contract; entries stop at 2:00.';
   }
 
   currentWindowMark(window, now) {

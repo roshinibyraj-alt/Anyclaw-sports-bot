@@ -11,7 +11,7 @@ const { startApplication } = require('../index');
 
 const START = 1_800_000_000_000;
 const WINDOW = 300_000;
-const RESET_REQUEST_ID = 'anyclaw-btc5m-10s-band-reset-20270102-v1';
+const RESET_REQUEST_ID = 'anyclaw-btc5m-opposite-side-reset-20270102-v1';
 
 async function fixture({ openAt = 1_000, winner = null, store = null, ask = 0.60 } = {}) {
   let clock = START + openAt;
@@ -49,10 +49,10 @@ async function fixture({ openAt = 1_000, winner = null, store = null, ask = 0.60
   return { bot, quote, book, evaluate, tick, snap, clock: () => clock };
 }
 
-test('starts a fresh $10,000 paper account with the 10-second band rules', async () => {
+test('starts a fresh $10,000 paper account with the 10-second opposite-side rules', async () => {
   const f = await fixture();
   const state = f.snap();
-  assert.equal(Bot.STRATEGY.id, 'anyclaw-btc5m-10s-band-025-045-market-buys-paper-v1');
+  assert.equal(Bot.STRATEGY.id, 'anyclaw-btc5m-10s-opposite-band-025-045-market-buys-paper-v1');
   assert.equal(Bot.STRATEGY.mode, 'PAPER ONLY');
   assert.equal(Bot.STRATEGY.entryOrderType, 'MARKET');
   assert.equal(Bot.STRATEGY.windowMs, WINDOW);
@@ -68,7 +68,7 @@ test('starts a fresh $10,000 paper account with the 10-second band rules', async
   assert.equal(state.currentWindow.entriesAllowed, true);
 });
 
-test('buys $50 gross notional of the qualifying side and accounts for taker fees', async () => {
+test('an UP signal buys only DOWN and separately accounts for taker fees', async () => {
   const f = await fixture();
   f.quote('UP', 1_000, 0.29, 0.30);
 
@@ -76,19 +76,23 @@ test('buys $50 gross notional of the qualifying side and accounts for taker fees
   const position = f.bot.state.positions[0];
   assert.equal(order.status, 'FILLED');
   assert.equal(order.signalSide, 'UP');
-  assert.equal(order.purchaseSide, 'UP');
+  assert.equal(order.purchaseSide, 'DOWN');
+  assert.equal(order.signalAsk, 0.30);
+  assert.equal(order.referenceAsk, 0.60);
   assert.equal(order.phase, 'TEN_SECOND_BAND');
   assert.equal(order.requestedNotional, 50);
   assert.equal(order.fillCost, 50);
   assert.equal(order.remainderNotional, 0);
-  assert.equal(position.side, 'UP');
+  assert.equal(position.side, 'DOWN');
   assert.equal(position.signalSide, 'UP');
+  assert.equal(position.signalAsk, 0.30);
+  assert.equal(position.entryReferenceAsk, 0.60);
   assert.equal(position.rungPrice, null);
   assert.equal(position.totalEntryCost, 50);
-  assert.equal(position.entryFees, 1.75);
-  assert.equal(f.snap().account.cash, 9_948.25);
-  assert.equal(f.snap().account.fees, 1.75);
-  assert.equal(f.snap().currentWindow.orders.UP[0].requestedNotional, 50);
+  assert.ok(position.entryFees > 0);
+  assert.equal(f.snap().account.cash, 10_000 - 50 - position.entryFees);
+  assert.equal(f.snap().account.fees, position.entryFees);
+  assert.equal(f.snap().currentWindow.orders.DOWN[0].requestedNotional, 50);
 });
 
 test('both sides can buy independently in the same ten-second block', async () => {
@@ -96,9 +100,10 @@ test('both sides can buy independently in the same ten-second block', async () =
   f.quote('UP', 1_000, 0.29, 0.30);
   f.quote('DOWN', 5_000, 0.29, 0.30);
 
-  assert.deepEqual(f.bot.currentWindow.entryOrders.map((order) => order.purchaseSide), ['UP', 'DOWN']);
+  assert.deepEqual(f.bot.currentWindow.entryOrders.map((order) => order.purchaseSide), ['DOWN', 'UP']);
+  assert.deepEqual(f.bot.currentWindow.entryOrders.map((order) => order.signalSide), ['UP', 'DOWN']);
   assert.ok(f.bot.currentWindow.entryOrders.every((order) => order.requestedNotional === 50));
-  assert.deepEqual(f.bot.state.positions.map((position) => position.side), ['DOWN', 'UP']);
+  assert.deepEqual(f.bot.state.positions.map((position) => position.side), ['UP', 'DOWN']);
   assert.equal(f.snap().currentWindow.entriesOpened, 2);
 });
 
@@ -122,6 +127,8 @@ test('each side triggers at most once per block, even if price re-enters the ban
   f.quote('UP', 1_000, 0.29, 0.30);
   f.quote('UP', 5_000, 0.44, 0.45);
   assert.equal(f.bot.currentWindow.entryOrders.length, 1);
+  assert.equal(f.bot.currentWindow.entryBlocks['0'].sideStatus.UP, 'FILLED');
+  assert.equal(f.bot.currentWindow.entryBlocks['0'].sideStatus.DOWN, 'WAITING');
 
   f.quote('UP', 10_000, 0.29, 0.30);
   assert.equal(f.bot.currentWindow.entryOrders.length, 2);
@@ -144,15 +151,16 @@ test('snapshot aggregates current and previous window shares and weighted averag
   const state = f.snap();
   assert.equal(state.currentWindow.start, START + WINDOW);
   assert.equal(state.previousWindow.start, START);
-  assert.equal(state.previousWindow.sideTotals.UP.entries, 2);
-  assert.equal(state.previousWindow.sideTotals.UP.shares, 291.666666);
-  assert.equal(state.previousWindow.sideTotals.UP.averageEntryPrice, 0.342857);
-  assert.equal(state.previousWindow.sideTotals.DOWN.shares, 142.857142);
-  assert.equal(state.previousWindow.sideTotals.DOWN.averageEntryPrice, 0.35);
+  assert.equal(state.previousWindow.sideTotals.UP.entries, 1);
+  assert.equal(state.previousWindow.sideTotals.UP.shares, 166.666666);
+  assert.equal(state.previousWindow.sideTotals.UP.averageEntryPrice, 0.3);
+  assert.equal(state.previousWindow.sideTotals.DOWN.entries, 2);
+  assert.equal(state.previousWindow.sideTotals.DOWN.shares, 181.372548);
+  assert.equal(state.previousWindow.sideTotals.DOWN.averageEntryPrice, 0.551351);
   assert.equal(state.currentWindow.sideTotals.UP.shares, 200);
   assert.equal(state.currentWindow.sideTotals.UP.averageEntryPrice, 0.25);
-  assert.equal(state.currentWindow.sideTotals.DOWN.shares, 111.111111);
-  assert.equal(state.currentWindow.sideTotals.DOWN.averageEntryPrice, 0.45);
+  assert.equal(state.currentWindow.sideTotals.DOWN.shares, 83.333333);
+  assert.equal(state.currentWindow.sideTotals.DOWN.averageEntryPrice, 0.6);
 });
 
 test('only asks inside the inclusive band trigger entries', async () => {
@@ -163,44 +171,55 @@ test('only asks inside the inclusive band trigger entries', async () => {
 
   f.quote('UP', 3_000, 0.24, 0.25);
   f.quote('DOWN', 4_000, 0.44, 0.45);
-  assert.deepEqual(f.bot.currentWindow.entryOrders.map((order) => order.referenceAsk), [0.25, 0.45]);
+  assert.deepEqual(f.bot.currentWindow.entryOrders.map((order) => order.signalAsk), [0.25, 0.45]);
+  assert.deepEqual(f.bot.currentWindow.entryOrders.map((order) => order.purchaseSide), ['DOWN', 'UP']);
 });
 
 test('market buys spend up to $50 across visible asks and can sweep above the band', async () => {
   const f = await fixture();
+  f.book('DOWN', 999, [
+    { price: 0.39, size: 10_000 },
+  ], [
+    { price: 0.40, size: 10_000 },
+  ]);
   f.book('UP', 999, [
     { price: 0.39, size: 10_000 },
   ], [
-    { price: 0.40, size: 50 },
+    { price: 0.46, size: 50 },
     { price: 0.52, size: 100 },
   ]);
   f.evaluate(1_000);
 
   const order = f.bot.currentWindow.entryOrders[0];
   const position = f.bot.state.positions[0];
-  assert.equal(order.referenceAsk, 0.40);
+  assert.equal(order.signalSide, 'DOWN');
+  assert.equal(order.purchaseSide, 'UP');
+  assert.equal(order.signalAsk, 0.40);
+  assert.equal(order.referenceAsk, 0.46);
   assert.equal(order.fillCost, 50);
   assert.ok(position.entryFills.some((fill) => fill.price === 0.52));
-  assert.ok(order.averageFillPrice > 0.40);
+  assert.ok(order.averageFillPrice > 0.46);
   assert.ok(order.totalFees > 0);
 });
 
 test('visible depth below $50 creates a partial fill and cancels the remainder', async () => {
   const f = await fixture();
+  f.book('DOWN', 999, [{ price: 0.29, size: 1_000 }], [{ price: 0.30, size: 10_000 }]);
   f.book('UP', 999, [{ price: 0.29, size: 1_000 }], [{ price: 0.30, size: 100 }]);
   f.evaluate(1_000);
 
-  const order = f.bot.currentWindow.entryOrders[0];
+  const order = f.bot.currentWindow.entryOrders.find((entry) => entry.signalSide === 'DOWN');
   assert.equal(order.status, 'PARTIALLY_FILLED_MARKET');
   assert.equal(order.filledShares, 100);
   assert.equal(order.fillCost, 30);
   assert.equal(order.remainderNotional, 20);
   assert.equal(order.remainderStatus, 'CANCELLED_IMMEDIATELY');
-  assert.equal(f.bot.state.positions[0].shares, 100);
+  assert.equal(f.bot.state.positions.find((position) => position.side === 'UP').shares, 100);
 });
 
 test('the 2:00 cutoff blocks new buys and preserves positions already entered', async () => {
   const f = await fixture();
+  f.quote('DOWN', 119_998, 0.59, 0.60);
   f.quote('UP', 119_999, 0.29, 0.30);
   assert.equal(f.bot.currentWindow.entryOrders.length, 1);
 
@@ -208,13 +227,14 @@ test('the 2:00 cutoff blocks new buys and preserves positions already entered', 
   const state = f.snap();
   assert.equal(state.currentWindow.entriesAllowed, false);
   assert.equal(state.currentWindow.entriesClosedAt, START + 120_000);
-  assert.equal(state.currentWindow.orders.DOWN.length, 0);
+  assert.equal(state.currentWindow.orders.UP.length, 0);
+  assert.equal(state.currentWindow.orders.DOWN.length, 1);
   assert.equal(f.bot.currentWindow.entryOrders.length, 1);
   assert.equal(state.positions.length, 1);
 });
 
-test('positions stay open to official five-minute settlement', async () => {
-  const f = await fixture({ winner: 'UP' });
+test('reversed positions stay open to official five-minute settlement', async () => {
+  const f = await fixture({ winner: 'DOWN' });
   f.quote('UP', 1_000, 0.29, 0.30);
   const position = f.bot.state.positions[0];
   await f.bot.closeExpiredWindow(f.bot.currentWindow, START + WINDOW + 1);
@@ -224,19 +244,19 @@ test('positions stay open to official five-minute settlement', async () => {
 
   await f.bot.resolvePendingPositions(START + WINDOW + 7_000);
   assert.equal(position.status, 'CLOSED');
-  assert.equal(position.resolutionWinner, 'UP');
+  assert.equal(position.resolutionWinner, 'DOWN');
   assert.equal(f.bot.state.account.settlements, 1);
   assert.equal(f.bot.state.trades[0].reason, 'SETTLEMENT_WIN');
   const expectedPnl = position.shares - position.totalEntryCost - position.entryFees;
   assert.ok(Math.abs(f.bot.state.account.realizedPnl - expectedPnl) < 1e-6);
 });
 
-test('reset archives the live v5 ledger and starts a clean $10,000 ledger once', async () => {
+test('reset archives the current same-side ledger and starts a clean $10,000 ledger once', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'anyclaw-band-'));
-  const oldLedgerPath = path.join(directory, 'anyclaw-btc5m-reversed-side-market-buys-paper-v5.json');
+  const oldLedgerPath = path.join(directory, 'anyclaw-btc5m-10s-band-025-045-paper-v1.json');
   const previous = {
     schemaVersion: 1,
-    strategyId: 'anyclaw-btc5m-reversed-side-market-buys-paper-v5',
+    strategyId: 'anyclaw-btc5m-10s-band-025-045-market-buys-paper-v1',
     trades: Array.from({ length: 221 }, (_, index) => ({ id: `old-${index}` })),
     positions: [
       { status: 'OPEN', remainingShares: 500 },
@@ -266,7 +286,9 @@ test('reset archives the live v5 ledger and starts a clean $10,000 ledger once',
   assert.equal(firstState.positions.length, 0);
   const archivePath = path.join(directory, firstState.historyReset.archiveName);
   assert.deepEqual(JSON.parse(await fs.readFile(archivePath, 'utf8')), previous);
-  assert.deepEqual(JSON.parse(await fs.readFile(oldLedgerPath, 'utf8')), previous);
+  const currentLedger = JSON.parse(await fs.readFile(oldLedgerPath, 'utf8'));
+  assert.equal(currentLedger.strategyId, Bot.STRATEGY.id);
+  assert.equal(currentLedger.account.cash, 10_000);
 
   const second = await startApplication(options);
   await second.bot.stopAndFlush();

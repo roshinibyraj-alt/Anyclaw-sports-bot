@@ -72,17 +72,17 @@ test('health endpoint treats normal paper warm-up as healthy', async (t) => {
   });
 });
 
-test('dashboard is mobile-first and states the 10-second band-entry rules', async (t) => {
+test('dashboard is mobile-first and states the 10-second opposite-side rules', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC 5-minute/, /PAPER ONLY/, /buy \$50 notional of each qualifying side/,
-    /best ask is \$0\.25-\$0\.45/, /one buy per side per 10-second block/,
+  for (const text of [/BTC 5-minute/, /PAPER ONLY/, /UP signal buys DOWN/,
+    /DOWN signal buys UP/, /best ask is \$0\.25-\$0\.45/, /one trigger per signal side per 10-second block/,
     /each ten-second block remains eligible until the next block/,
-    /both sides may buy during one block/i, /enters the band later in the block can still trigger/,
+    /both opposite-side purchases may occur/i, /signal that enters the band later in its block can still trigger/,
     /entries stop at 2:00/, /settle at official result/, /no price-based take-profit/,
     /taker fees are charged separately/i,
     /UP \/ DOWN by window/, /Current window/, /Previous window/, /accumulated shares/,

@@ -5,15 +5,15 @@ This service runs a paper-only price-band strategy on Polymarket BTC five-minute
 ## Strategy
 
 - At each ten-second block from window open through the 2:00 elapsed cutoff, check UP and DOWN asks independently.
-- If a side's best ask enters the inclusive $0.25-$0.45 band at any point during its active block, immediately market-buy $50 of that same side. The block remains valid until the next ten-second boundary.
-- Each side can trigger at most once per block. If both sides qualify, each receives a separate $50 order. Missed blocks are not replayed after a process restart.
-- Each order targets $50 of gross share notional; taker fees are charged separately. Market buys sweep currently visible asks and may execute above the qualifying best ask. If cash or visible depth is insufficient, the remainder is cancelled immediately.
+- If a signal side's best ask enters the inclusive $0.25-$0.45 band at any point during its active block, immediately market-buy $50 of only the opposite side: UP signal buys DOWN, and DOWN signal buys UP. The block remains valid until the next ten-second boundary.
+- Each signal side can trigger at most once per block. If both signal sides qualify, each generates its own opposite-side $50 order. Missed blocks are not replayed after a process restart.
+- Each order targets $50 of gross share notional; taker fees are charged separately. Market buys sweep the purchase side's visible asks and may execute above its reference ask. If cash or visible depth is insufficient, the remainder is cancelled immediately.
 - New entries stop at 2:00 elapsed. The bot uses no price-based take-profit, stop-loss, loss carry, or rearming; it holds filled positions until the official result for that five-minute market.
 - Winning shares settle at $1 and losing shares at $0 after official market resolution. Resolution payouts have no modeled fee.
 
 ## Account and history
 
-This release archives the prior paper ledger and starts a fresh $10,000 account in a new ledger file. Future restarts preserve the new ledger.
+This release archives the prior same-side paper ledger and starts a fresh $10,000 account with empty history. The archive remains available separately; future restarts preserve the new account.
 
 ## Dashboard and API
 
